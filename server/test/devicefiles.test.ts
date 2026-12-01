@@ -61,3 +61,25 @@ describe("DeviceFiles", () => {
     expect(() => f.put("src/x.py", Buffer.from([0xff, 0xfe, 0x00]))).toThrow(/UTF-8/);
   });
 });
+
+describe("首次接入的 main.py（只传这一个文件，开机自己从服务端装代码）", async () => {
+  const fs2 = await import("node:fs");
+  const { bootstrapScript } = await import("../src/devicefiles.ts");
+  const tpl = fs2.readFileSync(path.join(__dirname, "..", "..", "device", "main.py"), "utf8");
+  it("填进 WiFi 和地址：只改那两行，引号 / 反斜杠 / 中文都是合法的 Python 字符串", () => {
+    const out = bootstrapScript(tpl, { ssid: '家里的"WiFi"\\5G', password: "pa'ss\\word", servers: ["http://192.168.1.10:5000", "http://10.0.0.2:5000"] });
+    expect(out).toContain(`_SETUP_WIFI = ("家里的\\"WiFi\\"\\\\5G", "pa'ss\\\\word")`);
+    expect(out).toContain('_SETUP_SERVERS = ("http://192.168.1.10:5000", "http://10.0.0.2:5000",)');
+    expect(out.split("\n").length).toBe(tpl.split("\n").length);
+    // 其它地方一个字没动
+    const strip = (s: string) => s.split("\n").filter((l) => !/^_SETUP_(WIFI|SERVERS) = /.test(l)).join("\n");
+    expect(strip(out)).toBe(strip(tpl));
+  });
+  it("不填 WiFi：保持 None（用 M5Burner 里配的）；地址只收 http(s)；密码长度不对就报错", () => {
+    const out = bootstrapScript(tpl, { servers: ['http://x:5000"; import os', "ftp://a"] });
+    expect(out).toMatch(/^_SETUP_WIFI = None/m);
+    expect(out).toMatch(/^_SETUP_SERVERS = \(\)/m);
+    expect(() => bootstrapScript(tpl, { ssid: "a", password: "short" })).toThrow(/8~64/);
+    expect(() => bootstrapScript("print(1)", {})).toThrow(/找不到/);
+  });
+});

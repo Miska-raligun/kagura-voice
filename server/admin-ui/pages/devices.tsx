@@ -1,7 +1,7 @@
 // 设备：绑定哪个 agent、在线状态与遥测、设备日志、崩溃报告、最近一条录音试听；监控页（拍照/直播/定时拍照）嵌入
 import { useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
-import { api, ago, enc, fmtTime } from "../api.ts";
+import { api, ago, download, enc, fmtTime } from "../api.ts";
 import { DeviceFiles } from "./devicefiles.tsx";
 import { Badge, Btn, Card, Empty, Err, Field, Input, Select, Tabs, toast, useInterval, useLoad } from "../ui.tsx";
 
@@ -11,6 +11,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
   // #/devices/files 之类直接打开对应标签（上手清单里的「传图」）
   const [tab, setTab] = useState<"list" | "files" | "monitor" | "crash">(["files", "monitor", "crash"].includes(arg ?? "") ? (arg as any) : "list");
   const [adding, setAdding] = useState(false);
+  const [addingHw, setAddingHw] = useState(arg === "add");
   const [sel, setSel] = useState("");
   useInterval(reload, 10_000);
   const cur = sel || devs?.[0]?.id || "";
@@ -19,7 +20,11 @@ export function Devices({ arg }: { arg?: string } = {}) {
       <Tabs value={tab} onChange={setTab} tabs={[["list", "设备与日志"], ["files", "图片与代码"], ["monitor", "监控页（拍照 / 直播）"], ["crash", "崩溃报告"]]} />
       <Err msg={err} />
       {tab === "list" && <>
-        <Card title="设备" actions={<Btn small onClick={() => setAdding(!adding)}>{adding ? "收起" : "＋ 添加手机"}</Btn>}>
+        <Card title="设备" actions={<>
+          <Btn small kind="ghost" onClick={() => setAddingHw(!addingHw)}>{addingHw ? "收起" : "＋ 添加硬件设备"}</Btn>
+          <Btn small onClick={() => setAdding(!adding)}>{adding ? "收起" : "＋ 添加手机"}</Btn>
+        </>}>
+          {addingHw && <AddHardware />}
           {adding && <AddPhone onDone={reload} />}
           {devs?.length ? <table class="hover"><thead><tr><th>设备</th><th>状态</th><th>电量</th><th>信号</th><th>看门狗</th><th title="扬声器音量">音量</th><th title="受信设备的对话可使用执行命令等功能">受信</th><th>当前角色</th></tr></thead>
             <tbody>{devs.map((d) => (
@@ -106,6 +111,40 @@ function Crashes() {
         : <Empty>无崩溃报告</Empty>}
       {cur && <><h4>{cur.name}（死因在末尾）</h4><pre class="log">{cur.content}</pre></>}
     </Card>
+  );
+}
+
+/**
+ * 添加硬件设备（CoreS3）：下载一个填好 WiFi 和本机地址的 main.py，只传这一个文件，设备开机自己从这台服务端把代码和图装上
+ * （2026-12，主人「第一次接入设备，岂不是还要一个文件一个文件传过去？」）
+ */
+function AddHardware() {
+  const [ssid, setSsid] = useState("");
+  const [pwd, setPwd] = useState("");
+  const get = async () => {
+    try {
+      const b = await api<Blob>("/device-bootstrap", { body: { ssid, password: pwd } });
+      download("main.py", await b.text());
+      toast("已下载 main.py");
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  return (
+    <div class="card" style="margin-bottom:12px">
+      <p class="muted">第一次接入一台 CoreS3：只往设备上传<b>一个 main.py</b>，开机后它自己连上这台电脑，把代码和图装好，不用一个个传文件。</p>
+      <ol class="muted">
+        <li>用 M5Burner 给 CoreS3 烧 UIFlow2 固件（烧录时填了 WiFi 的，下面可以不填）。</li>
+        <li>下面填好 WiFi，点「下载 main.py」。</li>
+        <li>浏览器打开 uiflow2.m5stack.com 连上设备，在文件管理里把它上传成 <code>/flash/main.py</code>。</li>
+        <li>重启设备：屏幕上会依次显示连 WiFi、找服务端、下载第几个文件，装完自动重启，出现在下面的列表里。</li>
+      </ol>
+      <div class="form">
+        <Field label="WiFi 名"><Input value={ssid} placeholder="不填 = 用 M5Burner 里配的" onInput={setSsid} /></Field>
+        <Field label="WiFi 密码"><Input type="password" value={pwd} placeholder="没有密码就留空" onInput={setPwd} /></Field>
+      </div>
+      <div class="row"><Btn kind="primary" onClick={get}>下载 main.py</Btn></div>
+      <p class="muted">设备要和这台电脑连在同一个局域网（2.4GHz WiFi），电脑防火墙要放行（安装包已自动加规则）。文件里带着 WiFi 密码，别发给别人。
+        装好之后代码升级在「图片与代码」里点「更新设备代码」，不用再传文件。</p>
+    </div>
   );
 }
 

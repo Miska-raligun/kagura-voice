@@ -52,6 +52,26 @@ export function checkContent(p: string, data: Buffer) {
   }
 }
 
+/**
+ * 首次接入用的 /flash/main.py（2026-12，主人「第一次接入设备，岂不是还要一个文件一个文件传过去？」）：
+ * device/main.py 开机发现代码没装，就连 WiFi、找服务端、按 /device/files 清单把代码和图装上。这里把管理界面填的 WiFi
+ * 和本机局域网地址写进它开头那两行（`_SETUP_WIFI = None`、`_SETUP_SERVERS = ()`），用户只传这一个文件。
+ * JSON 字符串字面量就是合法的 Python 字符串字面量（引号、反斜杠、换行都转义了），中文原样（文件是 UTF-8）
+ */
+export function bootstrapScript(template: string, o: { ssid?: string; password?: string; servers?: string[] }): string {
+  const WIFI = /^_SETUP_WIFI = None\b.*$/m, SERVERS = /^_SETUP_SERVERS = \(\)(?=\s|$).*$/m;
+  if (!WIFI.test(template) || !SERVERS.test(template)) throw new Error("引导文件里找不到 _SETUP_WIFI / _SETUP_SERVERS 这两行（device/main.py 改过？）");
+  const ssid = String(o.ssid ?? "").trim();
+  if (ssid.length > 32) throw Object.assign(new Error("WiFi 名太长（最多 32 个字节）"), { status: 400 });
+  const pwd = String(o.password ?? "");
+  if (pwd && (pwd.length < 8 || pwd.length > 64)) throw Object.assign(new Error("WiFi 密码应该是 8~64 位（没有密码就留空）"), { status: 400 });
+  const servers = (o.servers ?? []).filter((s) => /^https?:\/\/[^\s"'\\]+$/.test(s)).slice(0, 6);
+  const py = (s: string) => JSON.stringify(s);
+  return template
+    .replace(WIFI, () => `_SETUP_WIFI = ${ssid ? `(${py(ssid)}, ${py(pwd)})` : "None"}          # 管理界面生成时填的 WiFi`)
+    .replace(SERVERS, () => `_SETUP_SERVERS = ${servers.length ? `(${servers.map(py).join(", ")},)` : "()"}   # 管理界面生成时填的服务端地址（先试这几个，不通再广播找）`);
+}
+
 export class DeviceFiles {
   private builtinHash = new Map<string, { n: number; h: string }>();
 
@@ -60,6 +80,8 @@ export class DeviceFiles {
     /** 内置固件：{ "src/app.py": 内容 }。来自构建时的 virtual:device-fw */
     private builtin: Record<string, Buffer>,
     readonly builtinVersion: string,
+    /** 引导文件 device/main.py 的内容（首次接入只传它，见 bootstrapScript） */
+    readonly boot: string = "",
   ) {
     fs.mkdirSync(root, { recursive: true });
     for (const [p, b] of Object.entries(builtin)) this.builtinHash.set(p, { n: b.length, h: sha(b) });

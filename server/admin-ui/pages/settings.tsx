@@ -106,7 +106,7 @@ function Checklist({ s, reload }: { s: any; reload: () => void }) {
         {row(st.phone, "手机 / 平板", st.phone.done ? "已配对" : "扫码把手机变成一台设备：打字、说话、收通知", <Btn small onClick={() => go("devices")}>添加手机</Btn>)}
         {row(st.im, "飞书 / QQ", st.im.done ? ims.map((c) => `${c.name || c.kind}（${c.state === "online" ? "在线" : c.state}）`).join("、") : "在常用的聊天软件里找她", <Btn small onClick={() => go("channels")}>接入</Btn>)}
         {row(st.device, "硬件设备", devs.length ? devs.map((d) => `${d.id}${d.online ? "（在线）" : "（离线）"}`).join("、")
-          : "有桌面语音设备（如 M5Stack CoreS3）的话：按固件包里的「烧录说明」刷好，连上同一个 WiFi 会自己找到这台电脑", <Btn small onClick={() => go("devices")}>设备页</Btn>)}
+          : "有桌面语音设备（如 M5Stack CoreS3）的话：烧好 UIFlow2 固件，从设备页下载一个 main.py 传上去，开机它自己连上这台电脑、把代码装好", <Btn small onClick={() => go("devices", "add")}>添加硬件设备</Btn>)}
         {st.images.relevant && row(st.images, "她的形象", st.images.done ? "已经传过图" : "设备和手机上显示的角色图：待机、在听、在想、在说；不传就用纯色背景", <Btn small onClick={() => go("devices", "files")}>传图</Btn>)}
       </div>
     </Card>

@@ -55,6 +55,15 @@
   （服务端记的正是 `mqtt=True`）。**"自己看起来好不好"不可信，
   "服务端还认不认得我"才是唯一可信的判据。**
   看门狗也救不了这种情况——主循环活得好好的，一直在喂狗。
+- **首次接入只传一个 `main.py`**（`device/main.py` 的 `_install`，服务端 `bootstrapScript` + `POST /api/admin/device-bootstrap`，2026-12，主人「第一次接入设备，岂不是还要一个文件一个文件传过去？」）：
+  以前首次要在 File Manager 里建目录、一个个传 14 个 `.py`（File Manager 单文件约 100KB 上限，代码一共 240KB，打不成一个文件）。
+  现在 `main.py` 开机发现 `src/app.py` 不在，就连 WiFi（UIFlow2 预设 → 生成文件时填的 → 上次的 `wifi.json`）、找服务端（生成时写进来的本机地址 → UDP 广播），
+  按 `/device/files?scope=all` 的清单逐个下载（`.part` → 校验大小和 sha256 → 换名），写 `ota_state.json`（以后「更新设备代码」只下变了的）和 `wifi.json`，复位。
+  别改坏的点：① **`app.py` 最后写**——装到一半断电 / 断网，下次开机看到没有 `app.py` 接着装，不会拿半套代码去 import；
+  ② 管理界面生成的文件只改 `_SETUP_WIFI = None`、`_SETUP_SERVERS = ()` 这两行（`bootstrapScript` 找不到就报错，改 `main.py` 时别动这两行的写法），值用 JSON 字符串字面量（就是合法的 Python 字符串）；
+  ③ 安装用的函数都在 `main.py` 里、开头不 import kagura 模块，配置走参数——`tools/import_sim.py` 只抽 `main.py` 里的函数定义来跑，顶层常量不在；
+  ④ 屏幕只用 `Lcd` / `Widgets` 最底层的 API、英文（固件不一定带中文字体）；⑤ 没网 / 没找到服务端不复位，20 秒后在同一次开机里再试。
+  `tools/device_e2e.py` ⑦ 拿生成的 `main.py` 对着真服务端装一台空设备（含装到一半断了的情况）。`main.py` 自己仍然不经 OTA 更新。
 - **设备文件同步（`ota.py`，管理界面「设备 → 图片与代码」）**：服务端 `server/src/devicefiles.ts` 存
   `<数据目录>/device_files/`（自定义）+ 构建时打进来的 `device/src`（`virtual:device-fw`，版本 = 服务端版本）；
   MQTT `{"action":"sync","scope":"res|code|all"}` → 设备空闲时 `GET /device/files` 拿清单（路径/大小/sha256）

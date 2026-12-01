@@ -57,6 +57,8 @@ if os.path.exists(os.path.join(ROOT, args[-1])):
     args[-1] = os.path.join(ROOT, args[-1])
 log = open(os.path.join(data, "server.log"), "wb")
 proc = subprocess.Popen(args, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+import atexit
+atexit.register(lambda: proc.poll() is None and proc.terminate())   # 脚本中途抛异常也别把服务端留在后台
 BASE = "http://127.0.0.1:%d" % port
 
 def fail(msg):
@@ -230,6 +232,62 @@ else:
     check(cfg.St.continuous, "再摇不该把连续对话关掉")
     mc.loop_stop()
     print("  摇一摇                      = /shake ✓ MQTT 推送 ✓ 设备播出 %d 字节 ✓ 再摇也开口 ✓" % n)
+
+# ⑦ 首次接入：管理界面生成的 main.py 传到一台什么都没有的设备上，开机自己从服务端把代码装上（只传一个文件）
+import ast, hashlib, shutil
+r = real_requests.post(BASE + "/api/admin/device-bootstrap", json={"ssid": '家里的"WiFi"', "password": "12345678"}, timeout=10)
+check(r.status_code == 200 and "main.py" in r.headers.get("Content-Disposition", ""), "生成 main.py 失败：%s %s" % (r.status_code, r.text[:200]))
+boot_tree = ast.parse(r.content.decode("utf-8"))
+consts = {n.targets[0].id: ast.literal_eval(n.value) for n in boot_tree.body
+          if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id.startswith("_SETUP_")}
+check(consts.get("_SETUP_WIFI") == ('家里的"WiFi"', "12345678"), "WiFi 没原样写进去：%r" % (consts.get("_SETUP_WIFI"),))
+check(all(x.startswith("http://") for x in consts.get("_SETUP_SERVERS", ())), "服务端地址不对：%r" % (consts.get("_SETUP_SERVERS"),))
+boot = {}
+exec(compile(ast.Module([n for n in boot_tree.body if isinstance(n, ast.FunctionDef)], []), "main.py", "exec"), boot)
+
+class _Wlan:
+    def active(self, *a): return True
+    def isconnected(self): return True
+    def connect(self, *a): pass
+_uos = sys.modules["uos"]
+_saved_uos = (_uos.mkdir, _uos.rename, _uos.remove, _uos.stat, sys.modules["network"].WLAN)
+_uos.mkdir, _uos.rename, _uos.remove, _uos.stat = os.mkdir, os.replace, os.remove, os.stat
+sys.modules["network"].WLAN = lambda *a: _Wlan()
+fresh = os.path.join(tempfile.mkdtemp(prefix="kagura-fresh-"), "kagura")
+try:
+    check(boot["_need_install"](fresh), "空设备应该要装")
+    # 装到一半断了（第 3 个文件下载失败）：app.py 最后写，所以还没有它——下次开机接着装，不会拿半套代码去跑
+    real_get = boot["_setup_get"]
+    n_get = [0]
+    def flaky(*a):
+        n_get[0] += 1
+        if n_get[0] == 3:
+            raise OSError("断网了")
+        return real_get(*a)
+    boot["_setup_get"] = flaky
+    try:
+        boot["_install"](fresh, consts["_SETUP_WIFI"], (BASE,))
+        fail("下载失败应该抛错")
+    except OSError:
+        pass
+    check(boot["_need_install"](fresh), "装到一半断了，app.py 不该在")
+    boot["_setup_get"] = real_get
+    check(boot["_install"](fresh, consts["_SETUP_WIFI"], (BASE,)) is True, "装代码失败")
+    man = real_requests.get(BASE + "/device/files?scope=all", timeout=10).json()["files"]
+    for e in man:
+        fp = os.path.join(fresh, *e["p"].split("/"))
+        check(os.path.exists(fp), "没装上：%s" % e["p"])
+        check(hashlib.sha256(open(fp, "rb").read()).hexdigest() == e["h"], "内容不对：%s" % e["p"])
+    check(not [f for f in os.listdir(os.path.join(fresh, "src")) if f.endswith(".part")], "留下了 .part 临时文件")
+    st = json.load(open(os.path.join(fresh, "data", "ota_state.json")))
+    check(st["files"] == {e["p"]: e["h"] for e in man}, "ota_state.json 没记全（以后「更新设备代码」会重下一遍）")
+    wj = json.load(open(os.path.join(fresh, "data", "wifi.json")))
+    check(wj["ssid"] == '家里的"WiFi"' and wj["password"] == "12345678", "wifi.json 不对：%r" % wj)
+    check(not boot["_need_install"](fresh), "装好了还说要装")
+    print("  首次接入                    = 生成 main.py ✓ 断了不留半套 ✓ 装上 %d 个文件 ✓ 校验 ✓ 记进 OTA 状态 ✓ 存 WiFi ✓" % len(man))
+finally:
+    _uos.mkdir, _uos.rename, _uos.remove, _uos.stat, sys.modules["network"].WLAN = _saved_uos
+    shutil.rmtree(os.path.dirname(fresh), ignore_errors=True)
 
 proc.terminate()
 print("\n✅ 设备代码和服务端对得上")

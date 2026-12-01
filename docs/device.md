@@ -12,20 +12,24 @@
 Release 里的 `kagura-device-x.y.z.zip` 解开后，目录结构就是设备 flash 的结构：
 
 ```
-/flash/main.py                  ← 三行引导
+/flash/main.py                  ← 开机引导（首次接入时自己从服务端装代码）
 /flash/kagura/src/*.py          ← 固件全部模块
 /flash/kagura/resource/*        ← 图片资源（可选，见 device/resource/README.md）
 /flash/kagura/data/             ← 运行时状态，首次启动自动创建
 ```
 
-1. 用 M5Burner 烧录 UIFlow2 固件（WiFi 可以不配，设备屏幕上能配网）
-2. 打开 uiflow2.m5stack.com 连接设备，点左侧 **webterminal → File** 打开文件管理
-3. 建目录 `/flash/kagura/src`，把 `src/` 下的 `.py` 全部上传进去
-4. 把 `main.py` 上传为 `/flash/main.py`（开机自动运行）
-5. 可选：建 `/flash/kagura/resource` 并上传背景图（新服务端可以直接在管理界面「设备 → 图片与代码」里传，见下文）
-6. 服务端地址由 UDP 广播自动发现，不用改代码
+**最省事：只传一个 `main.py`，代码由它自己从服务端装。**
 
-> 之后升级只需重传改动的模块。
+1. 用 M5Burner 烧录 UIFlow2 固件（烧录时可以顺手填上 WiFi）
+2. 服务端管理界面「设备 → ＋ 添加硬件设备」：填 WiFi（M5Burner 里填过的可以不填），点「下载 main.py」。
+   这个文件里写好了 WiFi 和这台电脑的局域网地址；直接用固件包里的 `main.py` 也行（用 M5Burner 配的 WiFi、局域网里广播找服务端）
+3. 打开 uiflow2.m5stack.com 连接设备，点左侧 **webterminal → File** 打开文件管理，把它上传为 `/flash/main.py`
+4. 重启设备。屏幕上依次显示连 WiFi、找服务端、下载第几个文件（英文），装完自动重启。没网 / 没找到服务端会在屏幕上说，20 秒后再试
+5. 角色图在管理界面「设备 → 图片与代码」里传；装的时候服务端已经有的图会一起装上
+
+手动装也可以（没有服务端、或者想离线装）：建目录 `/flash/kagura/src`，把 `src/` 下的 `.py` 全部上传进去，再传 `main.py`。
+
+> 之后升级在管理界面「图片与代码」里点「更新设备代码」，不用再传文件。
 
 ### 在设备上配置 WiFi
 

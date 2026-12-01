@@ -42,7 +42,11 @@ const deviceFw = {
       for (const f of fs.readdirSync(src).filter((n) => n.endsWith(".py")).sort()) {
         files[`src/${f}`] = fs.readFileSync(path.join(src, f)).toString("base64");
       }
-      return { contents: `export const files = ${JSON.stringify(files)};`, loader: "js", watchFiles: Object.keys(files).map((k) => path.join(src, k.slice(4))) };
+      // 引导文件 /flash/main.py：首次接入时只传它，它自己从服务端把代码装上（管理界面「添加硬件设备」填好 WiFi / 地址再下载）
+      const bootPath = path.join(src, "..", "main.py");
+      const boot = fs.readFileSync(bootPath).toString("base64");
+      return { contents: `export const files = ${JSON.stringify(files)}; export const boot = ${JSON.stringify(boot)};`, loader: "js",
+        watchFiles: [...Object.keys(files).map((k) => path.join(src, k.slice(4))), bootPath] };
     });
   },
 };

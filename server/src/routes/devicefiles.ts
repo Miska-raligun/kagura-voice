@@ -5,7 +5,8 @@
 import { bytes, empty, json, type Req, type Res, type Router } from "../http/router.ts";
 import { AppImages, MAX_APP_IMAGE, checkName, checkRole } from "../appimages.ts";
 import { type Ctx, validateDeviceId } from "../ctx.ts";
-import { DeviceFiles, IMAGE_SLOTS, checkPath, type Scope } from "../devicefiles.ts";
+import os from "node:os";
+import { DeviceFiles, IMAGE_SLOTS, bootstrapScript, checkPath, type Scope } from "../devicefiles.ts";
 import { isLocal } from "./admin.ts";
 import { now } from "../util/time.ts";
 
@@ -115,6 +116,22 @@ export function registerDeviceFiles(r: Router, ctx: Ctx, files: DeviceFiles, app
       })),
       mqtt: ctx.mqtt.ok,
     });
+  }));
+
+  /**
+   * 首次接入：下载填好 WiFi 和本机地址的 main.py（{ ssid?, password? }）。只传这一个文件到 /flash/main.py，
+   * 设备开机自己从这台服务端把代码和图装上。WiFi 不填 = 用 M5Burner 烧录时配的；地址不通时设备会在局域网里广播找
+   */
+  r.add("POST", "/api/admin/device-bootstrap", guard((req) => {
+    if (!files.boot) return json({ error: "这个版本没带引导文件" }, 500);
+    const d = req.json() ?? {};
+    const lan = Object.values(os.networkInterfaces()).flat()
+      .filter((a): a is os.NetworkInterfaceInfo => !!a && a.family === "IPv4" && !a.internal).map((a) => a.address)
+      .sort((a, b) => Number(!/^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))/.test(a)) - Number(!/^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))/.test(b)));
+    const servers = lan.map((ip) => `http://${ip}:${ctx.cfg.port}`);
+    const text = bootstrapScript(files.boot, { ssid: d.ssid, password: d.password, servers });
+    console.log(`[files] 📦 生成首次接入用的 main.py（${d.ssid ? "带 WiFi" : "不带 WiFi"}，地址 ${servers.join("、") || "无，靠广播"}）`);
+    return bytes(Buffer.from(text, "utf8"), "text/x-python; charset=utf-8", { "Content-Disposition": "attachment; filename=main.py", "Cache-Control": "no-store" });
   }));
 
   r.add("GET", "/api/admin/device-files/raw", guard((req) => {
