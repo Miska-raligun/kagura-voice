@@ -519,12 +519,17 @@ def _imu_shake_detect(magnitude):
 
 
 def _show_shake_easter_egg():
-    """显示摇晃彩蛋图片 2 秒，然后切换连续对话模式。continuous off→on 时额外调用 /shake 让 AI 主动聊天。"""
+    """显示摇晃彩蛋图片 2 秒，打开连续对话（已经开着就保持），再调 /shake 让她主动开口。
+
+    以前是「切换」连续对话：开着时再摇 = 只关掉、不调 /shake（2026-12-01，主人「摇一摇触发不了对话了，但是有图片显示」）。
+    摇一摇打开的连续对话在待机时会一直开着——「两分钟没人说话自动关」只在听的循环里才算，
+    主人听完她那句没接话，下一次摇就成了「关掉」：彩蛋图照出、Continuous OFF 一闪，她不说话。
+    现在每次摇她都开口；关连续对话：听的时候长按、说「再见」、两分钟没人说话。
+    """
     global _imu_last_shake
     cfg.St.busy = True
     cfg.St.last_activity = time.time()
     try:
-        was_off = not cfg.St.continuous
         try:
             ui._ui_invalidate()       # 彩蛋图整屏覆盖，之后必须整屏重建
             with open(ui.img_path("img_shake"), "rb") as f:
@@ -533,19 +538,26 @@ def _show_shake_easter_egg():
             print("[shake] img_shake.jpg unavailable, falling back to kaomoji:", e)
             ui.draw_state("shake")
         time.sleep(2)
-        toggle_continuous()
-        if was_off:
-            ui.draw_state("processing")
-            try:
-                hdrs = {"X-Device-Id": cfg.DEVICE_ID}
-                lt = clock.get_local_time_header()
-                if lt:
-                    hdrs["X-Local-Time"] = lt
-                resp = urequests.get(cfg.SERVER_BASE + "/shake", headers=hdrs, timeout=cfg.REQUEST_TIMEOUT_SHORT)
-                resp.close()
-            except OSError as e:
-                print("shake network err:", e)
-            ui.draw_state("idle")
+        if not cfg.St.continuous:
+            toggle_continuous()       # 打开（顺带关掉声控唤醒）；开着就不动
+        ui.draw_state("processing")
+        code = 0
+        try:
+            hdrs = {"X-Device-Id": cfg.DEVICE_ID}
+            lt = clock.get_local_time_header()
+            if lt:
+                hdrs["X-Local-Time"] = lt
+            resp = urequests.get(cfg.SERVER_BASE + "/shake", headers=hdrs, timeout=cfg.REQUEST_TIMEOUT_SHORT)
+            code = resp.status_code
+            resp.close()
+        except OSError as e:
+            print("shake network err:", e)
+        if code != 200:
+            # 以前不看状态码：429 / 出错时屏幕上什么都没有，只能猜
+            diag.dbg("shake http {}".format(code))
+            ui.draw_state("error")
+            time.sleep(1)
+        ui.draw_state("idle")
         hw.touch_reset()
         hw.drain_touch()
         _imu_last_shake = time.time()

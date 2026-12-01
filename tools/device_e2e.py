@@ -48,8 +48,9 @@ if not cmd:
     sys.exit('先设 KAGURA_SERVER_CMD，如 KAGURA_SERVER_CMD="node server/dist/kagura.cjs"')
 data = tempfile.mkdtemp(prefix="kagura-device-e2e-")
 port = free_port()
+mqtt_port = free_port()
 env = dict(os.environ, KAGURA_FAKE_PROVIDERS="1", KAGURA_BRAIN="pi", KAGURA_PORT=str(port), KAGURA_MQTT_HOST="127.0.0.1",
-           KAGURA_MQTT_PORT=str(free_port()), KAGURA_STREAM_PORT=str(free_port()), KAGURA_DISC_PORT=str(free_port(socket.SOCK_DGRAM)),
+           KAGURA_MQTT_PORT=str(mqtt_port), KAGURA_STREAM_PORT=str(free_port()), KAGURA_DISC_PORT=str(free_port(socket.SOCK_DGRAM)),
            KAGURA_DATA_DIR=data, KAGURA_NO_PROMPT="1", KAGURA_NO_TRAY="1")
 args = shlex.split(cmd)
 if os.path.exists(os.path.join(ROOT, args[-1])):
@@ -178,6 +179,57 @@ print("  X-Need-Photo                = 拍照 ✓ /chat-vision ✓ 看图回复 
 n = turn("")
 check(n > 0 and ui._last_reply_text, "没听清时应该有一句回复")
 print("  没听清                      = 回了「%s」✓" % ui._last_reply_text)
+
+# ⑥ 摇一摇：GET /shake → 她在后台回一句 → MQTT 推送 → 设备下载播放（推送真的走 MQTT，交给设备的回调入队、主循环消费）
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:
+    mqtt = None
+if mqtt is None:
+    print("  摇一摇                      = 跳过（没装 paho-mqtt）")
+else:
+    pushed = []
+    mc = mqtt.Client()
+    mc.on_message = lambda c, u, m: pushed.append((m.topic, m.payload))
+    mc.connect("127.0.0.1", mqtt_port)
+    mc.subscribe("kagura/push/%s" % cfg.DEVICE_ID)
+    mc.loop_start()
+    _real_sleep(0.3)
+
+    def shake(llm):
+        fake("reset")
+        fake("llm", {"queue": [llm]})
+        del calls[:], states[:], pushed[:]
+        chat._imu_last_shake = 0
+        chat._show_shake_easter_egg()
+        check(not cfg.St.busy, "摇完 St.busy 没还原")
+        t0 = time.time()
+        while not pushed and time.time() - t0 < 10:
+            _real_sleep(0.1)
+        return list(pushed)
+
+    cfg.St.continuous = False
+    got = shake("摇我干嘛呀，想我了？")
+    check(("GET", "shake") in calls, "摇一摇没调 /shake：%r" % calls)
+    check(cfg.St.continuous, "摇一摇之后应该开着连续对话")
+    check(got, "摇一摇之后 10 秒内没收到推送（服务端日志里看 shake → / [push]）")
+    topic, payload = got[0]
+    snd.Speaker = FastSpeaker()
+    snd._stream_bad = False
+    netsvc._pending_push[:] = []
+    netsvc._mqtt_callback(topic.encode(), payload)
+    check(netsvc._pending_push, "推送被设备丢掉了（St.busy=%r）" % cfg.St.busy)
+    netsvc.process_mqtt_queue()
+    check(len(snd.Speaker.out) > 8000, "推送没播出来：%d 字节" % len(snd.Speaker.out))
+    check(any("摇了摇你" in c.get("message", "") for c in fake_log()["llm"]), "模型没收到摇一摇的事件")
+    n = len(snd.Speaker.out)
+    # 连续对话已经开着时再摇：也要她开口（以前是 on → off 只关模式、不说话，主人以为摇一摇坏了）
+    got2 = shake("又摇我。")
+    check(("GET", "shake") in calls, "连续对话开着时再摇，没调 /shake：%r" % calls)
+    check(got2, "连续对话开着时再摇，没收到推送")
+    check(cfg.St.continuous, "再摇不该把连续对话关掉")
+    mc.loop_stop()
+    print("  摇一摇                      = /shake ✓ MQTT 推送 ✓ 设备播出 %d 字节 ✓ 再摇也开口 ✓" % n)
 
 proc.terminate()
 print("\n✅ 设备代码和服务端对得上")
