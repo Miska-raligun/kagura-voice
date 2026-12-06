@@ -213,9 +213,31 @@ const SHELLS: [string, string][] = [
   ["auto", "自动（Windows: PowerShell，其它: bash）"], ["powershell", "PowerShell"], ["cmd", "cmd"], ["wsl", "WSL bash"], ["bash", "bash"], ["sh", "sh"],
 ];
 
+/** 代理现在的情况：挂没挂、哪些主机直连 / 走代理（按需模式下第一次用到时试一下直连，记 30 分钟） */
+function ProxyStatus() {
+  const [s, reload] = useLoad(() => api<any>("/proxy"));
+  useInterval(reload, 10_000);
+  if (!s?.proxy) return null;
+  const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000));
+  return (
+    <div style="margin:8px 0">
+      {s.down
+        ? <p class="over">⚠️ 代理 {s.proxy} 连不上（{s.down.why}），已经先全部直连 {mins(s.now - s.down.since)} 分钟；恢复了会自动切回</p>
+        : <p class="muted">代理 {s.proxy} 正常（{s.mode === "all" ? "全部走代理" : "按需走代理"}）</p>}
+      {s.mode !== "all" && s.routes?.length > 0 && <details>
+        <summary class="muted">最近用到的地址怎么走（{s.routes.length}）</summary>
+        <table><tbody>{s.routes.map((r: any) => <tr><td><code>{r.host}</code></td><td>{r.via === "direct" ? "直连" : "走代理"}</td><td class="muted">{r.why}</td><td class="muted">{mins(s.now - r.at)} 分钟前</td></tr>)}</tbody></table>
+        <Btn small kind="ghost" onClick={async () => { await api("/proxy/forget", { body: {} }); toast("下次用到时重新试直连"); reload(); }}>重新判断</Btn>
+      </details>}
+    </div>
+  );
+}
+
 function Tools({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
   const t = cfg.tools ?? {};
-  const [w, setW] = useState({ enabled: true, search_provider: "auto", search_api_key: "", search_base_url: "", proxy: "", ...(t.web ?? {}) });
+  const list = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
+  const [w, setW] = useState({ enabled: true, search_provider: "auto", search_api_key: "", search_base_url: "", proxy: "", proxy_mode: "auto", ...(t.web ?? {}),
+    proxy_hosts: list(t.web?.proxy_hosts), direct_hosts: list(t.web?.direct_hosts) });
   const [e, setE] = useState({ enabled: true, shell: "auto", wsl_distro: "", timeout_secs: 60, ...(t.exec ?? {}) });
   const [q, setQ] = useState("今天的新闻");
   const [cmd, setCmd] = useState("echo hello from Kagura");
@@ -231,8 +253,14 @@ function Tools({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
           <Field label="搜索服务"><Select value={w.search_provider} onChange={(v) => setW({ ...w, search_provider: v })} options={SEARCH_PROVIDERS} /></Field>
           <Field label="API Key" hint="博查 / Tavily / Brave"><Input type="password" value={w.search_api_key} onInput={(v) => setW({ ...w, search_api_key: v })} /></Field>
           <Field label="SearXNG 地址" hint="如 http://127.0.0.1:8888"><Input value={w.search_base_url} onInput={(v) => setW({ ...w, search_base_url: v })} /></Field>
-          <Field label="网络代理" hint="如 http://127.0.0.1:7890，模型请求同样走代理，本机地址直连"><Input value={w.proxy} onInput={(v) => setW({ ...w, proxy: v })} placeholder="留空则使用 HTTPS_PROXY 环境变量" /></Field>
+          <Field label="网络代理" hint="如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7891。本机 / 局域网地址一律直连；代理挂了自动先直连，恢复了切回"><Input value={w.proxy} onInput={(v) => setW({ ...w, proxy: v })} placeholder="留空则使用 HTTPS_PROXY 环境变量" /></Field>
+          <Field label="代理怎么用" hint={w.proxy_mode === "all" ? "所有联网请求都走代理（以前的做法）：代理一挂，国内的模型、语音也连不上" : "按需：国内能直连的（DeepSeek、MiniMax、百度语音、飞书…）直连；直连不通的、OpenAI / Anthropic / Gemini 这类按地区拒绝的才走代理"}>
+            <Select value={w.proxy_mode} onChange={(v) => setW({ ...w, proxy_mode: v })} options={[["auto", "按需（推荐）"], ["all", "全部走代理"]]} />
+          </Field>
+          <Field label="总是走代理" hint="主机名，逗号隔开；写 example.com 也管 api.example.com。直连连得上、但用起来被拒的服务填这里"><Input value={w.proxy_hosts} onInput={(v) => setW({ ...w, proxy_hosts: v })} placeholder="如 api.example.com" /></Field>
+          <Field label="总是直连" hint="不经代理的主机，逗号隔开"><Input value={w.direct_hosts} onInput={(v) => setW({ ...w, direct_hosts: v })} placeholder="如 api.deepseek.com" /></Field>
         </div>
+        <ProxyStatus />
         <div class="row"><Input value={q} onInput={setQ} /><Btn onClick={async () => { await saveAll(); setSr({ loading: true }); try { setSr(await api("/tools/test-search", { body: { query: q } })); } catch (x: any) { setSr({ errors: [x.message] }); } }}>保存并测试</Btn></div>
         {sr && (sr.loading ? <p class="muted">搜索中…</p> : sr.ok
           ? <><p>✓ {sr.provider}，{sr.ms}ms{sr.proxy ? `，经代理 ${sr.proxy}` : ""}</p><ul>{sr.hits.map((h: any) => <li><a href={h.url} target="_blank">{h.title}</a> <small class="muted">{h.snippet.slice(0, 80)}</small></li>)}</ul></>

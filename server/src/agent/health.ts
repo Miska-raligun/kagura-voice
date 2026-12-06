@@ -20,6 +20,7 @@ export type HealthKind =
   | "watchdog"        // 监工判定在兜圈子，叫停（detail.why）
   | "recall"          // 链式召回：她按编号读原文 / 按关键词搜（ok = 找到了；detail.type = tool / msg / range / session / query / task…）
   | "memory_tidy"     // 记忆整理（detail.status = done / nochange / skipped / failed）
+  | "proxy"           // 网络代理挂了（ok=false，先全部直连）/ 恢复了（ok=true，detail.down_secs）
   | "task_push"       // 待办：她说「时间 / 额度不够、下一轮再做」就收工，可额度还多，顶回去接着做（detail.why / calls / leftMin）
   | "tidy_retry"      // 整理时一段没整理成（超时 / 截断 / 格式不对），切小 / 关思考重试（ok = 重试成了；detail.why）
   | "im_merged"       // 她忙的时候 IM 连发的几条合成一轮（detail.n）
@@ -32,7 +33,8 @@ export function errorClass(msg: string): string {
   const m = msg.toLowerCase();
   if (/429|rate.?limit|too many requests|限流|请求过于频繁/.test(m)) return "限流 429";
   if (/\b5\d\d\b|overload|server error|bad gateway|service unavailable|服务繁忙/.test(m)) return "服务商出错";
-  if (/fetch failed|econn|etimedout|enotfound|socket|network|网络/.test(m)) return "网络";
+  // 「Connection error.」是 OpenAI / Anthropic SDK 连不上时的说法（代理挂了时最常见），以前落进「其它」
+  if (/fetch failed|econn|etimedout|enotfound|socket|network|网络|connection error|connect timeout|und_err|other side closed|代理/.test(m)) return "网络";
   if (/终止|已取消|cancel/.test(m)) return "被取消";
   if (/超时/.test(m)) return "超时";
   if (/空回复/.test(m)) return "空回复";

@@ -30,7 +30,7 @@ import { registerAdminPlugins } from "./admin-plugins.ts";
 import { restartSelf } from "../util/restart.ts";
 import { unzip } from "../util/zip.ts";
 import { resolveInside } from "../agent/paths.ts";
-import { applyProxy, activeProxy } from "../util/proxy.ts";
+import { applyProxy, activeProxy, proxyStatus, forgetRoutes } from "../util/proxy.ts";
 import { search } from "../agent/tools/web.ts";
 import { runShell, shellFor, clipOutput } from "../agent/tools/exec.ts";
 import { ModelRegistry } from "../agent/models.ts";
@@ -637,7 +637,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
       const t = parseToolsConfig(next.tools);
       Object.assign(ctx.cfg.tools.exec, t.exec);
       Object.assign(ctx.cfg.tools.web, t.web);
-      applyProxy(t.web.proxy);
+      applyProxy(t.web);
       hot.push("tools");
     }
     if ("prompt_budgets" in patch) { applyBudgets(next.prompt_budgets); hot.push("prompt_budgets"); }
@@ -660,6 +660,13 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     return json({ status: "quitting" });
   });
   /** 试一下联网搜索（按当前设置） */
+  // 网络代理现在怎么走（util/proxy.ts）：代理挂没挂、哪些主机试过直连 / 走了代理
+  get("/api/admin/proxy", () => {
+    const s = proxyStatus();
+    return json(s ? { ...s, proxy: s.proxy.replace(/\/\/[^@/]*@/, "//***@"), now: Date.now() } : { proxy: "", now: Date.now() });
+  });
+  /** 忘掉试过的结果：下次用到时重新试直连（换了网络 / 代理规则之后） */
+  post("/api/admin/proxy/forget", () => { forgetRoutes(); return json({ status: "ok" }); });
   post("/api/admin/tools/test-search", async (req) => {
     const q = String((req.json() ?? {}).query || "今天的新闻");
     const t0 = Date.now();

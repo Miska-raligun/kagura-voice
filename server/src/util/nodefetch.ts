@@ -55,15 +55,15 @@ function once(url: URL, headers: Record<string, string>, proxy: string, signal?:
   });
 }
 
-/** fetch 的子集（只 GET），给在线更新下载用。proxy() 每次调用时取当前代理设置 */
-export function makeNodeFetch(proxy: () => string = () => ""): typeof fetch {
+/** fetch 的子集（只 GET），给在线更新下载用。proxy(url) 每次请求时问一句这个地址走不走代理（按需走代理，见 util/proxy.ts） */
+export function makeNodeFetch(proxy: (url: URL) => string | Promise<string> = () => ""): typeof fetch {
   return (async (input: any, init: RequestInit = {}) => {
     let url = new URL(String(input));
     const headers: Record<string, string> = {};
     new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
     const signal = init.signal ?? undefined;
     for (let hop = 0; ; hop++) {
-      const res = await once(url, headers, proxy(), signal);
+      const res = await once(url, headers, await proxy(url), signal);
       const loc = res.headers.location;
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && loc) {
         res.resume();                                   // 丢掉重定向的响应体

@@ -92,8 +92,16 @@ export interface ToolsConfig {
     searchBaseUrl: string;
     /** 网络代理（http://127.0.0.1:7890 这种）。空 = 用环境变量 HTTPS_PROXY，没有就直连。对调模型也生效 */
     proxy: string;
+    /** auto = 按需（国内能直连的直连，连不上的、按地区拒绝的才走代理）；all = 全部走代理（以前的做法）。见 util/proxy.ts */
+    proxyMode: "auto" | "all";
+    /** 总是走代理 / 总是直连的主机（后缀匹配） */
+    proxyHosts: string[];
+    directHosts: string[];
   };
 }
+
+/** 主机名单：数组，或者逗号 / 空格 / 换行隔开的一串 */
+const hostList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : String(v ?? "").split(/[\s,，;；]+/)).map((s) => s.trim()).filter(Boolean).slice(0, 200);
 
 /** config.json 里的 tools 段 → ToolsConfig（缺省值在这里） */
 export function parseToolsConfig(t: any = {}): ToolsConfig {
@@ -111,6 +119,9 @@ export function parseToolsConfig(t: any = {}): ToolsConfig {
       searchApiKey: String(w.search_api_key ?? ""),
       searchBaseUrl: String(w.search_base_url ?? ""),
       proxy: String(w.proxy ?? ""),
+      proxyMode: w.proxy_mode === "all" ? "all" : "auto",
+      proxyHosts: hostList(w.proxy_hosts),
+      directHosts: hostList(w.direct_hosts),
     },
   };
 }

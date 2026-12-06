@@ -29,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { isWsl, toLinuxPath } from "./util/platform.ts";
-import { applyProxy, proxiedFetch, activeProxy } from "./util/proxy.ts";
+import { applyProxy, proxiedFetch, proxyFor, onProxyEvent } from "./util/proxy.ts";
 import { makeNodeFetch } from "./util/nodefetch.ts";
 import { UpdateChecker } from "./util/update.ts";
 import { SelfUpdater, installKind } from "./util/selfupdate.ts";
@@ -90,7 +90,9 @@ async function main() {
   const dirs = makeDirs(cfg);
   initLogFile(cfg.dataDir);
   installCrashLogging(() => void gracefulExit(0));
-  const proxy = applyProxy(cfg.tools.web.proxy);
+  // 代理挂了 / 恢复了：记进运行状况（总览「异常记录」里看得到），日志在 util/proxy.ts 里打
+  onProxyEvent((e) => health.record({ kind: "proxy", ok: e.kind === "up", detail: { why: e.why, proxy: e.proxy.replace(/\/\/[^@/]*@/, "//***@"), down_secs: e.downSecs } }));
+  const proxy = applyProxy(cfg.tools.web);
   const fake = cfg.fakeProviders ? new FakeProviders(dirs.ttsCache) : null;
   const speech = fake ? null : new SpeechHub(cfg.baidu, dirs.ttsCache, cfg.speech);
   const voice = fake ?? speech!;
@@ -115,7 +117,7 @@ async function main() {
     ctx.updates.start();
     const kind = installKind();
     // 下载走 Node 自带的 http（undici 在对方断开 + 背压时会抛未捕获异常，见 util/nodefetch.ts）
-    ctx.selfUpdater = new SelfUpdater(cfg.dataDir, makeNodeFetch(activeProxy), kind, kind === "appimage" ? () => setTimeout(() => restartSelf(cfg.dataDir, null), 800) : undefined,
+    ctx.selfUpdater = new SelfUpdater(cfg.dataDir, makeNodeFetch(proxyFor), kind, kind === "appimage" ? () => setTimeout(() => restartSelf(cfg.dataDir, null), 800) : undefined,
       { mirrors: cfg.updateMirrors, port: cfg.adminPort || cfg.port });
   }
 
@@ -123,7 +125,7 @@ async function main() {
   console.log(`  Kagura 语音服务端 ${VERSION}` + (fake ? "（假服务商模式）" : ""));
   console.log("=".repeat(50));
   console.log(`数据目录: ${cfg.dataDir}`);
-  if (proxy) console.log(`网络代理: ${proxy.replace(/\/\/[^@/]*@/, "//***@")}（本机地址直连）`);
+  if (proxy) console.log(`网络代理: ${proxy.replace(/\/\/[^@/]*@/, "//***@")}（${cfg.tools.web.proxyMode === "all" ? "全部走代理，本机地址直连" : "按需：能直连的直连，连不上的才走代理"}；代理挂了自动直连）`);
   if (speech) {
     const name = (id: string) => cfg.speech.providers.find((p) => p.id === id)?.name || id;
     console.log(`语音: 识别 ${name(cfg.speech.asr)} · 合成 ${name(cfg.speech.tts)}`);

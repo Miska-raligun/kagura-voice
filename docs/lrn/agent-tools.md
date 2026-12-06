@@ -15,6 +15,16 @@
   其它渠道可信；嵌套调用（a2a）沿用上层，后台派出的经 `lineage.trusted` 带过去；**不可信会话里 cron_add / cron_update
   的任务标 `untrusted`，跑起来也不可信**（管理界面改过才清掉）——新加任何「替别人跑一轮」的入口都要把可信度带上，
   漏一处就是让陌生人借道执行命令。联网走 `util/proxy.ts`：配了代理就换全局 dispatcher（含调模型），本机地址直连。
+- **按需走代理、代理挂了自动直连**（`util/proxy.ts` 的 `NetRouter`，2026-12-06，主人「代理断了 agent 全挂（Connection error，每个 300 秒），管理端也打不开；能不能仅在需要的时候才用代理？」）：
+  以前配了代理就换成 `EnvHttpProxyAgent`，**所有**联网都绕代理——国内的模型、百度 / MiniMax 语音也绕；代理收了连接却不回话时每个请求干等 undici 默认的 5 分钟（`headersTimeout` 300s），
+  于是 Clash 一挂，所有 agent 的每一轮都 300 秒后「Connection error.」，连主人写的「clash-proxy-guard」定时任务自己也调不了模型。现在全局 dispatcher 是 `NetRouter`，按主机定：
+  本机 / 局域网 / Tailscale（`isLocalHost`）直连 →「总是直连」→「总是走代理」/ `mode: all` / `REGION_BLOCKED`（直连连得上但按地区拒绝：OpenAI、Anthropic、Gemini、FCM 推送…，**试直连判断不出来，只能列名单**）走代理 →
+  其它主机第一次用到时 `probeDirect`（TCP + TLS 握手 4 秒，DNS 污染 / SNI 重置 / 超时都算不通），通了直连、不通走代理，记 `ROUTE_TTL_MS`（30 分钟）。
+  **先定路线再发请求，不做「直连失败再经代理重发」**：fetch 交给 dispatcher 的 body 是只能读一次的流，重发不可靠。没试过的主机 `dispatch` 先返回 true、试完再转给直连 / 代理的 Agent。
+  代理健康：`check()` 每 20 秒（一阵子没走代理就 2 分钟）看端口通不通，走过代理的话再经它 CONNECT 到最近那个主机、做完 TLS 握手（Clash 进程在、节点挂了时端口照样通）；连着两次不行就 `down`、全部直连，好了切回；
+  事件交给主程序记 health `proxy`。经代理的请求 `headersTimeout` = `PROXY_HEADERS_MS`（2 分钟）。不走全局 dispatcher 的在线更新下载（`util/nodefetch.ts`）每次问 `proxyFor(url)`。
+  配置 `tools.web.proxy_mode`（auto 默认 / all）、`proxy_hosts`、`direct_hosts`（`NO_PROXY` 也算直连）；管理界面「设置 → 工具」显示代理状态和每个主机怎么走、能「重新判断」。
+  「Connection error.」（OpenAI / Anthropic SDK 连不上时的说法）以前在 `errorClass` 里落进「其它」，现在算「网络」。
 - **发文件给主人（`send_file`，`agent/tools/send.ts`，2026-11，症状「网页会话里她发不了图片 / 文件，飞书只能带 take_photo 拍的那张」）**：
   只在回复会直接送到人眼前的可信会话里有（`channel` ∈ webchat / feishu / onebot，非子任务）——设备语音、待办、定时任务、heartbeat 里发了没人收，不给；`LOCKED_NAMES` 锁着（能读这台电脑的任意文件，给陌生人就是往外拿文件）。
   执行时把文件**复制**到工作目录 `sent/<日期>/`（重名加序号）、记进 `scope.meta.files`、工具结果里带一行 `[文件 sent/…]`（`SENT_RE`）。别改坏的点：
