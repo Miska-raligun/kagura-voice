@@ -1,5 +1,17 @@
 # Kagura Voice
 
+**她住在你桌上的小设备里，记得你说过的话——而你的数据一步都不出家门。**
+
+[![Release](https://img.shields.io/github/v/release/Miska-raligun/kagura-voice?include_prereleases)](https://github.com/Miska-raligun/kagura-voice/releases)
+[![Self-hosted](https://img.shields.io/badge/self--hosted-数据不出家门-green)](https://github.com/Miska-raligun/kagura-voice)
+[![Stars](https://img.shields.io/github/stars/Miska-raligun/kagura-voice?style=social)](https://github.com/Miska-raligun/kagura-voice)
+
+[English](README.en.md)
+
+![管理界面](docs/screenshots/kagura-admin.jpg)
+
+![演示：网页发消息，设备端语音回复](docs/screenshots/kagura-demo.gif)
+
 一个中文 AI 伙伴：电脑上的服务端负责思考、记事、按时提醒；你可以在网页、手机、飞书 / QQ 上和她聊天、说话。
 有 M5Stack CoreS3 的话，她还能住在桌上的小设备里听、说、看、被摸——硬件是可选的，没有也能用。
 
