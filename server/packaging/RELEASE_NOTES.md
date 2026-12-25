@@ -1,4 +1,14 @@
-## 本版新增（1.0.0-rc.61）
+## 本版新增（1.0.0-rc.62）
+
+- **外部 agent 能用装在 WSL 里的了**（Windows 版）：添加时、或者在它的设置里，「在哪运行」选你的 WSL（例如 Ubuntu），就用 WSL 里的登录和配置
+  - 项目目录写 `~/myapp`、`/home/…` 或 `D:\code\…` 都行。派活、批准、外部任务都支持
+  - WSL 里要装 Node.js（Claude Code 要 22 以上）；项目放在 WSL 里、要用外部任务的还要装 git。要走代理的在 WSL 自己的 shell 里配，Kagura 的代理设置不会带进去
+  - 不影响你在 WSL 里已经装好的 Claude Code：Kagura 另外下载一份程序，登录和配置共用
+  - ⚠️ 还没在真的 WSL 上跑过，连不上的话把页面上的报错和日志里带 `[external]` 的几行发给开发者
+- **外部 agent 不再卡在「正在启动」**：第一次用要下载它的程序（Claude Code 有几百 MB），以前页面不说，5 分钟没下完还会被关掉、下次从头再来。现在先下载再启动，页面显示下了多久，时限 30 分钟，中途可以停
+- 「Agent 通信」的调用图里点外部任务的节点，进它这次干活的会话，不再跳到主会话
+
+## 1.0.0-rc.61
 
 - **能接外部编程 agent 了**（「Agents → ＋ 添加外部 agent」）：Claude Code、Codex、Gemini CLI、OpenCode、Cursor、Copilot CLI、Qwen Code、Kimi Code、pi 等，从 ACP 官方列表里选，填项目目录就行
   - 在会话页直接聊，或者对自己的 agent 说「让 Codex 修一下这个 bug」，做完结果交回来。只有你本人能用
