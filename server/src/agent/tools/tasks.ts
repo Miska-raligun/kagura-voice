@@ -7,6 +7,7 @@ import type { AgentInfo } from "../registry.ts";
 import { nextWindowStart, type Task, type TaskQueue } from "../tasks.ts";
 import { parseAt } from "./cron.ts";
 import { ok, fail } from "./device.ts";
+import type { AgentRegistry } from "../registry.ts";
 
 const fmt = (s: number) => new Date(s * 1000).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -18,7 +19,7 @@ export function parseWhen(when: string | undefined): number | null {
   return parseAt(when!);
 }
 
-export function taskTools(q: TaskQueue) {
+export function taskTools(q: TaskQueue, agents?: AgentRegistry) {
   return (scope: RunScope, agent: AgentInfo): AgentTool<any>[] => {
     if (!scope.trusted || scope.purpose === "task" || scope.kind === "sub") return [];
     const s = q.settings();
@@ -27,6 +28,7 @@ export function taskTools(q: TaskQueue) {
     const brief = (t: Task) => ({ id: t.id, title: t.title, status: t.status, when: when(t), result: t.status === "done" ? t.result.slice(0, 300) : t.error || undefined });
     const mine = (id: string) => { const t = q.get(id); return t && t.agent === agent.id ? t : null; };
     const origin = scope.origin || (scope.channel === "webchat" ? "webchat" : scope.deviceId ? `device:${scope.deviceId}` : "");
+    const workers = (agents?.list() ?? []).filter((a) => a.external && !a.external.terminal && agents!.canContact(agent.id, a.id));
     return [
       {
         name: "task_add", label: "记待办",
@@ -34,11 +36,13 @@ export function taskTools(q: TaskQueue) {
           + "主人说「现在就做」、或者几分钟就能做完的小事，直接做，别记待办。"
           + "到点要说的话、提醒、周期性的事用 cron_add，不用待办。"
           + "detail 要写清楚目标、相关文件路径 / 链接、做到什么程度算完——到时候是另一个你在全新上下文里做，看不到现在的聊天。"
-          + "when 省略 = 今晚静默时段；也可以 now（马上在后台做）、+2h、23:30、2026-10-28 09:00。做完的结果会在早上汇报给主人。",
-        parameters: Type.Object({ title: Type.String(), detail: Type.String(), when: Type.Optional(Type.String()) }),
+          + "when 省略 = 今晚静默时段；也可以 now（马上在后台做）、+2h、23:30、2026-10-28 09:00。做完的结果会在早上汇报给主人。"
+          + (workers.length ? `\n改代码这类也可以交给外部编程 agent 做：worker 填 ${workers.map((a) => `${a.id}（${a.name}，项目 ${a.external!.cwd}）`).join("、")}。它在项目的单独副本里做，改动等主人看过再合并。` : ""),
+        parameters: Type.Object({ title: Type.String(), detail: Type.String(), when: Type.Optional(Type.String()), ...(workers.length ? { worker: Type.Optional(Type.String()) } : {}) }),
         async execute(_id, p: any) {
+          if (p.worker && !workers.some((a) => a.id === p.worker)) return fail(`不能交给 ${p.worker}，可以用的：${workers.map((a) => a.id).join("、") || "没有"}`);
           try {
-            const t = q.add({ agent: agent.id, title: p.title, detail: p.detail, run_at: parseWhen(p.when), origin, trusted: true, source: "agent" });
+            const t = q.add({ worker: p.worker || undefined, agent: agent.id, title: p.title, detail: p.detail, run_at: parseWhen(p.when), origin, trusted: true, source: "agent" });
             return ok(`已记下：${JSON.stringify(brief(t))}。告诉主人记下了、大概什么时候做。`);
           } catch (e: any) { return fail(e.message); }
         },

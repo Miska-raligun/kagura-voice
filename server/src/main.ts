@@ -169,7 +169,7 @@ async function main() {
   sys.extensions.reloadAll().catch((e) => console.log(`[ext] ⚠️  ${e.message}`))
     .then(() => reinstallImportedPackages(cfg.dataDir, sys.packages));
   // 退出 / 重启 / 更新前先正常断开 IM 长连接（飞书：不断开的话事件会继续投给死连接十几分钟）
-  onShutdown("关闭外部 agent", () => sys.external.stopAll());
+  onShutdown("关闭外部 agent", () => { sys.terminals.closeAll(); sys.external.stopAll(); });
   onShutdown("关闭 IM 渠道", () => sys.channels.stopAll());
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { void gracefulExit(0, `收到 ${sig}`); });
   sys.channels.startAll().then(async () => {

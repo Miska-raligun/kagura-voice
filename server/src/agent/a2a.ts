@@ -7,6 +7,7 @@
 //   - 死锁：对方的 main 会话已经在调用链上（A 等 B、B 又要等 A）→ 拒绝并提示直接回复
 //   - 子 agent 不能再 spawn，也不能 send（同 OpenClaw 的 team 预设）
 // 所有调用记进 system.sqlite 的 a2a_log，管理界面可追踪。
+import type { Works } from "./external/works.ts";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Type } from "@earendil-works/pi-ai";
@@ -213,15 +214,25 @@ export class A2A {
         },
       );
       // 外部编程 agent（Claude Code、Codex……）：主人给了权限的才有这个工具，陌生人的会话里没有
-      const ext = scope.trusted ? peers().filter((p) => p.external) : [];
+      const ext = scope.trusted ? peers().filter((p) => p.external && !p.external.terminal) : [];
       if (ext.length) tools.push({
         name: "external_task", label: "交给外部编程 agent",
         description: "把一件编程 / 项目里的活交给外部 agent 在后台做（它在自己的项目目录里读写文件、执行命令；需要批准的操作系统会直接问主人）。立即返回，做完结果自动交回给你。"
-          + "task 要写完整：它看不到你和主人的对话。接着上次的活往下做就把上次返回的会话名填进 session，它还记得前面的。\n可以交给："
+          + "task 要写完整：它看不到你和主人的对话。接着上次的活往下做就把上次返回的会话名填进 session，它还记得前面的。"
+          + (this.works ? "要改的东西多、主人想先看改动再决定、或者主目录正在用：isolate 填 true，它在项目的单独副本（git worktree）里做，做完由主人决定合并还是丢弃。想让几个各做一份来比：agent 填几个 id，用逗号隔开。" : "")
+          + "\n可以交给："
           + ext.map((p) => `${p.id}（${p.name}，项目 ${p.external!.cwd}）`).join("；"),
-        parameters: Type.Object({ agent: Type.String(), task: Type.String(), session: Type.Optional(Type.String({ description: "上次返回的会话名（接着做时填）" })) }),
+        parameters: Type.Object({ agent: Type.String(), task: Type.String(), session: Type.Optional(Type.String({ description: "上次返回的会话名（接着做时填）" })),
+          ...(this.works ? { isolate: Type.Optional(Type.Boolean({ description: "在单独的副本里做" })) } : {}) }),
         execute: async (_id, p: any) => {
-          if (!ext.some((e) => e.id === p.agent)) return fail(`没有外部 agent ${p.agent}，可以用的：${ext.map((e) => e.id).join("、")}`);
+          const ids = [...new Set(String(p.agent).split(/[,，、\s]+/).filter(Boolean))];
+          const no = ids.find((id) => !ext.some((e) => e.id === id));
+          if (no !== undefined || !ids.length) return fail(`没有外部 agent ${no ?? ""}，可以用的：${ext.map((e) => e.id).join("、")}`);
+          if (this.works && !p.session && (ids.length > 1 || p.isolate)) return this.spawnWork(scope, agent, ids, String(p.task));
+          if (ids.length > 1) return fail("接着做一次只能找一个");
+          p.agent = ids[0];
+          const work = this.works && /^[^:]+:work:(\d+)$/.exec(String(p.session ?? ""));
+          if (work) return this.spawnWork(scope, agent, ids, String(p.task), Number(work[1]));
           if (p.session) {
             if (!String(p.session).startsWith(`${p.agent}:sub:`) || !this.rt.store(p.agent).getSession(p.session)) return fail(`没有会话 ${p.session}，不填 session 就是新开一个`);
             if (this.rt.busy(p.agent, p.session)) return fail(`会话 ${p.session} 还在做上一件，等结果交回来再说`);
@@ -233,7 +244,39 @@ export class A2A {
     };
   }
 
+  /** 外部任务：在单独的副本里做（可以几个各做一份）。work = 接着这一件做 */
+  private async spawnWork(scope: RunScope, agent: AgentInfo, ids: string[], task: string, work?: number) {
+    const works = this.works!;
+    for (const id of ids) { const err = this.check(scope, id); if (err) return fail(err); }
+    const running = this.subsRunning.get(agent.id) ?? 0;
+    if (running >= MAX_RUNNING_SUBS) return fail(`你已经有 ${running} 个子任务在后台跑了（上限 ${MAX_RUNNING_SUBS} 个），等它们做完再派`);
+    let w;
+    try { w = work ? works.resume(work, ids[0], task) : await works.create({ task, agents: ids, origin: scope.origin, source: "agent" }); }
+    catch (e: any) { return fail(e.message); }
+    const t0 = Date.now(), id = w.id, key = `${ids[0]}:work:${id}`, title = w.title;
+    const logs = ids.map((x) => this.record({ kind: "spawn", from: scope, to: x, toSession: `${x}:work:${id}`, message: task, status: "running" }));
+    this.subsRunning.set(agent.id, running + 1);
+    const stop = () => { for (const x of ids) works.stop(id, x); };
+    if (scope.cancel?.aborted) stop(); else scope.cancel?.addEventListener("abort", stop, { once: true });
+    const caller = { ...scope, meta: {} };
+    outsideScope(() => {
+      (async () => {
+        let done;
+        try { done = await works.wait(id); }
+        finally { scope.cancel?.removeEventListener("abort", stop); this.subsRunning.set(agent.id, Math.max(0, (this.subsRunning.get(agent.id) ?? 1) - 1)); }
+        ids.forEach((x, i) => { const r = done.runs.find((y) => y.agent === x)!; this.finish(logs[i], r.status === "done" ? "ok" : "error", r.status === "done" ? r.result : r.error, Date.now() - t0); });
+        if (scope.cancel?.aborted) return;
+        await this.deliverResult(caller, title, ids.map((x) => this.agents.get(x)?.name ?? x).join("、"), `${works.report(done)}\n合并还是丢弃由主人定，你不能替主人合并；几份的话说说各自的优缺点。`, logs[0], key);
+      })().catch((e) => console.log(`[a2a] ⚠️  外部任务 #${id} 的结果没交回去: ${e.message}`));
+    });
+    return ok(`已经交出去了：外部任务 #${id}，${ids.map((x) => `${this.agents.get(x)!.name}（会话 ${x}:work:${id}）`).join("、")}，各在单独的副本里做，做完结果会交回给你。`
+      + `${!work && w.dirty ? `注意：主目录里有 ${w.dirty} 个没提交的改动，副本里没有，告诉主人一声。` : ""}现在先告诉主人你安排了。`);
+  }
+
   /** 派一个子任务出去（sessions_spawn / external_task 共用） */
+  /** 外部任务（单独副本、合并）；没有就只能直接在项目目录里做 */
+  works: Works | null = null;
+
   private async spawnSub(scope: RunScope, agent: AgentInfo, p: { task: string; agent?: string; wait?: boolean; session?: string }) {
     const to = p.agent || agent.id;
     const ext = this.agents.get(to)?.external;

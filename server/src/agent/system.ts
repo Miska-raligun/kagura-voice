@@ -1,4 +1,6 @@
 // 内置 agent 系统的装配：注册表 + 模型 + 运行时 + 各工具模块。main.ts 只调这里。
+import { Works } from "./external/works.ts";
+import { Terminals } from "./external/terminal.ts";
 import { ExternalAgents } from "./external/host.ts";
 import { Catalog } from "./external/catalog.ts";
 import { Approvals, approvalText } from "./external/approvals.ts";
@@ -37,7 +39,9 @@ import { ChannelStore } from "../channels/store.ts";
 import { ChannelManager } from "../channels/manager.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { TaskQueue } from "./tasks.ts";
+import { TaskQueue, sessionKeyOf } from "./tasks.ts";
+import { repoRoot } from "./external/git.ts";
+import { inActiveHours } from "./cron.ts";
 import { taskTools } from "./tools/tasks.ts";
 import { setSharedDir } from "./persona.ts";
 import { health } from "./health.ts";
@@ -63,6 +67,9 @@ export interface AgentSystem {
   channels: ChannelManager;
   /** 外部 agent（Claude Code、Codex……） */
   external: ExternalAgents;
+  /** 外部任务（单独副本里做、看改动、合并）；只在内置 agent 模式下有 */
+  works: Works | null;
+  terminals: Terminals;
   mcp: McpManager;
   /** 自带 MCP 组件的单独更新 */
   components: ComponentUpdater;
@@ -159,10 +166,11 @@ export function createAgentSystem(cfg: Config, dirs: Dirs, fake: FakeLlm | null)
   // 监工：每分钟看一眼跑得久的轮次是不是在兜圈子（便宜模型判断，连着两次才叫停）
   const watchdog = new Watchdog(runtime, models, () => !fake && cfg.runtime.watchdog !== false);
   watchdog.start();
-  const external = new ExternalAgents(new Catalog(path.join(cfg.dataDir, "external_agents"), proxiedFetch, process.env.KAGURA_ACP_REGISTRY || undefined), new Approvals(), { version: VERSION, proxy: activeProxy });
+  const external = new ExternalAgents(new Catalog(path.join(cfg.dataDir, "external_agents"), proxiedFetch, process.env.KAGURA_ACP_REGISTRY || undefined), new Approvals(), { version: VERSION, proxy: activeProxy, accountsDir: path.join(cfg.dataDir, "external_accounts") });
+  const terminals = new Terminals(external.catalog);
   runtime.external = external;
   const channels = new ChannelManager(new ChannelStore(path.join(cfg.dataDir, "channels.json")), runtime, registry, undefined, path.join(cfg.dataDir, "channels_seen.json"));
-  return { registry, models, runtime, memories, scheduler: null, tasks: null, a2a, skills, channels, external, mcp, components, extensions, packages, phones, isPhone: (dev) => phones.has(dev) };
+  return { registry, models, runtime, memories, scheduler: null, tasks: null, a2a, skills, channels, external, works: null, terminals, mcp, components, extensions, packages, phones, isPhone: (dev) => phones.has(dev) };
 }
 
 /** 依赖 Ctx 的部分（设备工具要推送、拍照；调度器要投递）在 Ctx 建好之后接上 */
@@ -179,6 +187,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     }),
     channelStatus: () => sys.channels.status(),
     approvals: sys.external.approvals,
+    works: () => sys.works,
     update: () => ctx.updates?.line() ?? "",
     presence: { text: () => ctx.presenceText(), set: (s) => ctx.setPresence(s, ctx.presence?.dev ?? "cores3", "chat") },
     restart: (n) => {
@@ -352,8 +361,27 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   sys.wakeAgent = wakeAgent;
   sys.mcp.onWake = (server, text) => { void wakeAgent(server, text); };
   sys.mcp.onNotify = (server, text) => { void notifyOwner(server, text); };
-  const tasks = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report, reset: (a, k) => runtime.store(a).reset(k), limits: () => runtime.taskLimits() });
+  const tasks: TaskQueue = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report,
+    // 交给外部 agent 的待办：git 项目开单独的副本，不是 git 的就直接在项目目录里做
+    prepare: async (t) => {
+      if (!(await repoRoot(registry.get(t.worker!)!.external!.cwd))) return undefined;
+      return (await works.prepare({ title: t.title, task: t.detail, agents: [t.worker!], origin: t.origin, source: "task" })).id;
+    },
+    summary: async (t) => { if (!t.work) return ""; await works.settle(t.work, t.worker!); const w = works.get(t.work)!; return `${works.changes(w.runs[0])}\n${works.howto(w)}`; }, reset: (a, k) => runtime.store(a).reset(k), limits: () => runtime.taskLimits() });
   sys.tasks = tasks;
+  const works: Works = new Works(tasks.db, registry, {
+    run: (req) => runtime.run(req), busy: (a, k) => runtime.busy(a, k), cancel: (a, k) => { runtime.cancelRun(`${a}|${k}`); },
+  }, ctx.cfg.dataDir);
+  sys.works = works;
+  sys.a2a.works = works;
+  const night = () => inActiveHours(tasks.settings().window, Date.now());
+  works.quiet = night;
+  sys.external.place = (a, key) => works.place(a, key) ?? (key.includes(":task:") ? { cwd: a.external.cwd, auto: "ask", quiet: night() } : null);
+  // 管理界面里派的：做完推给手机（别的来源各有各的汇报）
+  works.onDone = (w) => {
+    if (w.source !== "admin" || Date.now() - sys.external.approvals.seenAt < 10_000) return;
+    for (const id of ctx.webpush?.clients() ?? []) void ctx.webpush!.send(id, { title: `外部任务 #${w.id} 做完了`, body: w.title }).catch(() => {});
+  };
   // 记忆整理：每 N 天在待办的静默时段、她空闲时做一次；结果按 heartbeat 的投递方式告诉主人
   const dailyLines = (agent: { workspace: string }, day: string): string[] => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
@@ -402,9 +430,9 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     const t = tasks.get(id);
     if (!t || t.agent !== agent.id) return null;
     const at = (s: number | null) => (s ? new Date(s * 1000).toLocaleString("zh-CN", { hour12: false }) : "—");
-    return `待办「${t.title}」（${t.status}，开始 ${at(t.started)}，结束 ${at(t.finished)}）\n执行过程：session:${agent.id}:task:${t.id}\n要做的：${t.detail}\n结果：${t.result || t.error || "（还没有）"}`;
+    return `待办「${t.title}」（${t.status}，开始 ${at(t.started)}，结束 ${at(t.finished)}）\n执行过程：session:${sessionKeyOf(t)}\n要做的：${t.detail}\n结果：${t.result || t.error || "（还没有）"}`;
   });
-  runtime.addTools(taskTools(tasks));
+  runtime.addTools(taskTools(tasks, registry));
   // 后台子任务的结果回到发起方后，按消息来源转达：设备 → 推送语音；IM → 发回原聊天并顺带念
   sys.a2a.announce = async (scope, text) => {
     const o = scope.origin ?? "";

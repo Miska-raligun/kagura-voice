@@ -1,0 +1,120 @@
+// 外部任务用到的 git 操作：开 worktree、看改动、合并、丢弃。只调本机的 git，不联网、不推送、不跑仓库里的钩子
+// （外部 agent 改得到钩子文件，替主人合并时不能把它们带起来跑）。
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface FileStat { path: string; add: number; del: number; binary: boolean }
+export interface GitResult { code: number; out: string; err: string }
+
+const SAFE = ["-c", "core.hooksPath=" + path.join(os.tmpdir(), "kagura-no-hooks"), "-c", "commit.gpgsign=false", "-c", "core.longpaths=true", "-c", "core.quotepath=false"];
+const TIMEOUT = 3 * 60_000;
+
+export function gitRaw(cwd: string, args: string[], env: Record<string, string> = {}, maxBuffer = 64 * 1024 * 1024): Promise<GitResult> {
+  return new Promise((resolve, reject) => {
+    execFile("git", [...SAFE, ...args], { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env } }, (e: any, out, err) => {
+      if (e?.code === "ENOENT") return reject(new Error(fs.existsSync(cwd) ? "这台电脑上没装 git（git-scm.com），装好再试" : `没有这个目录：${cwd}`));
+      if (e && typeof e.code !== "number") return reject(new Error(e.killed ? "git 太久没反应，停了" : `git 出错：${e.message.slice(0, 300)}`));
+      resolve({ code: e ? e.code : 0, out: String(out), err: String(err) });
+    });
+  });
+}
+export async function git(cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
+  const r = await gitRaw(cwd, args, env);
+  if (r.code) throw new Error(`git ${args[0]} 失败：${(r.err || r.out).trim().slice(0, 400)}`);
+  return r.out.trimEnd();
+}
+
+/** 所在的 git 仓库根目录；不是仓库返回 "" */
+export async function repoRoot(dir: string): Promise<string> {
+  const r = await gitRaw(dir, ["rev-parse", "--show-toplevel"]);
+  return r.code ? "" : path.resolve(r.out.trim());
+}
+/** 当前分支名；游离状态返回 "" */
+export const currentBranch = async (repo: string) => (await gitRaw(repo, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim();
+
+/** 没设过名字的电脑也能提交 */
+async function identity(repo: string): Promise<string[]> {
+  const r = await gitRaw(repo, ["config", "user.email"]);
+  return r.out.trim() ? [] : ["-c", "user.name=Kagura", "-c", "user.email=kagura@localhost"];
+}
+
+/** 工作目录现在的样子（含没提交的、新建的，不含 .gitignore 掉的）存成一个 tree。用临时索引，不动它自己的暂存区 */
+export async function snapshot(wt: string): Promise<string> {
+  const idx = path.join(os.tmpdir(), `kagura-idx-${crypto.randomUUID()}`);
+  try {
+    const own = path.resolve(wt, await git(wt, ["rev-parse", "--git-path", "index"]));
+    if (fs.existsSync(own)) {
+      fs.copyFileSync(own, idx);
+      // 索引的修改时间要带过去：git 靠它认出「和检出在同一秒、大小没变」的文件要比内容，时间变新了就会漏掉这种改动
+      const t = Math.floor(fs.statSync(own).mtimeMs / 1000);
+      fs.utimesSync(idx, t, t);
+    }
+    await git(wt, ["add", "-A"], { GIT_INDEX_FILE: idx });
+    return await git(wt, ["write-tree"], { GIT_INDEX_FILE: idx });
+  } finally { fs.rmSync(idx, { force: true }); fs.rmSync(`${idx}.lock`, { force: true }); }
+}
+
+export async function stat(repo: string, base: string, tree: string): Promise<FileStat[]> {
+  const out = await git(repo, ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, tree]);
+  return out.split("\0").filter(Boolean).map((l) => {
+    const [a, d, ...p] = l.split("\t");
+    return { path: p.join("\t"), add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" };
+  });
+}
+const PATCH_MAX = 300_000;
+export async function patch(repo: string, base: string, tree: string, file: string): Promise<string> {
+  const out = await git(repo, ["diff", "--no-color", "--no-renames", "--no-ext-diff", "--no-textconv", base, tree, "--", `:(top,literal)${file}`]);
+  return out.length > PATCH_MAX ? `${out.slice(0, PATCH_MAX)}\n…（太长，后面的没显示）` : out;
+}
+
+/** 把现在的样子提交成一个 commit（接在它自己的 HEAD 后面）；没有没提交的改动就是 HEAD */
+export async function commitAll(wt: string, message: string): Promise<string> {
+  const tree = await snapshot(wt);
+  const head = await git(wt, ["rev-parse", "HEAD"]);
+  if (await git(wt, ["rev-parse", "HEAD^{tree}"]) === tree) return head;
+  return await git(wt, [...(await identity(wt)), "commit-tree", tree, "-p", head, "-m", message]);
+}
+
+export class ConflictError extends Error { constructor(readonly files: string[]) { super(`和主目录现在的内容冲突：${files.slice(0, 10).join("、")}${files.length > 10 ? ` 等 ${files.length} 个文件` : ""}`); } }
+
+/** 合并进主目录现在检出的分支。有冲突就不动主目录，抛 ConflictError */
+export async function merge(repo: string, commit: string, message: string): Promise<string> {
+  const id = await identity(repo);
+  const t = await gitRaw(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit]);
+  if (t.code === 1) throw new ConflictError([...new Set(t.out.split("\n").slice(1).map((l) => l.trim()).filter(Boolean))]);
+  if (t.code > 1) {
+    // 老版本 git（2.38 以前）没有「先试一下」：主目录干净才敢真合，冲突了能完整退回去
+    if (await git(repo, ["status", "--porcelain", "--untracked-files=no"])) throw new Error("主目录里有没提交的改动，先提交或收起来再合并（或者把 git 升级到 2.38 以上）");
+  }
+  const r = await gitRaw(repo, [...id, "merge", "--no-ff", "--no-edit", "-m", message, commit]);
+  if (r.code) {
+    const files = (await gitRaw(repo, ["diff", "--name-only", "--diff-filter=U"])).out.split("\n").filter(Boolean);
+    if (files.length) { await gitRaw(repo, ["merge", "--abort"]); throw new ConflictError(files); }
+    // 主目录里有没提交的改动会被盖掉：git 自己会拒绝，什么都没动
+    const msg = (r.err || r.out).trim();
+    throw new Error(/would be overwritten|local changes/i.test(msg) ? `主目录里有没提交的改动和这次的撞上了，先提交或收起来再合并：\n${msg.slice(0, 400)}` : `合并失败：${msg.slice(0, 400)}`);
+  }
+  return await git(repo, ["rev-parse", "HEAD"]);
+}
+
+export async function addWorktree(repo: string, dir: string, branch: string, base: string) {
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  await git(repo, ["worktree", "add", "-b", branch, dir, base]);
+}
+/** 删掉工作目录和分支。dir 必须在 root 下面（免得记录坏了删错地方） */
+export async function removeWorktree(repo: string, dir: string, branch: string, root: string) {
+  const rel = path.relative(root, dir);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error(`不在外部任务的目录里，不删：${dir}`);
+  if (fs.existsSync(dir)) {
+    const r = await gitRaw(repo, ["worktree", "remove", "--force", dir]);
+    if (r.code && fs.existsSync(dir)) {
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+      catch (e: any) { throw new Error(`删不掉 ${dir}（可能还有程序开着里面的文件）：${e.message}`); }
+    }
+  }
+  await gitRaw(repo, ["worktree", "prune"]);
+  await gitRaw(repo, ["branch", "-D", branch]);
+}

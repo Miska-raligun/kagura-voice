@@ -365,3 +365,18 @@ span.who { display:inline-flex; align-items:center; }
 .approval { background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 30px #0006; display: flex; flex-direction: column; gap: 6px; }
 .approval pre { margin: 0; max-height: 34vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; }
 .approval .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 外部任务、终端、限额 */
+.plus { color:var(--ok); } .minus { color:var(--err); }
+.works { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; align-items:start; } .works > .card { margin-bottom:0; min-width:0; display:flex; flex-direction:column; gap:8px; } .works + .card { margin-top:16px; }
+.work-result { max-height:44vh; overflow:auto; font-size:13.5px; }
+.actions.wrap { display:flex; flex-wrap:wrap; gap:6px; }
+.more { display:flex; gap:6px; align-items:center; } .more input { flex:1; min-width:0; }
+.path { word-break:break-all; }
+.diff { display:grid; grid-template-columns:minmax(180px, 260px) minmax(0, 1fr); gap:12px; }
+.diff-files { max-height:70vh; overflow:auto; font-size:12.5px; } .diff-files a { display:flex; justify-content:space-between; gap:8px; padding:4px 8px; border-radius:6px; color:var(--fg); } .diff-files a.on { background:var(--panel2); } .diff-files a span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; } .diff-files small { flex:none; }
+.diff pre { margin:0; max-height:70vh; overflow:auto; font-size:12.5px; line-height:1.5; } .diff pre div { white-space:pre; width:max-content; min-width:100%; }
+.diff .a { background:color-mix(in srgb, var(--ok) 16%, transparent); } .diff .d { background:color-mix(in srgb, var(--err) 16%, transparent); } .diff .k { color:var(--accent); } .diff .h { color:var(--faint); }
+@media (max-width:760px) { .diff { grid-template-columns:1fr; } .diff-files { max-height:24vh; } }
+.term { height:min(62vh, 560px); background:#0b1212; border-radius:8px; padding:8px; overflow:hidden; }
+.quota { display:flex; flex-direction:column; gap:4px; font-size:12.5px; } .quota i { display:inline-block; width:90px; height:6px; margin:0 8px; border-radius:3px; background:var(--panel2); overflow:hidden; vertical-align:middle; } .quota b { display:block; height:100%; background:var(--accent); }

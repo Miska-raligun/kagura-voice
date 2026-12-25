@@ -57,6 +57,8 @@ export class TurnSink {
   private held: any[] = [];
   tools = new Map<string, ToolState>();
   toolNames: string[] = [];
+  /** 它报的会话累计费用（美元）；没报过是 null */
+  cost: number | null = null;
   private said: { text: string; afterTool: number }[] = [];
   constructor(private ev: SinkEvents, private model: string) {}
 
@@ -72,6 +74,7 @@ export class TurnSink {
       case "agent_message_chunk": return this.chunk("text", blockText(u.content));
       case "agent_thought_chunk": return this.chunk("thinking", blockText(u.content));
       case "tool_call": case "tool_call_update": this.tool(u); return;
+      case "usage_update": if (u.cost?.currency === "USD" && Number.isFinite(u.cost.amount)) this.cost = Number(u.cost.amount); return;
       case "plan": {
         const es: any[] = Array.isArray(u.entries) ? u.entries : [];
         this.ev.plan(es.filter((e) => e.status === "completed").length, es.length, String(es.find((e) => e.status === "in_progress")?.content ?? ""));

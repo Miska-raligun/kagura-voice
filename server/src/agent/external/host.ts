@@ -30,26 +30,40 @@ export interface ExternalConfig {
   mode: string;
   /** 它自己的设置项（模型等）：设置项 id → 值 */
   options: Record<string, string>;
+  /** 在外部任务的单独副本里干活时：ask = 都问；edits = 改副本里的文件不问，其它照问；all = 都不问 */
+  auto: "ask" | "edits" | "all";
+  /** 单独登录的账号名（ACCOUNT_ENV 里的才支持）；空 = 这台电脑上已经登录的那个 */
+  account: string;
+  /** 没有 ACP、用终端方式接的：只能在管理界面的终端里用 */
+  terminal: boolean;
 }
+/** 这个会话在哪干活、哪些操作不用问 */
+export interface Place { cwd: string; auto: ExternalConfig["auto"]; /** 主人不在（夜里的待办）：要批准的直接当没批准，不半夜去吵人 */ quiet?: boolean }
+/** 换个配置目录就能登录另一个账号的 */
+export const ACCOUNT_ENV: Record<string, string> = { "claude-acp": "CLAUDE_CONFIG_DIR", "codex-acp": "CODEX_HOME" };
 interface Agent { id: string; name: string; external?: ExternalConfig | null }
 /** 会话映射存哪（AgentStore） */
 export interface ExtStore { getExt(key: string): string; setExt(key: string, v: string): void }
+export interface TurnUsage { input: number; output: number; cacheRead: number; cacheWrite: number; /** 它自己报的费用（美元，按 API 价折算；用订阅的不是真花的钱） */ usd: number }
 
 export interface TurnInput {
   agent: Agent; store: ExtStore; sessionKey: string; text: string; images: { data: string; mimeType: string }[];
-  signal: AbortSignal; origin: string; stage(s: string): void; events: Omit<SinkEvents, "plan">;
+  signal: AbortSignal; origin: string; /** 这一轮最多多久（不给就用 LIMITS.maxMs） */ maxMs?: number; stage(s: string): void; events: Omit<SinkEvents, "plan">;
 }
-export interface TurnOutput { text: string; tools: string[]; stopReason: string }
+export interface TurnOutput { text: string; tools: string[]; stopReason: string; usage: TurnUsage | null }
 
 export interface Choice { value: string; name: string; description: string }
 export interface Setting { id: string; name: string; category: string; current: string; choices: Choice[] }
-export interface AuthMethod { id: string; name: string; description: string; type: string }
+export interface AuthMethod { id: string; name: string; description: string; type: string; args?: string[]; env?: Record<string, string> }
+export interface QuotaPool { poolId: string; label?: string; url?: string; state?: string; meters: { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; resetsAt?: string; status?: string }[] }
 export interface ExternalInfo {
   state: "stopped" | "starting" | "running" | "error"; error: string; title: string; version: string;
   auth: AuthMethod[]; needLogin: boolean;
   modes: Choice[]; mode: string;
   /** 默认用的「每次都问」模式；空 = 它没有这样的模式，问不问由它自己定 */
   askMode: string; settings: Setting[]; sessions: number;
+  /** 账号限额；null = 它不报 */
+  quota: { at: number; pools: QuotaPool[] } | null;
 }
 
 export const LIMITS = {
@@ -65,7 +79,7 @@ const IDLE_KILL_MS = 30 * 60_000;
 /** 「每次都问」的模式在各家叫什么（按先后挑第一个有的）。Codex 的 read-only = 改文件、联网都要问 */
 const ASK_MODES = ["default", "ask", "manual", "always-ask", "read-only"];
 
-interface Session { id: string; sink: TurnSink | null; ask: ((p: any) => Promise<any>) | null; touch: () => void }
+interface Session { id: string; sink: TurnSink | null; ask: ((p: any) => Promise<any>) | null; touch: () => void; /** 它报的累计费用 */ cost: number }
 interface Proc { conn: AcpConnection; init: any; sessions: Map<string, Session>; turns: number; used: number }
 
 export function validateCwd(cwd: string, dataRoot = ""): string {
@@ -96,13 +110,38 @@ export function readSettings(res: any): { modes: Choice[]; mode: string; modeOpt
 }
 export const askModeOf = (modes: Choice[]) => ASK_MODES.find((m) => modes.some((x) => x.value === m)) ?? "";
 
+/** 改的文件是不是都在 root 里面（跟着符号链接看真实位置；.git 不算，改钩子能执行命令） */
+export function editsInside(tool: { kind: string; rawInput: any; content: any[]; locations: any[] }, root: string): boolean {
+  if (!["edit", "delete", "move"].includes(tool.kind) || tool.rawInput?.command || tool.rawInput?.cmd) return false;
+  const paths = [...tool.locations.map((l) => l?.path), ...tool.content.filter((c) => c?.type === "diff").map((c) => c.path)].filter((p) => typeof p === "string" && p);
+  if (!paths.length) return false;
+  let home: string;
+  try { home = fs.realpathSync(root); } catch { return false; }
+  return paths.every((p) => {
+    let cur = path.resolve(root, p);
+    const rest: string[] = [];
+    for (;;) {
+      try { fs.lstatSync(cur); break; } catch { /* 还没有这一级 */ }
+      const up = path.dirname(cur);
+      if (up === cur) return false;
+      rest.unshift(path.basename(cur)); cur = up;
+    }
+    let real: string;
+    try { real = path.join(fs.realpathSync(cur), ...rest); } catch { return false; }        // 断了的符号链接：不替主人猜
+    const rel = path.relative(home, real);
+    return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel) && !rel.split(/[\\/]/).some((x) => x.toLowerCase() === ".git");
+  });
+}
+
 export class ExternalAgents {
   private procs = new Map<string, Promise<Proc>>();
   private live = new Map<string, Proc>();
   private infos = new Map<string, ExternalInfo>();
   private reaper: ReturnType<typeof setInterval>;
+  /** 会话 → 工作目录和权限（外部任务、待办各有各的），不给就是项目目录、都问 */
+  place: (a: any, sessionKey: string) => Place | null = () => null;
 
-  constructor(readonly catalog: Catalog, readonly approvals: Approvals, private opts: { version: string; proxy?: () => string } ) {
+  constructor(readonly catalog: Catalog, readonly approvals: Approvals, private opts: { version: string; proxy?: () => string; accountsDir?: string } ) {
     this.reaper = setInterval(() => {
       for (const [id, p] of this.live) if (!p.turns && Date.now() - p.used > IDLE_KILL_MS) { console.log(`[external] 💤 ${id} 闲了半小时，先关掉`); this.stop(id); }
     }, 60_000);
@@ -110,13 +149,29 @@ export class ExternalAgents {
   }
 
   info(id: string): ExternalInfo {
-    const i = this.infos.get(id) ?? { state: "stopped", error: "", title: "", version: "", auth: [], needLogin: false, modes: [], mode: "", askMode: "", settings: [], sessions: 0 };
+    const i = this.infos.get(id) ?? { state: "stopped", error: "", title: "", version: "", auth: [], needLogin: false, modes: [], mode: "", askMode: "", settings: [], sessions: 0, quota: null };
     return { ...i, sessions: this.live.get(id)?.sessions.size ?? 0 };
   }
   private set(id: string, p: Partial<ExternalInfo>) { this.infos.set(id, { ...this.info(id), ...p }); }
 
   stop(id: string) { this.live.get(id)?.conn.kill(); this.live.delete(id); this.procs.delete(id); }
   stopAll() { clearInterval(this.reaper); for (const id of [...this.live.keys()]) this.stop(id); }
+
+  /** 它的环境变量：系统的 + 代理 + 账号目录 + 自己填的 */
+  private accountEnv(a: Agent): Record<string, string> {
+    const x = a.external!, k = ACCOUNT_ENV[x.registry_id];
+    if (!x.account || !k || !this.opts.accountsDir) return {};
+    const dir = path.join(this.opts.accountsDir, x.registry_id, x.account);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return { [k]: dir };
+  }
+  /** 在终端里跑它：登录（方法自带的参数接在启动命令后面），或者用终端方式接的 agent 本身 */
+  async terminalSpec(a: Agent, method?: string): Promise<{ command: string; args: string[]; env: Record<string, string>; cwd: string }> {
+    const x = a.external!, m = method ? this.info(a.id).auth.find((y) => y.id === method && y.type === "terminal") : undefined;
+    if (method && !m) throw new Error("没有这种登录方式");
+    const spec = x.command ? { command: x.command, args: x.args, env: {} } : await this.catalog.resolve(x.launch, () => {});
+    return { command: spec.command, args: [...spec.args, ...(m?.args ?? [])], env: this.envOf({ ...spec.env, ...this.accountEnv(a) }, { ...x.env, ...(m?.env ?? {}) }), cwd: validateCwd(x.cwd) };
+  }
 
   private envOf(extra: Record<string, string>, own: Record<string, string>): Record<string, string> {
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== undefined)) as any;
@@ -148,8 +203,9 @@ export class ExternalAgents {
     stage("正在启动");
     const t0 = Date.now();
     const sessions = new Map<string, Session>();
-    const conn: AcpConnection = new AcpConnection({ command: spec.command, args: spec.args, env: this.envOf(spec.env, x.env), cwd }, {
+    const conn: AcpConnection = new AcpConnection({ command: spec.command, args: spec.args, env: this.envOf({ ...spec.env, ...this.accountEnv(a) }, x.env), cwd }, {
       notify: (method, p) => {
+        if (method === "quota/status_update") { this.setQuota(a.id, p); return; }
         if (method !== "session/update") return;
         const s = sessions.get(String(p.sessionId));
         if (!s) return;
@@ -174,13 +230,13 @@ export class ExternalAgents {
     try {
       const init = await conn.request("initialize", {
         protocolVersion: PROTOCOL_VERSION, clientInfo: { name: "kagura", title: "Kagura", version: this.opts.version },
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
       }, LIMITS.initMs);
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error(`它用的 ACP 协议版本是 ${init.protocolVersion}，这里只支持 ${PROTOCOL_VERSION}`);
       const proc: Proc = { conn, init, sessions, turns: 0, used: Date.now() };
       this.live.set(a.id, proc);
       this.set(a.id, { state: "running", error: "", title: String(init.agentInfo?.title ?? init.agentInfo?.name ?? ""), version: String(init.agentInfo?.version ?? ""),
-        auth: (init.authMethods ?? []).map((m: any) => ({ id: String(m.id), name: String(m.name ?? m.id), description: String(m.description ?? ""), type: String(m.type ?? "agent") })) });
+        auth: (init.authMethods ?? []).map((m: any) => ({ id: String(m.id), name: String(m.name ?? m.id), description: String(m.description ?? ""), type: String(m.type ?? "agent"), ...(m.type === "terminal" ? { args: (Array.isArray(m.args) ? m.args : []).map(String), env: m.env && typeof m.env === "object" && !Array.isArray(m.env) ? m.env : {} } : {}) })) });
       console.log(`[external] ▶️  ${a.id} 起来了（${init.agentInfo?.name ?? spec.command} ${init.agentInfo?.version ?? ""}，${((Date.now() - t0) / 1000).toFixed(1)}s）`);
       return proc;
     } catch (e: any) {
@@ -196,8 +252,8 @@ export class ExternalAgents {
   }
 
   /** 开一个 / 接回一个 ACP 会话，并把权限模式和设置项调好 */
-  private async open(a: Agent, p: Proc, resumeId: string): Promise<{ s: Session; resumed: boolean }> {
-    const cwd = validateCwd(a.external!.cwd);
+  private async open(a: Agent, p: Proc, resumeId: string, dir = a.external!.cwd): Promise<{ s: Session; resumed: boolean }> {
+    const cwd = validateCwd(dir);
     const caps = p.init.agentCapabilities ?? {};
     const how = caps.sessionCapabilities?.resume ? "session/resume" : caps.loadSession ? "session/load" : "";
     let id = "", res: any = null;
@@ -208,7 +264,7 @@ export class ExternalAgents {
       }
       if (!id) { res = await p.conn.request("session/new", { cwd, mcpServers: [] }, LIMITS.initMs); id = String(res.sessionId); }
     } catch (e: any) { throw e.code === AUTH_REQUIRED ? this.loginError(a, e.message) : new Error(`${a.name} 开不了会话：${e.message}`); }
-    const s: Session = { id, sink: null, ask: null, touch: () => {} };
+    const s: Session = { id, sink: null, ask: null, touch: () => {}, cost: 0 };
     const r = readSettings(res);
     const askMode = askModeOf(r.modes);
     this.set(a.id, { needLogin: false, modes: r.modes, askMode, settings: r.settings });
@@ -229,10 +285,24 @@ export class ExternalAgents {
     return { s, resumed: id === resumeId };
   }
 
+  private setQuota(id: string, q: any) { if (Array.isArray(q?.pools)) this.set(id, { quota: { at: Date.now(), pools: q.pools.map((x: any) => ({ ...x, meters: Array.isArray(x.meters) ? x.meters : [] })) } }); }
+  /** 问它账号限额还剩多少（它自己去查，Kagura 不碰登录凭据）。不支持的、没在运行的就用上次的 */
+  async quota(id: string): Promise<ExternalInfo["quota"]> {
+    const p = this.live.get(id);
+    if (p?.init.agentCapabilities?.quota) {
+      try { this.setQuota(id, await p.conn.request("quota/status", {}, 20_000)); }
+      catch (e: any) { console.log(`[external] ⚠️  ${id} 的限额没查到: ${e.message}`); }
+    }
+    return this.info(id).quota;
+  }
+
   /** 管理界面「测试连接」：启动、开个会话看看登录没有、有哪些模式和设置 */
   async test(a: Agent): Promise<ExternalInfo> {
+    if (a.external!.terminal) throw new Error(`${a.name} 是用终端方式接的，直接打开终端用`);
+    if (this.info(a.id).needLogin && !this.live.get(a.id)?.turns) this.stop(a.id);       // 可能刚在终端里登录过：重新起才认得
     const p = await this.connect(a, () => {});
     const { s } = await this.open(a, p, "");
+    await this.quota(a.id);
     p.sessions.delete(s.id);
     if (p.init.agentCapabilities?.sessionCapabilities?.close) await p.conn.request("session/close", { sessionId: s.id }, 10_000).catch(() => {});
     p.used = Date.now();
@@ -250,6 +320,8 @@ export class ExternalAgents {
   async turn(t: TurnInput): Promise<TurnOutput> {
     const a = t.agent, x = a.external!;
     if (t.signal.aborted) throw new Error("已取消");
+    if (x.terminal) throw new Error(`${a.name} 是用终端方式接的，只能在管理界面「Agents → ${a.name}」的终端里用`);
+    const place = this.place(a, t.sessionKey) ?? { cwd: x.cwd, auto: "ask" as const };
     // 别的会话正在启动它时一起等，但主人叫停这一轮就不等了
     const cancelled = new Promise<never>((_, no) => t.signal.addEventListener("abort", () => no(new Error("已取消")), { once: true }));
     cancelled.catch(() => {});
@@ -259,18 +331,22 @@ export class ExternalAgents {
     let s: Session | undefined;
     try {
       t.stage("接上会话");
-      const cwd = validateCwd(x.cwd);
-      let saved: { id: string; cwd: string } | null = null;
+      const cwd = validateCwd(place.cwd);
+      let saved: { id: string; cwd: string; cost?: number } | null = null;
       try { saved = JSON.parse(t.store.getExt(t.sessionKey) || "null"); } catch { /* 当没有 */ }
       if (saved && saved.cwd !== cwd) saved = null;
       s = saved ? p.sessions.get(saved.id) : undefined;
       if (!s) {
-        const o = await Promise.race([this.open(a, p, saved?.id ?? ""), cancelled]);
+        const o = await Promise.race([this.open(a, p, saved?.id ?? "", cwd), cancelled]);
         s = o.s;
-        t.store.setExt(t.sessionKey, JSON.stringify({ id: s.id, cwd }));
+        if (o.resumed) s.cost = saved?.cost ?? 0;
+        t.store.setExt(t.sessionKey, JSON.stringify({ id: s.id, cwd, cost: s.cost }));
         if (saved && !o.resumed) t.events.message({ role: "assistant", content: [{ type: "text", text: `（${a.name} 那边接不上之前的会话，从这里起是新的上下文：前面说过的它不记得了。）` }], api: "acp", provider: "external", model: "note", usage: undefined, stopReason: "stop", timestamp: Date.now() });
       }
-      return await this.prompt(t, p, s);
+      const before = s.cost;
+      const r = await this.prompt(t, p, s, { ...place, cwd });
+      if (s.cost !== before) t.store.setExt(t.sessionKey, JSON.stringify({ id: s.id, cwd, cost: s.cost }));
+      return r;
     } finally {
       if (s) { s.sink = null; s.ask = null; s.touch = () => {}; }
       p.turns--;
@@ -278,7 +354,7 @@ export class ExternalAgents {
     }
   }
 
-  private async prompt(t: TurnInput, p: Proc, s: Session): Promise<TurnOutput> {
+  private async prompt(t: TurnInput, p: Proc, s: Session, place: Place): Promise<TurnOutput> {
     const a = t.agent;
     const busy = "正在干活";
     let plan = "";
@@ -286,15 +362,27 @@ export class ExternalAgents {
     const sink = new TurnSink({ ...t.events, plan: (done, total, now) => { plan = `计划 ${done}/${total}${now ? `：${now.slice(0, 40)}` : ""}`; t.stage(plan); } }, x(a));
     let last = Date.now(), start = last, tick = last, waiting = 0, why = "";
     const stopAc = new AbortController();        // 停这一轮：主人叫停、超时都走它，等着的批准请求一起撤掉
+    // 费用是这个会话累计的，这一轮花的 = 差值（它重新计数时从头算）
+    const cost0 = s.cost;
+    const denied: string[] = [];
     s.sink = sink;
     s.touch = () => { last = Date.now(); };
     s.ask = async (q) => {
       const tool = sink.tool(q.toolCall ?? {});
       const options = (Array.isArray(q.options) ? q.options : []).map((o: any) => ({ id: String(o.optionId), name: String(o.name ?? o.optionId), kind: String(o.kind ?? "") }));
+      const once = options.find((o: any) => o.kind === "allow_once");
+      if (once && (place.auto === "all" || (place.auto === "edits" && editsInside(tool, place.cwd)))) return { outcome: { outcome: "selected", optionId: once.id } };
+      if (place.quiet) {
+        const what = approvalDetail(tool).replace(/\s+/g, " ").slice(0, 100);
+        denied.push(what);
+        console.log(`[external] 🌙 ${a.id} 想${KIND[tool.kind] ?? "用一个工具"}，主人不在，没批准：${what}`);
+        const no = options.find((o: any) => o.kind === "reject_once") ?? options.find((o: any) => String(o.kind).startsWith("reject"));
+        return { outcome: no ? { outcome: "selected", optionId: no.id } : { outcome: "cancelled" } };
+      }
       waiting++;
       t.stage("等主人批准");
       try {
-        const id = await this.approvals.ask({ agent: a.id, agentName: a.name, session: t.sessionKey, action: tool.kind === "other" ? "用一个工具" : KIND[tool.kind] ?? "用一个工具", detail: approvalDetail(tool), cwd: a.external!.cwd, options, origin: t.origin }, stopAc.signal);
+        const id = await this.approvals.ask({ agent: a.id, agentName: a.name, session: t.sessionKey, action: tool.kind === "other" ? "用一个工具" : KIND[tool.kind] ?? "用一个工具", detail: approvalDetail(tool), cwd: place.cwd, options, origin: t.origin }, stopAc.signal);
         return { outcome: id ? { outcome: "selected", optionId: id } : { outcome: "cancelled" } };
       } finally { waiting--; last = Date.now(); if (!waiting) t.stage(plan || busy); }
     };
@@ -315,6 +403,7 @@ export class ExternalAgents {
         if (p.turns <= 1) this.stop(a.id);
       }, LIMITS.cancelMs);
     };
+    const maxMs = Math.min(LIMITS.maxMs, t.maxMs ?? Infinity);
     const onAbort = () => stop("已取消");
     t.signal.addEventListener("abort", onAbort, { once: true });
     if (t.signal.aborted) onAbort();
@@ -324,7 +413,7 @@ export class ExternalAgents {
       if (waiting) { start += dt; last = now; return; }          // 等主人批准不算它的时间
       const lim = sink.running ? LIMITS.toolMs : LIMITS.idleMs;
       if (now - last > lim) stop(`${a.name} 超时（${Math.round(lim / 60000)} 分钟没有任何进展）`);
-      else if (now - start > LIMITS.maxMs) stop(`${a.name} 超时（这一轮超过 ${Math.round(LIMITS.maxMs / 60000)} 分钟）`);
+      else if (now - start > maxMs) stop(`${a.name} 超时（这一轮超过 ${Math.round(maxMs / 60000)} 分钟）`);
     }, LIMITS.tickMs);
     try {
       const canSee = !!p.init.agentCapabilities?.promptCapabilities?.image;
@@ -335,11 +424,17 @@ export class ExternalAgents {
       sink.end();
       const stopReason = String(r.stopReason ?? "end_turn");
       const note = stopReason === "refusal" ? "（它拒绝了这个请求）" : stopReason === "max_tokens" ? "（写到输出上限被截断了）" : stopReason === "max_turn_requests" ? "（到了它自己的单轮上限，说「继续」可以接着做）" : "";
-      return { text: [sink.finalText, note].filter(Boolean).join("\n") || "（做完了，它没有留下说明）", tools: sink.toolNames, stopReason };
+      // 放在前面：待办靠最后一行判断做没做完
+      const skipped = denied.length ? `（有 ${denied.length} 个操作因为你不在、没人批准，没有执行：${denied.slice(0, 5).join("；")}${denied.length > 5 ? "……" : ""}）` : "";
+      const n = (v: any) => (Number.isFinite(v) && v > 0 ? Number(v) : 0), u = r.usage;
+      const usage = u || sink.cost !== null ? { input: n(u?.inputTokens), output: n(u?.outputTokens) , cacheRead: n(u?.cachedReadTokens), cacheWrite: n(u?.cachedWriteTokens), usd: 0 } : null;
+      if (usage && sink.cost !== null) { usage.usd = sink.cost >= cost0 ? sink.cost - cost0 : sink.cost; s.cost = sink.cost; }
+      return { usage, text: [skipped, sink.finalText, note].filter(Boolean).join("\n") || "（做完了，它没有留下说明）", tools: sink.toolNames, stopReason };
     } catch (e: any) {
       sink.end(why ? "（没做完就停了）" : "");
       if (why) throw new Error(why);
       if (e.code === AUTH_REQUIRED) throw this.loginError(a, e.message);
+      if (e.code === -32003) throw new Error(`${a.name} 的额度用完了${e.data?.resetsAt ? `，${new Date(e.data.resetsAt).toLocaleString("zh-CN", { hour12: false })} 恢复` : ""}（${e.message}）`);
       throw new Error(p.conn.dead ? `${a.name} 的${p.conn.dead}${p.conn.stderr.trim() ? `：${p.conn.stderr.trim().slice(-300)}` : ""}` : `${a.name} 出错了：${e.message}`);
     } finally {
       clearInterval(timer);

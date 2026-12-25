@@ -15,6 +15,7 @@ import { A2A } from "./pages/a2a.tsx";
 import { Channels } from "./pages/channels.tsx";
 import { Devices } from "./pages/devices.tsx";
 import { Usage } from "./pages/usage.tsx";
+import { Works } from "./pages/works.tsx";
 import { ApprovalBar } from "./pages/external.tsx";
 import { Settings } from "./pages/settings.tsx";
 import { Logs } from "./pages/health.tsx";
@@ -33,6 +34,7 @@ const GROUPS: [string, Page[]][] = [
     ["plugins", "扩展 / MCP", "puzzle", Plugins],
     ["jobs", "定时任务", "clock", Jobs],
     ["tasks", "待办", "moon", Tasks],
+    ["works", "外部任务", "branch", Works],
     ["a2a", "Agent 通信", "link", A2A],
   ]],
   ["连接", [

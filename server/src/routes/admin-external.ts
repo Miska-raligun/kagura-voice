@@ -4,6 +4,8 @@ import { json, type Req, type Res, type Router } from "../http/router.ts";
 import type { AgentSystem } from "../agent/system.ts";
 import type { AgentInfo } from "../agent/registry.ts";
 import { validateCwd } from "../agent/external/host.ts";
+import { open, workKey, type Work } from "../agent/external/works.ts";
+import { currentBranch } from "../agent/external/git.ts";
 import { which } from "../agent/external/catalog.ts";
 import type { Approvals, Decision } from "../agent/external/approvals.ts";
 import { isLocal } from "./admin.ts";
@@ -20,6 +22,7 @@ export function answerApproval(ap: Approvals, id: string, body: any): Res {
 /** 新建 / 修改时填的那几项，检查过再存 */
 export function checkExternal(x: any, dataDir: string): any {
   const out = { ...x };
+  if (out.auto !== undefined && !["ask", "edits", "all"].includes(out.auto)) throw new Error("权限选项不对");
   if (out.cwd !== undefined) out.cwd = validateCwd(out.cwd, dataDir);
   if (out.command !== undefined) out.command = String(out.command).trim();
   delete out.launch; delete out.version;         // 启动方式只从注册表抄，不收页面传来的
@@ -47,7 +50,7 @@ export function registerAdminExternal(r: Router, sys: AgentSystem, dataDir: stri
   /** { id, name, registry_id | command + args, cwd, env, delegates: 哪些自己的 agent 可以派活给它 } */
   r.add("POST", "/api/admin/external", guard(async (req) => {
     const d = req.json() ?? {};
-    const x = checkExternal({ cwd: d.cwd ?? "", env: d.env, command: d.command ?? "", args: d.args }, dataDir);
+    const x = checkExternal({ cwd: d.cwd ?? "", env: d.env, command: d.command ?? "", args: d.args, terminal: !!d.terminal && !d.registry_id }, dataDir);
     if (d.registry_id) {
       const e = (await external.catalog.list()).agents.find((a) => a.id === d.registry_id);
       if (!e) throw new Error(`注册表里没有 ${d.registry_id}`);
@@ -77,6 +80,64 @@ export function registerAdminExternal(r: Router, sys: AgentSystem, dataDir: stri
     registry.update(a.id, { external: { ...a.external!, version: e.version, launch: e.launch } });
     external.stop(a.id);
     return json({ version: e.version, changed: e.version !== before });
+  }));
+
+  // ── 用量和限额 ──
+  const usageOf = (a: AgentInfo) => { const s = runtime.store(a.id); return { id: a.id, name: a.name, day: s.externalUsage(1), week: s.externalUsage(7), month: s.externalUsage(30), quota: external.info(a.id).quota }; };
+  r.add("GET", "/api/admin/external-usage", guard(() => json(registry.list().filter((a) => a.external && !a.external.terminal).map(usageOf))));
+  r.add("POST", "/api/admin/external/<id>/quota", guard(async (req) => { const a = ext(req.params.id); await external.quota(a.id); return json(usageOf(a)); }));
+
+  // ── 终端 ──
+  const T = sys.terminals;
+  const size = (d: any): [number, number] => [Math.min(500, Math.max(20, Math.trunc(Number(d?.cols)) || 100)), Math.min(200, Math.max(5, Math.trunc(Number(d?.rows)) || 30))];
+  r.add("GET", "/api/admin/terminals", guard((req) => json(T.list(req.query.get("agent") ?? undefined))));
+  /** { method } = 在终端里登录；不带 = 打开用终端方式接的那个 agent */
+  r.add("POST", "/api/admin/external/<id>/terminal", guard(async (req) => {
+    const a = ext(req.params.id), d = req.json() ?? {};
+    if (!d.method && !a.external!.terminal) throw new Error("它走 ACP，直接在会话页里用");
+    return json(await T.open(a.id, d.method ? `登录 ${a.name}` : a.name, await external.terminalSpec(a, d.method ? String(d.method) : undefined), ...size(d)), 201);
+  }));
+  r.add("GET", "/api/admin/terminals/<tid>/stream", guard((req) => {
+    if (!T.list().some((t) => t.id === req.params.tid)) return json({ error: "这个终端已经关了" }, 404);
+    return { status: 200, headers: {}, body: "", raw: (res) => new Promise<void>((done) => {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      let off = () => {};
+      const end = () => { off(); done(); };
+      res.on("close", end);
+      res.flushHeaders();
+      off = T.watch(req.params.tid, (s) => { if (s === null) res.end(); else res.write(s); });
+    }) };
+  }));
+  r.add("POST", "/api/admin/terminals/<tid>/input", guard((req) => { T.write(req.params.tid, String(req.json()?.data ?? "")); return json({ ok: true }); }));
+  r.add("POST", "/api/admin/terminals/<tid>/resize", guard((req) => { const [c, l] = size(req.json()); T.resize(req.params.tid, c, l); return json({ ok: true }); }));
+  r.add("DELETE", "/api/admin/terminals/<tid>", guard((req) => { T.close(req.params.tid); return json({ ok: true }); }));
+
+  // ── 外部任务 ──
+  const W = () => { if (!sys.works) throw new Error("外部任务只在内置 agent 模式下可用"); return sys.works; };
+  const num = (req: Req) => Number(req.params.wid);
+  const live = () => new Map(runtime.activeRuns().map((x) => [x.key, x]));
+  const view = (w: Work) => { const m = live(); return { ...w, runs: w.runs.map((x) => { const k = workKey(x.agent, w.id), run = m.get(`${x.agent}|${k}`); return { ...x, name: registry.get(x.agent)?.name ?? x.agent, session: k, busy: !!run || x.status === "running", stage: run?.stage ?? "" }; }) }; };
+  r.add("GET", "/api/admin/works", guard(() => json(W().list().map(view))));
+  r.add("GET", "/api/admin/works/<wid>", guard(async (req) => {
+    const w = W().get(num(req));
+    if (!w) return json({ error: "没有这个外部任务" }, 404);
+    return json({ ...view(w), now: w.runs.some(open) ? await currentBranch(w.repo).catch(() => "") : "" });
+  }));
+  r.add("POST", "/api/admin/works", guard(async (req) => {
+    const d = req.json() ?? {};
+    return json(view(await W().create({ title: d.title ? String(d.title) : undefined, task: String(d.task ?? ""), agents: (Array.isArray(d.agents) ? d.agents : []).map(String), repo: d.repo ? String(d.repo) : undefined, source: "admin" })), 201);
+  }));
+  r.add("DELETE", "/api/admin/works/<wid>", guard((req) => { W().remove(num(req)); return json({ ok: true }); }));
+  const act = (name: string, fn: (id: number, agent: string, d: any) => unknown) =>
+    r.add("POST", `/api/admin/works/<wid>/<aid>/${name}`, guard(async (req) => json((await fn(num(req), req.params.aid, req.json() ?? {})) ?? { ok: true })));
+  act("continue", (id, a, d) => view(W().resume(id, a, String(d.text ?? ""))));
+  act("stop", (id, a) => W().stop(id, a));
+  act("merge", (id, a, d) => { if (!d.into) throw new Error("要说明合并到哪个分支"); return W().merge(id, a, String(d.into)); });
+  act("drop", (id, a) => W().drop(id, a));
+  r.add("GET", "/api/admin/works/<wid>/<aid>/diff", guard(async (req) => {
+    const file = req.query.get("file");
+    if (file) return json({ patch: await W().patch(num(req), req.params.aid, String(req.query.get("tree") ?? ""), file) });
+    return json(await W().measure(num(req), req.params.aid));
   }));
 
   r.add("GET", "/api/admin/approvals", guard(() => { external.approvals.seenAt = Date.now(); return json(external.approvals.list().map((a) => ({ ...a, cwd: path.normalize(a.cwd) }))); }));

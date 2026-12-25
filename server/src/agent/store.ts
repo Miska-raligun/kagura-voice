@@ -7,7 +7,7 @@ export interface SessionRow {
   key: string; kind: string; channel: string; created: number; updated: number;
   summary: string; messages: number;
 }
-export interface UsageRow { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
+export interface UsageRow { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; usd?: number }
 
 export class AgentStore {
   db: DatabaseSync;
@@ -35,7 +35,14 @@ export class AgentStore {
     // owner：主人本人参与的会话（可信的那几种：设备、网页、主人私聊）。「近况」只从这些会话里摘，陌生人 / 群聊不混进来
     try { this.db.exec("ALTER TABLE sessions ADD COLUMN owner INTEGER NOT NULL DEFAULT 0"); } catch { /* 已有 */ }
     // ext：外部 agent 那边对应的会话（external/host.ts 存的 JSON）；清空上下文时一起清，下一句就是新会话
+    // usd：外部 agent 自己报的费用，跟按单价算的 cost（人民币）不是一回事，不加在一起
+    try { this.db.exec("ALTER TABLE usage ADD COLUMN usd REAL NOT NULL DEFAULT 0"); } catch { /* 已有 */ }
     try { this.db.exec("ALTER TABLE sessions ADD COLUMN ext TEXT NOT NULL DEFAULT ''"); } catch { /* 已有 */ }
+  }
+
+  /** 外部 agent 最近 n 天的用量；usd 是它自己报的（按 API 价折算） */
+  externalUsage(days: number) {
+    return this.db.prepare("SELECT COUNT(*) AS turns, COALESCE(SUM(input + cache_read + cache_write), 0) AS input, COALESCE(SUM(output), 0) AS output, COALESCE(SUM(usd), 0) AS usd FROM usage WHERE ts >= ?").get(Date.now() / 1000 - days * 86400) as { turns: number; input: number; output: number; usd: number };
   }
 
   getExt(key: string): string { return (this.db.prepare("SELECT ext FROM sessions WHERE key = ?").get(key) as any)?.ext ?? ""; }
@@ -201,8 +208,8 @@ export class AgentStore {
   }
 
   recordUsage(session: string, purpose: string, u: UsageRow) {
-    this.db.prepare(`INSERT INTO usage(ts, session, purpose, model, input, output, cache_read, cache_write, cost)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(Date.now() / 1000, session, purpose, u.model, u.input, u.output, u.cacheRead, u.cacheWrite, u.cost);
+    this.db.prepare(`INSERT INTO usage(ts, session, purpose, model, input, output, cache_read, cache_write, cost, usd)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(Date.now() / 1000, session, purpose, u.model, u.input, u.output, u.cacheRead, u.cacheWrite, u.cost, u.usd ?? 0);
   }
 
   /** 按天汇总用量（本地时区） */
@@ -243,6 +250,7 @@ export function usageScene(purpose: string, session: string): string {
   if (session.endsWith(":heartbeat") || purpose === "heartbeat") return "heartbeat";
   if (session.includes(":mcp:")) return "MCP 叫醒";
   if (session.includes(":cron:") || purpose === "cron") return "定时任务";
+  if (session.includes(":work:")) return "外部任务";
   if (session.includes(":task:") || purpose === "task") return "待办";
   if (session.includes(":sub:") || purpose === "spawn") return "子任务";
   if (session.includes(":a2a:") || purpose === "a2a") return "agent 间";

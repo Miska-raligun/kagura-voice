@@ -78,6 +78,7 @@ class Server:
             "KAGURA_STREAM_PORT": str(self.stream_port),
             "KAGURA_DISC_PORT": str(self.disc_port),
             "KAGURA_DATA_DIR": str(self.data),
+            "KAGURA_WORKTREES": str(self.data) + "-worktrees",      # 外部任务的副本，别写到用户目录
             "KAGURA_OPENCLAW_DIR": str(self.data / "openclaw"),
             "KAGURA_TEST_CONFIG": str(self.data / "kagura-test-config.json"),
         })

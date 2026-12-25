@@ -9,6 +9,7 @@
 //     /compact           压缩本会话（较早的对话总结成摘要）
 //     /restart           重启服务端（重启完会在这个聊天里说一声）
 //     /ok /no /always [编号]  批准 / 拒绝外部 agent 的请求；不带编号且只有一个在等时就是它
+//     /merge /drop <编号>  合并 / 丢弃外部任务的改动；不带编号列出等着处理的
 //     /home  /away       告诉服务端「我在家 / 我出门了」（在家时私聊回复会同时在设备上播语音）
 // 不认识的 /xxx 照常交给 agent（可能是它自己的约定）。
 import os from "node:os";
@@ -17,6 +18,7 @@ import type { AgentRegistry } from "../agent/registry.ts";
 import type { Scheduler } from "../agent/scheduler.ts";
 import type { ChannelStore } from "./store.ts";
 import type { Approvals, Decision } from "../agent/external/approvals.ts";
+import type { Works } from "../agent/external/works.ts";
 import type { InboundMessage } from "./types.ts";
 
 export interface CommandDeps {
@@ -36,6 +38,8 @@ export interface CommandDeps {
   presence?: { text(): string; set(status: "home" | "away"): void };
   /** 外部 agent 的批准请求 */
   approvals?: Approvals;
+  /** 外部任务（合并 / 丢弃） */
+  works?: () => Works | null;
   /** 角色表要跟着 agent 变（换绑 agent 后设备角色不受影响，这里不用；换模型不影响角色） */
   onAgentChanged?: () => void;
 }
@@ -48,6 +52,7 @@ const HELP_OWNER = [
   "/model 看模型；/model 2 或 /model 服务商/模型 切换；/model default 恢复默认",
   "/agent 看谁在回复；/agent <id> 换一个",
   "/ok 批准、/no 拒绝外部 agent 的请求；/always 以后同类的都允许（后面可以带编号）",
+  "/merge <编号> 合并、/drop <编号> 丢弃外部任务的改动；不带编号就列出来",
   "/jobs 定时任务；/jobs run <id> 立即运行",
   "/compact 压缩本会话",
   "/restart 重启服务端",
@@ -154,6 +159,20 @@ export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): P
       const id = Number(arg.replace(/^#/, "")) || (list.length === 1 ? list[0].id : 0);
       if (!id) return `有 ${list.length} 个在等，带上编号：\n${list.map((a) => `#${a.id} ${a.agentName} ${a.action}：${a.detail.split("\n")[0].slice(0, 60)}`).join("\n")}`;
       return d.approvals!.answer(id, ({ ok: "once", no: "reject", always: "always" } as Record<string, Decision>)[cmd]).text;
+    }
+
+    case "merge": case "drop": {
+      if (!c.owner) return ownerOnly();
+      const works = d.works?.();
+      if (!works) return "现在没有外部任务。";
+      if (!arg) {
+        const list = works.list().filter((w) => w.runs.some((r) => r.status !== "merged" && r.status !== "dropped"));
+        return list.length ? `等着处理的外部任务：\n${list.slice(0, 10).map((w) => `#${w.id} ${w.title}\n${w.runs.map((r, i) => `  ${w.runs.length > 1 ? `${w.id}-${i + 1} ` : ""}${d.agents.get(r.agent)?.name ?? r.agent}：${r.status === "running" ? "还在做" : r.status === "merged" ? "已合并" : r.status === "dropped" ? "已丢弃" : works.changes(r)}`).join("\n")}`).join("\n")}` : "没有等着处理的外部任务。";
+      }
+      try {
+        const { w, r } = works.pick(arg);
+        return `#${w.id}「${w.title}」${(await (cmd === "merge" ? works.merge(w.id, r.agent) : works.drop(w.id, r.agent))).text}`;
+      } catch (e: any) { return `没成：${e.message}`; }
     }
 
     case "compact": {

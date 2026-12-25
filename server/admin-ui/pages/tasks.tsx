@@ -80,7 +80,7 @@ function TaskTable({ list, d, reload }: { list: any[]; d: any; reload: () => voi
       <tbody>{list.map((t) => (
         <tr onClick={() => go("tasks", t.id)}>
           <td>{t.title}{t.source === "admin" && <small class="tag">手动</small>}</td>
-          <td>{t.agent}</td>
+          <td>{t.agent}{t.worker && <small class="muted"> → {t.worker}</small>}</td>
           <td>{whenText(t, d)}</td>
           <td><St s={t.status} />{(t.status === "done" || t.status === "partial") && !t.reported && <small class="muted"> 待汇报</small>}</td>
           <td class="actions" onClick={(e) => e.stopPropagation()}>
@@ -98,13 +98,14 @@ function TaskForm({ t, done }: { t?: any; done: () => void }) {
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const [f, set] = useState({
     agent: t?.agent ?? "", title: t?.title ?? "", detail: t?.detail ?? "",
-    mode: t?.run_at ? "at" : "night", at: toLocalInput(t?.run_at ?? Date.now() / 1000 + 3600),
+    worker: "", mode: t?.run_at ? "at" : "night", at: toLocalInput(t?.run_at ?? Date.now() / 1000 + 3600),
   });
+  const own = (agents ?? []).filter((a) => !a.external), ext = (agents ?? []).filter((a) => a.external && !a.external.terminal);
   const submit = async () => {
     const body = { title: f.title, detail: f.detail, run_at: f.mode === "night" ? null : new Date(f.at).getTime() / 1000 };
     try {
       if (t) await api(`/tasks/${enc(t.id)}`, { method: "PATCH", body });
-      else await api("/tasks", { body: { ...body, agent: f.agent || agents?.[0]?.id } });
+      else await api("/tasks", { body: { ...body, agent: f.agent || own[0]?.id, worker: f.worker || undefined } });
       toast("已保存");
       done();
     } catch (e) { toastErr(e); }
@@ -112,7 +113,8 @@ function TaskForm({ t, done }: { t?: any; done: () => void }) {
   return (
     <Card title={t ? `编辑：${t.title}` : "新建待办"} actions={<Btn kind="ghost" onClick={done}>取消</Btn>}>
       <div class="form">
-        {!t && <Field label="agent"><Select value={f.agent || agents?.[0]?.id || ""} onChange={(v) => set({ ...f, agent: v })} options={(agents ?? []).map((a) => [a.id, a.name] as [string, string])} /></Field>}
+        {!t && <Field label="agent"><Select value={f.agent || own[0]?.id || ""} onChange={(v) => set({ ...f, agent: v })} options={own.map((a) => [a.id, a.name] as [string, string])} /></Field>}
+        {!t && ext.length > 0 && <Field label="谁来做" hint={f.worker ? "在项目的单独副本里做，你看过改动再合并。夜里做时没人批准，它要问的命令会跳过；想让它跑测试，去它的设置里改「外部任务里」" : ""}><Select value={f.worker} onChange={(v) => set({ ...f, worker: v })} options={[["", "自己做"], ...ext.map((a) => [a.id, `交给 ${a.name}`] as [string, string])]} /></Field>}
         <Field label="标题"><Input value={f.title} onInput={(v) => set({ ...f, title: v })} /></Field>
         <Field label="开始"><Select value={f.mode} onChange={(v) => set({ ...f, mode: v })} options={[["night", "静默时段"], ["at", "指定时间"]]} /></Field>
         {f.mode === "at" && <Field label="时间"><input type="datetime-local" value={f.at} onInput={(e) => set({ ...f, at: (e.target as HTMLInputElement).value })} /></Field>}
@@ -137,13 +139,14 @@ function TaskDetail({ t, d, reload }: { t: any; d: any; reload: () => void }) {
           {(t.status === "queued" || t.status === "running") && <Btn kind="danger" onClick={act(`/tasks/${enc(t.id)}/cancel`, "已撤销")}>撤销</Btn>}
           {t.status === "partial" && <Btn kind="primary" onClick={act(`/tasks/${enc(t.id)}/requeue`, "接着上次的进度，排到静默时段", { resume: true })}>继续做</Btn>}
           {(t.status === "partial" || t.status === "failed" || t.status === "cancelled") && <Btn onClick={act(`/tasks/${enc(t.id)}/requeue`, "已重新排队，从头开始", { resume: false })}>{t.status === "partial" ? "重新开始" : "重新排队"}</Btn>}
-          {t.started && <Btn kind="ghost" onClick={() => go("sessions", `${t.agent}|${t.agent}:task:${t.id}`)}>执行过程</Btn>}
+          {t.started && <Btn kind="ghost" onClick={() => go("sessions", `${t.worker ?? t.agent}|${t.work ? `${t.worker}:work:${t.work}` : `${t.worker ?? t.agent}:task:${t.id}`}`)}>执行过程</Btn>}
+          {t.work && <Btn onClick={() => go("works", String(t.work))}>看改动</Btn>}
           {t.status !== "running" && <Btn kind="ghost" onClick={confirmDo("删除这件待办？", async () => { await api(`/tasks/${enc(t.id)}`, { method: "DELETE" }); reload(); go("tasks"); })}>删除</Btn>}
         </div></div>
       <Card>
         <dl class="kv">
           <dt>状态</dt><dd><St s={t.status} /></dd>
-          <dt>agent</dt><dd>{t.agent}</dd>
+          <dt>agent</dt><dd>{t.agent}{t.worker && ` → ${t.worker}`}</dd>
           <dt>开始</dt><dd>{whenText(t, d)}{t.finished && ` → ${fmtTime(t.finished)}`}</dd>
           <dt>汇报到</dt><dd><code>{t.origin || "—"}</code>{t.reported && t.delivered && <small class="muted"> 已送达 {t.delivered}</small>}</dd>
           {t.tokens_in > 0 && <><dt>用量</dt><dd>{t.tokens_in}/{t.tokens_out} token · {money(t.cost)}</dd></>}

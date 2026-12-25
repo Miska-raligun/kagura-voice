@@ -17,7 +17,7 @@ export async function buildAdminUi() {
     target: ["chrome100", "safari15", "firefox100"], minify: true, jsx: "automatic", jsxImportSource: "preact",
     legalComments: "none", logLevel: "warning",
   });
-  return { js: r.outputFiles[0].text, css: fs.readFileSync(path.join(ui, "style.css"), "utf8") };
+  return { js: r.outputFiles[0].text, css: `${fs.readFileSync(path.join(here, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8")}\n${fs.readFileSync(path.join(ui, "style.css"), "utf8")}` };
 }
 
 const adminUi = {

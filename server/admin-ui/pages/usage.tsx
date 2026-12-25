@@ -2,12 +2,14 @@
 import { useState } from "preact/hooks";
 import { api, money } from "../api.ts";
 import { Card, Empty, Err, Select, useLoad } from "../ui.tsx";
+import { Quota } from "./external.tsx";
 
 const COLORS = ["#7c6cf0", "#e0789b", "#3fb8a5", "#e3a33b", "#5b9be8", "#a0a0a0"];
 
 export function Usage() {
   const [days, setDays] = useState("30");
   const [d, , err] = useLoad(() => api<any[]>(`/usage?days=${days}`), [days]);
+  const [ext] = useLoad(() => api<any[]>("/external-usage"));
   if (!d) return <Err msg={err} />;
   const allDays = [...new Set(d.flatMap((a) => a.days.map((x: any) => x.day)))].sort() as string[];
   const cost = (a: any, day: string) => a.days.find((x: any) => x.day === day)?.cost ?? 0;
@@ -58,6 +60,11 @@ export function Usage() {
           <p class="muted">命中 = 这次请求的开头和上一次一样、服务商直接复用（便宜、快）。命中低的场景，多半是系统提示每轮在变（近况、今昨笔记），或两次调用隔得太久缓存过期了。</p>
         </> : <Empty>无调用</Empty>}
       </Card>
+      {ext && ext.length > 0 && <Card title="外部 agent">
+        <table><thead><tr><th>agent</th><th>7 天输入 / 输出 token</th><th>30 天</th><th>30 天折合</th><th>账号限额</th></tr></thead>
+          <tbody>{ext.map((a) => <tr><td>{a.name}</td><td>{a.week.input.toLocaleString()} / {a.week.output.toLocaleString()}</td><td>{a.month.input.toLocaleString()} / {a.month.output.toLocaleString()}</td><td>{a.month.usd ? `$${a.month.usd.toFixed(2)}` : "—"}</td><td><Quota q={a.quota} /></td></tr>)}</tbody></table>
+        <p class="muted">只算从 Kagura 里用的。折合 = 它自己按 API 价报的，用订阅登录的不是真花的钱；不算进上面的费用。</p>
+      </Card>}
       <Card title="按 agent 汇总">
         <table><thead><tr><th>agent</th><th>调用</th><th>输入 token</th><th>输出 token</th><th>命中缓存</th><th>命中率</th><th>费用</th></tr></thead>
           <tbody>{d.map((a) => {

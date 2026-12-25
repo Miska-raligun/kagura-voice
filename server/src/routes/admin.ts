@@ -224,7 +224,11 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     return json(view(req.params.id));
   });
   del("/api/admin/agents/<id>", (req) => {
-    if (agentOr404(req.params.id).external) sys.external.stop(req.params.id);
+    if (agentOr404(req.params.id).external) {
+      if (sys.works?.holds(req.params.id)) return json({ error: "它还有没处理的外部任务，先合并或丢弃" }, 409);
+      sys.external.stop(req.params.id);
+      sys.terminals.closeAll(req.params.id);
+    }
     runtime.closeStore(req.params.id);
     memories.forget(req.params.id);
     registry.remove(req.params.id);
@@ -473,7 +477,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
   post("/api/admin/tasks", (req) => {
     const d = req.json() ?? {};
-    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? ""), trusted: true, source: "admin" }), 201);
+    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? ""), trusted: true, source: "admin", worker: d.worker ? String(d.worker) : undefined }), 201);
   });
   patch("/api/admin/tasks/<id>", (req) => {
     const d = req.json() ?? {};

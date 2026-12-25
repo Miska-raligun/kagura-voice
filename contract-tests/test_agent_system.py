@@ -1065,3 +1065,44 @@ def test_external_agent_add_chat_approve_from_admin_and_phone(a, tmp_path):
         assert a.request("PATCH", "/api/admin/agents/coder", json={"external": {"mode": "auto"}}).json()["external"]["args"] == [fake]
     finally:
         assert a.request("DELETE", "/api/admin/agents/coder").status_code == 200
+
+
+def test_external_work_diff_merge_and_terminal_routes(a, tmp_path):
+    """外部任务走一遍真接口：派出去 → 看改动 → 合并；终端接口只许本机、没有的终端 404。"""
+    import shutil
+    import subprocess
+    fake = os.path.join(os.path.dirname(__file__), "..", "server", "test", "fixtures", "fake-acp.mjs")
+    repo = tmp_path / "proj"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    assert a.post("/api/admin/external", json={"id": "wk", "name": "WK", "command": shutil.which("node"), "args": [fake], "cwd": str(repo)}).status_code == 201
+    r = a.post("/api/admin/works", json={"task": "write a.txt=two", "agents": ["wk"]})
+    assert r.status_code == 201, r.text
+    wid = r.json()["id"]
+    for _ in range(100):
+        w = a.get(f"/api/admin/works/{wid}").json()
+        if not w["runs"][0]["busy"]:
+            break
+        time.sleep(0.1)
+    assert w["runs"][0]["status"] == "done" and w["now"] == "main", w
+    base = f"/api/admin/works/{wid}/wk"
+    d = a.get(f"{base}/diff").json()
+    assert [f["path"] for f in d["files"]] == ["a.txt"]
+    assert "+two" in a.get(f"{base}/diff?tree={d['tree']}&file=a.txt").json()["patch"]
+    assert a.get(f"{base}/diff?tree=--output=x&file=a.txt").status_code == 400
+    assert a.request("DELETE", "/api/admin/agents/wk").status_code == 409          # 还有没处理的副本
+    assert a.post(f"{base}/merge", json={}).status_code == 400
+    assert a.post(f"{base}/merge", json={"into": "main"}).status_code == 200
+    assert (repo / "a.txt").read_text() == "two\n"
+    assert a.get("/api/admin/external-usage").json()[0]["day"]["output"] == 20
+    assert a.get("/api/admin/terminals").json() == []
+    assert a.get("/api/admin/terminals/t9/stream").status_code == 404
+    assert a.get("/api/admin/terminals", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
+    assert a.post("/api/admin/external/wk/terminal", json={}).status_code == 400
+    assert a.request("DELETE", "/api/admin/agents/wk").status_code == 200

@@ -39,6 +39,8 @@ export interface Task {
   reported: boolean; delivered: string;
   /** 下次执行接着原会话做（没做完时「继续做」），不从头开始 */
   resume?: boolean;
+  /** 交给哪个外部 agent 做（agent 是谁的待办、谁来汇报）；work = 它在哪个外部任务（单独副本）里做 */
+  worker?: string; work?: number;
 }
 
 /** 每次执行最多催几轮「接着做」（不算第一轮） */
@@ -104,13 +106,17 @@ export interface TaskHost {
   limits?(): { toolCalls: number; tokens: number };
   /** 清空某个会话的历史（「重新开始」时用） */
   reset?(agentId: string, sessionKey: string): void;
+  /** 交给外部 agent 的：开始前准备好干活的地方（git 项目开单独副本），返回外部任务编号；不是 git 项目返回 undefined */
+  prepare?(t: Task): Promise<number | undefined>;
+  /** 交给外部 agent 的：接在汇报后面的话（改了多少、怎么合并） */
+  summary?(t: Task): Promise<string>;
   /** 把汇报送到来源；返回实际送到哪（空 = 没送出去，只在管理界面看得到） */
   /** refs：这次汇报的是哪几件（task:<id>），记进接收方会话时带上，她之后能 read_ref 查来龙去脉 */
   report(agentId: string, origin: string, text: string, refs?: string[]): Promise<string>;
 }
 
 const nowS = () => Date.now() / 1000;
-export const sessionKeyOf = (t: { agent: string; id: string }) => `${t.agent}:task:${t.id}`;
+export const sessionKeyOf = (t: { agent: string; id: string; worker?: string; work?: number }) => t.work ? `${t.worker}:work:${t.work}` : `${t.worker ?? t.agent}:task:${t.id}`;
 const minutesOf = (ms: number) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
 
 /** 下一个静默时段开始的时刻（秒）；现在就在时段里 = 现在 */
@@ -183,8 +189,15 @@ export class TaskQueue {
   }
   private save(t: Task) { this.db.prepare("INSERT OR REPLACE INTO tasks(id, data) VALUES (?, ?)").run(t.id, JSON.stringify(t)); }
 
-  add(input: { agent: string; title: string; detail: string; run_at?: number | null; origin?: string; trusted?: boolean; source?: Task["source"] }): Task {
-    if (!this.agents.get(input.agent)) throw new Error(`没有 agent ${input.agent}`);
+  add(input: { agent: string; title: string; detail: string; run_at?: number | null; origin?: string; trusted?: boolean; source?: Task["source"]; worker?: string }): Task {
+    const own = this.agents.get(input.agent);
+    if (!own) throw new Error(`没有 agent ${input.agent}`);
+    if (own.external) throw new Error("待办要记在自己的 agent 名下，由它汇报；交给外部 agent 做的填在 worker 里");
+    if (input.worker) {
+      const x = this.agents.get(input.worker)?.external;
+      if (!x) throw new Error(`没有外部 agent ${input.worker}`);
+      if (x.terminal) throw new Error(`${input.worker} 是用终端方式接的，不能自动派活`);
+    }
     const title = String(input.title ?? "").trim().slice(0, 80);
     const detail = String(input.detail ?? "").trim();
     if (!title) throw new Error("标题不能为空");
@@ -195,7 +208,7 @@ export class TaskQueue {
       status: "queued", run_at: input.run_at ?? null, origin: String(input.origin ?? ""), trusted: input.trusted !== false,
       source: input.source ?? "agent",
       created: t, updated: t, started: null, finished: null, result: "", error: "",
-      tokens_in: 0, tokens_out: 0, cost: 0, attempts: 0, reported: false, delivered: "",
+      tokens_in: 0, tokens_out: 0, cost: 0, attempts: 0, reported: false, delivered: "", ...(input.worker ? { worker: input.worker } : {}),
     };
     this.save(task);
     return task;
@@ -228,8 +241,9 @@ export class TaskQueue {
     const t = this.need(id);
     if (t.status === "queued" || t.status === "running") throw new Error("还在排队或正在做");
     const resume = opts.resume ?? t.status === "partial";
-    if (!resume) this.host.reset?.(t.agent, sessionKeyOf(t));
-    const n: Task = { ...t, status: "queued", run_at: null, started: null, finished: null, result: resume ? t.result : "", error: "", attempts: 0, reported: false, delivered: "", resume, updated: nowS() };
+    // 重新开始：外部任务开一个新的副本（旧的留着，主人自己决定丢不丢）
+    if (!resume && !t.work) this.host.reset?.(t.worker ?? t.agent, sessionKeyOf(t));
+    const n: Task = { ...t, status: "queued", run_at: null, started: null, finished: null, result: resume ? t.result : "", error: "", attempts: 0, reported: false, delivered: "", resume, work: resume ? t.work : undefined, updated: nowS() };
     this.save(n);
     return n;
   }
@@ -296,21 +310,22 @@ export class TaskQueue {
   private async execute(id: string) {
     const t0 = this.get(id);
     if (!t0 || t0.status !== "queued") return;
-    const agent = this.agents.get(t0.agent);
-    if (!agent) { this.save({ ...t0, status: "failed", error: `agent ${t0.agent} 不存在`, finished: nowS(), updated: nowS() }); return; }
+    const who = t0.worker ?? t0.agent;
+    if (!this.agents.get(who)) { this.save({ ...t0, status: "failed", error: `agent ${who} 不存在`, finished: nowS(), updated: nowS() }); return; }
     const s = this.settings();
-    const t: Task = { ...t0, status: "running", started: nowS(), attempts: t0.attempts + 1, error: "", updated: nowS() };
+    let t: Task = { ...t0, status: "running", started: nowS(), attempts: t0.attempts + 1, error: "", updated: nowS() };
     this.save(t);
     const ac = new AbortController();
     this.ctl.set(id, ac);
-    console.log(`[tasks] 🌙 ${t.resume ? "接着做" : "开始做"}「${t.title}」（${t.agent}）`);
+    console.log(`[tasks] 🌙 ${t.resume ? "接着做" : "开始做"}「${t.title}」（${who}）`);
     const deadline = Date.now() + s.max_minutes * 60_000;
     const usage = { input: 0, output: 0, cost: 0 };
-    const lim = (() => { try { return this.host.limits?.(); } catch { return undefined; } })();
+    const lim = (() => { try { return t.worker ? undefined : this.host.limits?.(); } catch { return undefined; } })();
     // 真实的额度说给她听：不说的话她会自己猜「预算快用完了」，分析完就收工
     const budget = `（额度：这件待办最多做 ${s.max_minutes} 分钟${lim ? `；每一轮最多 ${lim.toolCalls} 次工具调用，用完了系统会自动给你续上（最多再续 ${MAX_GUARD_CONTINUES} 轮）` : ""}。`
       + "额度够用，不用省着，也别做到一半停下来汇报计划——想清楚了就直接动手：改文件、跑命令、出产物。快到上限系统会提醒你。）";
     try {
+      if (t.worker && !t.work) { const work = await this.host.prepare?.(t); if (this.get(id)?.status === "cancelled") return; if (work) { t = { ...t, work }; this.save(t); } }
       const first = t.resume
         ? `[继续待办「${t.title}」] 上次没做完，接着往下做（之前的过程都在上面）。${t.detail ? `\n原来的要求：${t.detail}` : ""}\n${budget}\n\n${FINISH_RULE}`
         : `[待办「${t.title}」] ${t.detail}\n\n`
@@ -326,7 +341,7 @@ export class TaskQueue {
         let guarded = "";
         try {
           r = await this.host.run({
-            agentId: t.agent, sessionKey: sessionKeyOf(t), kind: "isolated", channel: "system", purpose: "task",
+            agentId: who, sessionKey: sessionKeyOf(t), kind: "isolated", channel: "system", purpose: "task",
             trusted: t.trusted, origin: t.origin || undefined, signal: ac.signal, maxSecs: Math.max(30, left),
             toolAllow: (n) => !n.startsWith("task_"),
             text: nextPrompt,
@@ -369,7 +384,8 @@ export class TaskQueue {
         console.log(`[tasks] ↻ 「${t.title}」第 ${rounds + 1} 轮没给结论${r.stopReason === "length" ? "（输出被截断）" : ""}，催她接着做`);
         nextPrompt = CONTINUE_PROMPT;
       }
-      const body = verdict.body || r?.text.trim() || "（没有输出）";
+      const tail = t.worker ? await this.tail(t) : "";
+      const body = [verdict.body || r?.text.trim() || "（没有输出）", tail].filter(Boolean).join("\n\n");
       const done = verdict.v === "done";
       const why = verdict.v === "partial" ? `没做完：${verdict.why || "没说原因"}`
         : verdict.v === "blocked" ? `需要你决定：${verdict.why || "见汇报"}`
@@ -381,11 +397,17 @@ export class TaskQueue {
     } catch (e: any) {
       if (this.get(id)?.status === "cancelled") return;
       const msg = String(e?.message || e);
-      this.save({ ...this.get(id)!, status: "failed", error: msg, finished: nowS(), updated: nowS() });
+      // 外部 agent 到点被叫停：已经做的都在它的副本 / 会话里，算没做完，可以接着做
+      const half = !!t.worker && /超时/.test(msg);
+      this.save({ ...this.get(id)!, status: half ? "partial" : "failed", ...(half ? { result: await this.tail(t) } : {}), error: msg, finished: nowS(), updated: nowS() });
       console.log(`[tasks] ⚠️  「${t.title}」失败: ${msg}`);
     } finally {
       this.ctl.delete(id);
     }
+  }
+
+  private async tail(t: Task): Promise<string> {
+    try { return (await this.host.summary?.(t)) ?? ""; } catch (e: any) { return `（改动没统计出来：${e.message}）`; }
   }
 
   // ── 汇报 ──

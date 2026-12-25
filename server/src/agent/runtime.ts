@@ -771,6 +771,7 @@ export class Runtime {
     try {
       const r = await this.external.turn({
         agent, store, sessionKey: req.sessionKey, text, images: req.images ?? [], signal: o.signal, origin: req.origin ?? parent?.origin ?? "",
+        maxMs: req.purpose === "task" && req.maxSecs ? req.maxSecs * 1000 : undefined,
         stage: (s) => { info.stage = s; },
         events: {
           text: (d) => { delta("text", d); req.onEvent?.({ type: "text", delta: d }); },
@@ -784,7 +785,8 @@ export class Runtime {
         },
       });
       if (!req.keepIf || req.keepIf(r.text)) save();
-      return { text: r.text, meta: req.meta ?? {}, toolCalls: r.tools, usage: { input: 0, output: 0, cost: 0 }, stopReason: r.stopReason };
+      if (r.usage) store.recordUsage(req.sessionKey, req.purpose ?? "chat", { model: agent.external!.registry_id || "external", ...r.usage, cost: 0 });
+      return { text: r.text, meta: req.meta ?? {}, toolCalls: r.tools, usage: { input: r.usage ? r.usage.input + r.usage.cacheRead + r.usage.cacheWrite : 0, output: r.usage?.output ?? 0, cost: 0 }, stopReason: r.stopReason };
     } catch (e: any) {
       const why = info.cancelled ? "这一轮被主人打断了" : `没做完：${String(e?.message ?? e)}`;
       msgs.push({ role: "assistant", content: [{ type: "text", text: `（${why}）` }], api: "acp", provider: "external", model: "interrupted", stopReason: "stop", timestamp: Date.now() });

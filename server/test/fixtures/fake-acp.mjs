@@ -1,5 +1,6 @@
 // 假的 ACP agent：真的进程、真的按行 JSON-RPC。行为由提示词和环境变量定。单测和契约测试共用
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 const E = process.env, stateFile = E.FAKE_STATE || "";
 let state = { sessions: {}, auth: false, log: [] };
@@ -24,6 +25,20 @@ async function prompt(p) {
     up(s, { sessionUpdate: "tool_call_update", toolCallId: id, status: ok ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: ok ? "ran" : "denied" } }] });
     return r.outcome.optionId;
   };
+  // 「write 文件=内容」：先请求批准，批了就真写进会话的目录；「sh」：请求执行命令
+  if (/overquota/.test(text)) throw { code: -32003, message: "Quota exceeded" };
+  const writes = [...text.matchAll(/write (\S+)=(\S+)/g)];
+  if (writes.length) {
+    for (const [i, m] of writes.entries()) {
+      const f = path.resolve(S.cwd, m[1]);
+      const r = await tool(`w${i}`, `Write ${m[1]}`, "edit", { locations: [{ path: f }], content: [{ type: "diff", path: f, oldText: null, newText: m[2] }] });
+      if (r !== "n" && r !== "cancelled") { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, m[2] + "\n"); }
+    }
+    if (/then-sh/.test(text)) await tool("sh", "Test", "execute", { rawInput: { command: "npm test" } });
+    S.cost = (S.cost ?? 0) + 0.5; save();
+    up(s, { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: S.cost, currency: "USD" } });
+    say(s, /状态/.test(text) ? "写好了。\n状态：完成" : "写好了"); return "end_turn";
+  }
   if (/crash/.test(text)) { say(s, "快崩了"); setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
   if (/slow|hang/.test(text)) { say(s, "干着呢"); return new Promise((ok) => cancels.set(s, () => { if (!/hang/.test(text)) ok("cancelled"); })); }
   if (/run/.test(text)) {
@@ -42,7 +57,8 @@ async function prompt(p) {
 }
 const H = {
   initialize: () => ({ protocolVersion: 1, agentInfo: { name: "fake", title: "Fake Agent", version: "9.9" }, authMethods: [{ id: "web", name: "Log in" }],
-    agentCapabilities: { promptCapabilities: { image: !E.FAKE_NOIMG }, loadSession: E.FAKE_RESUME === "load", sessionCapabilities: E.FAKE_RESUME === "resume" ? { resume: {} } : {} } }),
+    agentCapabilities: { ...(E.FAKE_NOQUOTA ? {} : { quota: {} }), promptCapabilities: { image: !E.FAKE_NOIMG }, loadSession: E.FAKE_RESUME === "load", sessionCapabilities: E.FAKE_RESUME === "resume" ? { resume: {} } : {} } }),
+  "quota/status": () => ({ pools: [{ poolId: "plan", label: "Plan usage", meters: [{ meterId: "five_hour", label: "5-hour limit", usedPercent: 42.4, resetsAt: "2030-01-01T00:00:00Z" }] }] }),
   authenticate: () => { state.auth = true; save(); return {}; },
   "session/new": (p) => {
     if (E.FAKE_AUTH && !state.auth) throw { code: -32000, message: "Authentication required" };
@@ -52,7 +68,7 @@ const H = {
   "session/load": (p) => { const S = state.sessions[p.sessionId]; if (!S) throw { code: -32002, message: "no session" }; for (const t of S.prompts) say(p.sessionId, `（重放）${t}`); live.add(p.sessionId); return opened(p.sessionId); },
   "session/set_mode": (p) => { if (E.FAKE_MODE_FAIL) throw { code: -32603, message: "nope" }; state.sessions[p.sessionId].mode = p.modeId; save(); return {}; },
   "session/set_config_option": (p) => { state.sessions[p.sessionId].model = p.value; save(); return {}; },
-  "session/prompt": async (p) => { if (!live.has(p.sessionId)) throw { code: -32002, message: "not loaded" }; return { stopReason: await prompt(p) }; },
+  "session/prompt": async (p) => { if (!live.has(p.sessionId)) throw { code: -32002, message: "not loaded" }; return { stopReason: await prompt(p), usage: { totalTokens: 130, inputTokens: 100, outputTokens: 20, cachedReadTokens: 10 } }; },
 };
 if (E.FAKE_STDOUT_NOISE) process.stdout.write("starting up...\n");
 readline.createInterface({ input: process.stdin }).on("line", async (l) => {
