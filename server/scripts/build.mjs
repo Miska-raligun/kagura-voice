@@ -56,6 +56,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const { buildComponents, sourceStamp } = await import("./build-mcp.mjs");
   const stamp = sourceStamp();
   const builtin = Object.fromEntries(Object.entries(await buildComponents()).map(([n, c]) => [n, { sha256: c.sha256, stamp }]));
+  const version = process.env.KAGURA_VERSION || JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+  // 启动器（src/launcher.ts）放在最前面：有更新过的代码就跑那份，下面自带的不执行
+  const launcher = (await build({ entryPoints: [path.join(here, "..", "src", "launcher.ts")], bundle: true, write: false, platform: "node", target: "node22", format: "iife",
+    globalName: "__kagura_launcher", minify: true, logLevel: "warning" })).outputFiles[0].text;
   const r = await build({
     entryPoints: [entry],
     outfile,
@@ -68,9 +72,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       "import.meta.url": "__kagura_import_meta_url",
       // 版本号：发布时由 release.yml 从 tag 传入（KAGURA_VERSION=1.2.3），否则用 package.json 的
       __MCP_BUILTIN__: JSON.stringify(builtin),
-      __KAGURA_VERSION__: JSON.stringify(process.env.KAGURA_VERSION || JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version),
+      __KAGURA_VERSION__: JSON.stringify(version),
     },
-    banner: { js: 'const __kagura_import_meta_url = require("url").pathToFileURL(__filename).href;' },
+    banner: { js: `${launcher}if (__kagura_launcher.launch(${JSON.stringify(version)}, (() => { try { return require("node:sea").isSea(); } catch { return false; } })())) return;\n` + 'const __kagura_import_meta_url = require("url").pathToFileURL(__filename).href;' },
     logLevel: "warning",
     metafile: true,
     legalComments: "none",

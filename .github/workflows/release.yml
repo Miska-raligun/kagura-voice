@@ -6,7 +6,8 @@ name: release
 #   - 改 server/packaging/release-version.txt 并推到分支：由本工作流在该提交上创建 v<版本> tag 并发布
 #     （给不能直接推 tag 的环境用，例如只允许推分支的自动化会话）
 # 其它情况（改了打包相关文件 / 手动触发）只构建和验证，产物在 Actions artifact 里。
-# 产物：Kagura-Setup-<版本>.exe、Kagura-<版本>-x86_64.AppImage、kagura_<版本>_amd64.deb、kagura-device-<版本>.zip、SHA256SUMS
+# 产物：kagura-app-<版本>-<平台>-node<版本>-s<启动器>.cjs.br（在线更新只换代码用的，不到 2MB，见 server/src/launcher.ts）、
+#       Kagura-Setup-<版本>.exe、Kagura-<版本>-x86_64.AppImage、kagura_<版本>_amd64.deb、kagura-device-<版本>.zip、SHA256SUMS
 on:
   push:
     tags: ["v*"]
@@ -61,6 +62,7 @@ jobs:
           node scripts/sea.mjs dist/kagura.cjs dist/kagura
           node scripts/make-icon.mjs
           test "$(./dist/kagura --version)" = "$KAGURA_VERSION"
+          node scripts/app-pack.mjs dist/kagura.cjs "$KAGURA_VERSION" dist
       - name: 打 deb 与 AppImage
         working-directory: server
         run: bash packaging/linux/build.sh "${{ needs.meta.outputs.ver }}"
@@ -90,6 +92,7 @@ jobs:
             server/dist/*.deb
             server/dist/*.AppImage
             server/dist/kagura-device-*.zip
+            server/dist/kagura-app-*.cjs.br
           retention-days: 14
 
   windows:
@@ -113,6 +116,13 @@ jobs:
           node scripts/gui-exe.mjs dist/kagura.exe dist/kagura-tray.exe
           node scripts/make-icon.mjs
           test "$(./dist/kagura.exe --version | tr -d '\r')" = "$KAGURA_VERSION"
+          node scripts/app-pack.mjs dist/kagura.cjs "$KAGURA_VERSION" dist
+          # 小更新冒烟用的两个「新版本」：一个正常，一个启动 3 秒后崩
+          KAGURA_VERSION=99.0.1 node scripts/build.mjs src/main.ts smoke/good.cjs
+          KAGURA_VERSION=99.0.2 node scripts/build.mjs src/main.ts smoke/bad.cjs
+          node -e 'const fs=require("fs"),f="smoke/bad.cjs",m="const __kagura_import_meta_url";const s=fs.readFileSync(f,"utf8");if(!s.includes(m))process.exit(1);fs.writeFileSync(f,s.replace(m,()=>`if(!process.argv.includes("--version"))setTimeout(()=>{throw new Error("SMOKE-BOOM")},3000);\n`+m))'
+          node scripts/app-pack.mjs smoke/good.cjs 99.0.1 smoke/feed
+          node scripts/app-pack.mjs smoke/bad.cjs 99.0.2 smoke/feed
       - name: 打安装包（Inno Setup）
         shell: pwsh
         run: |
@@ -200,6 +210,44 @@ jobs:
           if ($log -notmatch 'installer exit 0') { throw "安装程序没有正常退出" }
           Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
           Stop-Process $srv -Force -ErrorAction SilentlyContinue
+      - name: 小更新冒烟：只换代码、自己重启；新版本一启动就崩的，自动退回上一版
+        shell: pwsh
+        run: |
+          $feed = Resolve-Path server\smoke\feed
+          function Publish($v) {
+            $f = Get-Item "$feed\kagura-app-$v-*.br"
+            $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            $rel = @(@{ tag_name = "v$v"; draft = $false; html_url = ""; body = "smoke"; published_at = ""
+              assets = @(@{ name = $f.Name; size = $f.Length; digest = "sha256:$sha"; browser_download_url = "http://127.0.0.1:8766/$($f.Name)" }) })
+            ConvertTo-Json -InputObject $rel -Depth 5 | Set-Content -Encoding utf8 "$feed\releases.json"
+          }
+          $srv = Start-Process python -ArgumentList '-m','http.server','8766','--bind','127.0.0.1','--directory',$feed -PassThru -WindowStyle Hidden
+          $data = Join-Path $env:RUNNER_TEMP "kagura-small-smoke"
+          $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5392"; $env:KAGURA_MQTT_PORT = "11392"; $env:KAGURA_STREAM_PORT = "15394"
+          $env:KAGURA_DISC_PORT = "15395"; $env:KAGURA_NO_TRAY = "1"; $env:KAGURA_NO_PROMPT = "1"
+          $env:KAGURA_RELEASES_API = "http://127.0.0.1:8766/releases.json"
+          $base = "http://127.0.0.1:5392"
+          function State { try { Invoke-RestMethod "$base/api/admin/update" -TimeoutSec 3 } catch { $null } }
+          function Dump { Write-Host "--- state"; State | ConvertTo-Json -Depth 5 | Write-Host; Get-ChildItem "$data\app" -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-String | Write-Host
+            Get-Content "$data\app\current.json" -ErrorAction SilentlyContinue; Write-Host "--- kagura.log"; Get-Content "$data\logs\kagura.log" -Tail 80 -ErrorAction SilentlyContinue }
+          function WaitFor($what, $sec, $cond) { for ($i = 0; $i -lt $sec; $i++) { $s = State; if ($s -and (& $cond $s)) { return }; Start-Sleep 1 }; Dump; throw $what }
+          function Update($v) {
+            Publish $v
+            Invoke-RestMethod -Method Post "$base/api/admin/update/check" -ContentType 'application/json' -Body '{}' | Out-Null
+            if (-not (State).size.small) { Dump; throw "没认出 $v 的代码包" }
+            Invoke-RestMethod -Method Post "$base/api/admin/update/install" -ContentType 'application/json' -Body '{}' | Out-Null
+          }
+          Start-Process "$env:ProgramFiles\Kagura\kagura-tray.exe" -ArgumentList '--tray','--no-browser' | Out-Null
+          WaitFor "托盘版没起来" 30 { param($s) $true }
+          Update "99.0.1"
+          WaitFor "小更新后没有跑起新版本" 90 { param($s) $s.current -eq '99.0.1' }
+          Start-Sleep 17          # 过了 15 秒才算确认能用，之后的更新起不来就退回它
+          Update "99.0.2"
+          WaitFor "坏版本没有退回上一版" 90 { param($s) $s.current -eq '99.0.1' -and $s.fallback.version -eq '99.0.2' }
+          Dump
+          Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
+          Stop-Process $srv -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
       - name: 静默卸载，规则一并删掉
         shell: pwsh
         run: |
@@ -212,7 +260,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: server/dist/Kagura-Setup-*.exe
+          path: |
+            server/dist/Kagura-Setup-*.exe
+            server/dist/kagura-app-*.cjs.br
           retention-days: 14
 
   publish:

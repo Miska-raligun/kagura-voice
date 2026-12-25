@@ -27,7 +27,8 @@ export type HealthKind =
   | "task_push"       // 待办：她说「时间 / 额度不够、下一轮再做」就收工，可额度还多，顶回去接着做（detail.why / calls / leftMin）
   | "tidy_retry"      // 整理时一段没整理成（超时 / 截断 / 格式不对），切小 / 关思考重试（ok = 重试成了；detail.why）
   | "im_merged"       // 她忙的时候 IM 连发的几条合成一轮（detail.n）
-  | "unclean_exit";   // 上次运行没有正常退出
+  | "unclean_exit"    // 上次运行没有正常退出
+  | "update_fallback";   // 只更新代码的新版本没起来，退回了安装包自带的
 
 export interface HealthEvent { ts: number; kind: HealthKind; ok: boolean; agent?: string; session?: string; purpose?: string; ms?: number; detail?: Record<string, unknown> }
 

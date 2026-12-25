@@ -6,12 +6,15 @@
 //   AppImage：下载新文件替换自己，重启
 //   deb：装包要 sudo，服务端做不了——下载好，给出一条命令让用户执行
 //   开发运行（node 跑脚本）：不支持
+//   以上是换整个程序（50MB）。发布里有对得上的代码包（kagura-app-*，不到 2MB）就只换代码，三种安装都一样：下载 → 试跑 → 重启（util/appupdate.ts）
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { gracefulExit } from "./shutdown.ts";
 import type { UpdateInfo } from "./update.ts";
+import { launched } from "../launcher.ts";
+import { appAssetName, appFailed, installApp } from "./appupdate.ts";
 
 export type InstallKind = "windows" | "appimage" | "deb" | "unsupported";
 export interface UpdateState { phase: "idle" | "downloading" | "verifying" | "installing" | "manual" | "error"; done: number; total: number; message: string; command?: string; file?: string; rate?: number }
@@ -105,11 +108,15 @@ export class SelfUpdater {
   private mirrors: string[];
   private stallMs: number;
   private port: number;
+  private restart: () => void;
+  private probeMin: number;
   private slowBps: number;
   private slowWindowMs: number;
   constructor(private dataDir: string, private fetchFn: typeof fetch = fetch, private kind: InstallKind = installKind(),
               private onRestart: () => void = () => setTimeout(() => void gracefulExit(0, "在线更新"), 800),
-              opts: { mirrors?: string[]; stallMs?: number; slowBps?: number; slowWindowMs?: number; port?: number } = {}) {
+              opts: { mirrors?: string[]; stallMs?: number; slowBps?: number; slowWindowMs?: number; port?: number; restart?: () => void; probeMin?: number } = {}) {
+    this.restart = opts.restart ?? this.onRestart;
+    this.probeMin = opts.probeMin ?? 1024 * 1024;
     this.port = opts.port ?? 5000;
     this.mirrors = opts.mirrors ?? UPDATE_MIRRORS;
     this.stallMs = opts.stallMs ?? 30_000;
@@ -122,10 +129,10 @@ export class SelfUpdater {
   /**
    * 从一个源下到 dest（已有部分就续传）。返回 true = 完整；中途断了抛错，已下的留着给下一次续传。
    * stallMs 内没收到任何数据（含连接、等响应头）就放弃这个源。
-   * canSkip（后面还有别的源）时还看速度：每 slowWindowMs 算一次，低于 slowBps 且照这速度还要下 30 秒以上，
+   * slowBps > 0（后面还有别的源）时还看速度：每 slowWindowMs 算一次，低于它且照这速度还要下 30 秒以上，
    * 就抛 SlowSource 换源——国内直连 GitHub 常见的不是断，是几 KB/s 一直慢慢给。
    */
-  private async fetchOnce(url: string, dest: string, total: number, canSkip = false): Promise<void> {
+  private async fetchOnce(url: string, dest: string, total: number, slowBps = 0): Promise<void> {
     let have = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
     if (total && have >= total) return;
     const ac = new AbortController();
@@ -142,12 +149,12 @@ export class SelfUpdater {
       while (samples.length > 2 && now - samples[1][0] >= Math.max(5000, this.slowWindowMs)) samples.shift();
       const recent = samples.find(([t]) => now - t <= 5000) ?? samples[0];
       this.state.rate = now > recent[0] ? Math.round((done - recent[1]) * 1000 / (now - recent[0])) : 0;
-      if (!canSkip || now - started < this.slowWindowMs) return;
+      if (!slowBps || now - started < this.slowWindowMs) return;
       const base = samples.find(([t]) => now - t <= this.slowWindowMs) ?? samples[0];
       if (now - base[0] < this.slowWindowMs * 0.8) return;
       const bps = (done - base[1]) * 1000 / (now - base[0]);
       const left = total ? total - done : Infinity;
-      if (bps < this.slowBps && left > bps * 30) { slow = `太慢（${Math.round(bps / 1024)} KB/s）`; ac.abort(); }
+      if (bps < slowBps && left > bps * 30) { slow = `太慢（${Math.round(bps / 1024)} KB/s）`; ac.abort(); }
     }, tick);
     try {
       const r = await this.fetchFn(url, { headers: { "user-agent": "kagura", ...(have ? { range: `bytes=${have}-` } : {}) }, signal: ac.signal });
@@ -174,17 +181,44 @@ export class SelfUpdater {
     } finally { clearTimeout(timer); clearInterval(meter); this.state.rate = undefined; }
   }
 
+  /**
+   * 同时向各个源要开头的 256KB，按速度从快到慢排；没连上的放最后（真下载时可能又好了）。
+   * 以前固定先直连：直连几 KB/s 的话要干等一个测速窗口才换，换到的那个镜像也未必快
+   */
+  private async rank(sources: { name: string; url: string }[], size: number): Promise<{ name: string; url: string; bps?: number }[]> {
+    if (sources.length < 2 || size < this.probeMin) return sources;
+    this.state.message = "正在挑最快的下载源";
+    const want = 256 * 1024;
+    const speeds = await Promise.all(sources.map(async (s) => {
+      const ac = new AbortController(), t0 = Date.now();
+      const timer = setTimeout(() => ac.abort(), 6000);
+      let n = 0;
+      try {
+        const r = await this.fetchFn(s.url, { headers: { "user-agent": "kagura", range: `bytes=0-${want - 1}` }, signal: ac.signal });
+        if (!r.ok || !r.body || (r.headers.get("content-type") ?? "").includes("text/html")) return 0;
+        for await (const c of r.body as any as AsyncIterable<Uint8Array>) { n += c.length; if (n >= want) break; }
+      } catch { /* 超时：按已经收到的算 */ } finally { clearTimeout(timer); ac.abort(); }
+      return n * 1000 / Math.max(1, Date.now() - t0);
+    }));
+    const out = sources.map((s, i) => ({ ...s, bps: speeds[i] })).sort((a, b) => b.bps - a.bps);
+    console.log(`[update] 🏁 下载源测速：${out.map((s) => `${s.name} ${s.bps ? `${Math.round(s.bps / 1024)}KB/s` : "连不上"}`).join("，")}`);
+    return out;
+  }
+
   /** 依次试各个源；某个源有进展就在它上面接着续传，没进展再换下一个。返回下载到的文件的 sha256 */
   private async download(asset: { url: string; size: number; name: string }, dest: string, want: string | undefined, mirrors: string[]): Promise<string> {
     const tried: string[] = [];
     fs.rmSync(dest, { force: true });
-    const sources = downloadSources(asset.url, mirrors);
+    const sources: { name: string; url: string; bps?: number }[] = await this.rank(downloadSources(asset.url, mirrors), asset.size);
     for (const [i, src] of sources.entries()) {
       this.state.message = `正在下载 ${asset.name}（${src.name}）`;
+      // 太慢就换下一个；测过速的话，下一个得真比现在快才值得换
+      const next = sources[i + 1];
+      const slow = !next ? 0 : next.bps === undefined ? this.slowBps : Math.min(this.slowBps, next.bps * 0.8);
       for (let attempt = 0; attempt < 5; attempt++) {
         const before = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
         try {
-          await this.fetchOnce(src.url, dest, asset.size, i < sources.length - 1);
+          await this.fetchOnce(src.url, dest, asset.size, slow);
           const got = await sha256File(dest);
           if (want && got !== want) {                       // 这个源给的东西不对：丢掉，换下一个源从头下
             fs.rmSync(dest, { force: true });
@@ -239,6 +273,7 @@ export class SelfUpdater {
     try {
       if (!info?.newer) throw new Error("已经是最新版本");
       if (this.kind === "unsupported") throw new Error("这种运行方式（开发版 / 自己编译）不支持在线更新，请到发布页手动下载");
+      if (await this.installSmall(info)) return this.state;
       const asset = assetFor(this.kind, info.assets ?? []);
       if (!asset) throw new Error("新版本里没有这个平台的安装包");
       const sums = (info.assets ?? []).find((a) => a.name === "SHA256SUMS");
@@ -278,6 +313,29 @@ export class SelfUpdater {
       console.log(`[update] ⚠️  更新失败：${this.state.message}`);
     }
     return this.state;
+  }
+
+  /** 只换代码。返回 false = 这次用不了（老安装包、Node 换了、试跑没过），接着下完整安装包 */
+  private async installSmall(info: UpdateInfo): Promise<boolean> {
+    const asset = launched() && (info.assets ?? []).find((a) => a.name === appAssetName(info.latest));
+    if (!asset || !/^sha256:[0-9a-f]{64}$/i.test(asset.digest ?? "")) return false;
+    const failed = appFailed(info.latest);
+    if (failed) { console.log(`[update] ${info.latest} 只更新代码试过、没起来（${failed}），这次下完整安装包`); return false; }
+    const dir = path.join(this.dataDir, "updates");
+    fs.mkdirSync(dir, { recursive: true });
+    const part = path.join(dir, `${asset.name}.part`);
+    this.state = { phase: "downloading", done: 0, total: asset.size, message: `正在下载 ${asset.name}` };
+    console.log(`[update] ⬇️  开始下载 ${asset.name}（${(asset.size / 1048576).toFixed(1)}MB，只更新代码）`);
+    try {
+      await this.download(asset, part, asset.digest!.slice(7).toLowerCase(), this.mirrors);
+      this.state = { ...this.state, phase: "verifying", message: "正在试跑新版本" };
+      try { await installApp(part, info.latest); }
+      catch (e: any) { console.log(`[update] ⚠️  只更新代码不行，改下完整安装包：${e?.message ?? e}`); return false; }
+    } finally { fs.rmSync(part, { force: true }); }
+    this.state = { ...this.state, phase: "installing", message: "新版本准备好了，服务端马上会重启" };
+    console.log(`[update] ⬆️  正在更新到 ${info.latest}（只换代码）`);
+    this.restart();
+    return true;
   }
 
   private get updateLog() { return path.join(this.dataDir, "updates", "update.log"); }

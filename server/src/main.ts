@@ -33,6 +33,7 @@ import { applyProxy, proxiedFetch, proxyFor, onProxyEvent } from "./util/proxy.t
 import { makeNodeFetch } from "./util/nodefetch.ts";
 import { UpdateChecker } from "./util/update.ts";
 import { SelfUpdater, installKind } from "./util/selfupdate.ts";
+import { appFallback, confirmApp } from "./util/appupdate.ts";
 import { applyPending } from "./backup.ts";
 import { registerAdminSystem } from "./routes/admin-system.ts";
 import type { PackageManager } from "./agent/packages.ts";
@@ -100,6 +101,11 @@ async function main() {
   // 大脑：内置 agent（pi）或 OpenClaw CLI；假服务商模式下 OpenClaw 位置换成脚本假大脑
   // agent 系统总是建：OpenClaw 模式下管理界面、首次设置向导也要能用；只有「设备对话交给谁」随 brain 配置
   const sys = createAgentSystem(cfg, dirs, fake);
+  const back = appFallback();
+  if (back) {
+    console.log(`[update] ⚠️  更新到 ${back.version} 没起来，已退回 ${VERSION}：${back.why}`);
+    health.record({ kind: "update_fallback", ok: false, detail: { version: back.version, why: back.why } });
+  }
   if (uncleanLastRun) health.record({ kind: "unclean_exit", ok: false, detail: uncleanLastRun });
   const pi = cfg.brain === "pi";
   const brain = pi ? new PiBrain(sys.runtime) : (fake ?? openclawBrain(cfg, dirs.visionTmp));
@@ -119,7 +125,7 @@ async function main() {
     const kind = installKind();
     // 下载走 Node 自带的 http（undici 在对方断开 + 背压时会抛未捕获异常，见 util/nodefetch.ts）
     ctx.selfUpdater = new SelfUpdater(cfg.dataDir, makeNodeFetch(proxyFor), kind, kind === "appimage" ? () => setTimeout(() => restartSelf(cfg.dataDir, null), 800) : undefined,
-      { mirrors: cfg.updateMirrors, port: cfg.adminPort || cfg.port });
+      { mirrors: cfg.updateMirrors, port: cfg.adminPort || cfg.port, restart: () => setTimeout(() => restartSelf(cfg.dataDir, null), 800) });
   }
 
   console.log("=".repeat(50));
@@ -203,6 +209,9 @@ async function main() {
   // 托盘模式（隐藏进程）：图标 + 右键菜单（打开管理界面 / 打开日志 / 重启 / 退出）
   if (process.platform === "win32" && process.env.KAGURA_TRAY_CHILD === "1") startTray(cfg.adminPort || cfg.port, cfg.dataDir);
   maybeOpenAdmin(cfg, !sys.models.defaultRef());
+  // 小更新换上的新代码：跑过 15 秒、或者期间正常退出，就算能用；都没做到的（崩了）再试一次还不行就退回（launcher.ts）
+  setTimeout(() => confirmApp(), 15_000).unref();
+  onShutdown("确认新版本能用", () => confirmApp());
 }
 
 /** 端口被占用时说人话（最常见：mosquitto 还开着、旧服务端没停、开了两个 Kagura） */

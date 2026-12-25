@@ -28,6 +28,7 @@ export const KIND_LABEL: Record<string, string> = {
   proxy: "网络代理",
   recall: "翻原文没找到",
   unclean_exit: "上次没有正常退出",
+  update_fallback: "更新后没起来，已退回",
 };
 const VOICE_LABEL: Record<string, string> = { first: "她写了朗读版", short: "短回复直接念", summary: "事后压成口语", cut: "失败、截断着念" };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -76,6 +77,7 @@ function detailText(e: any): string {
   if (e.kind === "recall") return d.ref ?? "";
   if (e.kind === "compact") return `${d.failed}/${d.chunks} 段没总结成（${d.trigger}）`;
   if (e.kind === "compact_failed") return `${d.trigger}：${d.error ?? ""}`;
+  if (e.kind === "update_fallback") return `${d.version}：${d.why}`;
   if (e.kind === "unclean_exit") return `pid ${d.pid}，日志最后写入 ${d.lastLog}`;
   if (e.kind === "push_failed" || e.kind === "tts_failed") return `${d.device}：${d.text}`;
   return d.message ?? d.model ?? "";

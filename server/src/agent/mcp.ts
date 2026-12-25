@@ -12,6 +12,7 @@
 // 不过模型——比如打印机打完了。怎么送由 system.ts 接（onNotify）。这类服务器要一直连着，断了自己重连（别的服务器是下次调用时才重连）。
 // 自带的服务器：command 写 "kagura" = 用这个程序自己（`kagura mcp <名字>`，现在有 bambu-printer，见 printer/mcp-server.ts），不用另装东西。
 // 和执行命令一样，MCP 工具默认只在可信会话（主人）里出现；某个服务器确实无害（查天气之类）可以加 "allowUntrusted": true。
+import { launched } from "../launcher.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -278,6 +279,7 @@ export class McpManager {
           const args = (s.cfg.args ?? []).map((a) => expandHome(String(a)));
           const self = s.cfg.command === SELF_COMMAND ? this.opts.self ?? selfArgv() : null;
           if (self && this.opts.componentsDir) env.KAGURA_COMPONENTS_DIR = this.opts.componentsDir;
+          if (self && launched()) env.KAGURA_APP_DIR = launched()!.dir;      // 小更新过的：组件也用同一份代码
           transport = new StdioTransport({
             command: self ? self[0] : expandHome(s.cfg.command), args: self ? [...self.slice(1), ...args] : args,
             cwd: s.cfg.cwd ? path.resolve(this.opts.cwd, expandHome(s.cfg.cwd)) : this.opts.cwd,

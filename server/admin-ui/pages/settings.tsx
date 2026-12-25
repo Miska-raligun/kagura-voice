@@ -570,7 +570,8 @@ export function Update() {
       <p>当前版本 <b>{d.current}</b>{info ? (info.newer ? <> · 最新 <b>{info.latest}</b></> : <> · 已是最新</>) : null}
         {info?.error ? <span class="muted"> · 检查失败：{info.error}</span> : null}</p>
       {!d.enabled && <p class="muted">更新检查已关闭（update_check: false）。</p>}
-      <p class="muted">{kindText[d.kind] ?? ""}</p>
+      {d.fallback && <p class="errbox">更新到 {d.fallback.version} 没起来，已退回 {d.current}（{d.fallback.why}）。</p>}
+      <p class="muted">{d.size?.small ? `只下载有变化的代码（${fmtMB(d.size.bytes)}），下完自动重启，不用重新安装。` : `${kindText[d.kind] ?? ""}${d.size ? ` · 要下载完整安装包（${fmtMB(d.size.bytes)}）` : ""}`}</p>
       {info?.newer && <>
         {info.notes ? <details><summary>更新内容</summary><pre>{info.notes}</pre></details> : null}
         <div class="row">
