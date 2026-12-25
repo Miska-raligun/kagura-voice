@@ -1,4 +1,7 @@
 // 内置 agent 系统的装配：注册表 + 模型 + 运行时 + 各工具模块。main.ts 只调这里。
+import { ExternalAgents } from "./external/host.ts";
+import { Catalog } from "./external/catalog.ts";
+import { Approvals, approvalText } from "./external/approvals.ts";
 import { HB_SILENT_SECS } from "../heartbeat.ts";
 import { applyBudgets, applyLoadout, toolGuide } from "./soul.ts";
 import { applyToolPolicy } from "./toolpolicy.ts";
@@ -29,7 +32,7 @@ import { Extensions, extensionTools, setExtAgentDir } from "./extensions.ts";
 import { PackageManager } from "./packages.ts";
 import { Outbox } from "./outbox.ts";
 import { roleVoice } from "../roles.ts";
-import { proxiedFetch } from "../util/proxy.ts";
+import { activeProxy, proxiedFetch } from "../util/proxy.ts";
 import { ChannelStore } from "../channels/store.ts";
 import { ChannelManager } from "../channels/manager.ts";
 import fs from "node:fs";
@@ -58,6 +61,8 @@ export interface AgentSystem {
   a2a: A2A;
   skills: Skills;
   channels: ChannelManager;
+  /** 外部 agent（Claude Code、Codex……） */
+  external: ExternalAgents;
   mcp: McpManager;
   /** 自带 MCP 组件的单独更新 */
   components: ComponentUpdater;
@@ -154,8 +159,10 @@ export function createAgentSystem(cfg: Config, dirs: Dirs, fake: FakeLlm | null)
   // 监工：每分钟看一眼跑得久的轮次是不是在兜圈子（便宜模型判断，连着两次才叫停）
   const watchdog = new Watchdog(runtime, models, () => !fake && cfg.runtime.watchdog !== false);
   watchdog.start();
+  const external = new ExternalAgents(new Catalog(path.join(cfg.dataDir, "external_agents"), proxiedFetch, process.env.KAGURA_ACP_REGISTRY || undefined), new Approvals(), { version: VERSION, proxy: activeProxy });
+  runtime.external = external;
   const channels = new ChannelManager(new ChannelStore(path.join(cfg.dataDir, "channels.json")), runtime, registry, undefined, path.join(cfg.dataDir, "channels_seen.json"));
-  return { registry, models, runtime, memories, scheduler: null, tasks: null, a2a, skills, channels, mcp, components, extensions, packages, phones, isPhone: (dev) => phones.has(dev) };
+  return { registry, models, runtime, memories, scheduler: null, tasks: null, a2a, skills, channels, external, mcp, components, extensions, packages, phones, isPhone: (dev) => phones.has(dev) };
 }
 
 /** 依赖 Ctx 的部分（设备工具要推送、拍照；调度器要投递）在 Ctx 建好之后接上 */
@@ -171,6 +178,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
       return `${id} ${ago < 200 ? "在线" : `离线 ${Math.round(ago / 60)} 分钟`}${rec.data.bat != null ? `，电量 ${rec.data.bat}%` : ""}`;
     }),
     channelStatus: () => sys.channels.status(),
+    approvals: sys.external.approvals,
     update: () => ctx.updates?.line() ?? "",
     presence: { text: () => ctx.presenceText(), set: (s) => ctx.setPresence(s, ctx.presence?.dev ?? "cores3", "chat") },
     restart: (n) => {
@@ -217,6 +225,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
    * 这一轮已经用 announce 传过话的不再念，免得播两遍；按策略本来就不播的不去调模型。
    */
   const mirror = async (agentId: string, text: string, source: string, meta?: { announced?: boolean; voice?: string }) => {
+    if (registry.get(agentId)?.external) return;          // 外部 agent 的回复是代码和报告，不念
     if (meta?.announced || !text || !outbox.allowed()) return;
     if (meta?.voice) return;          // 她写了朗读版，生成过程中已经念了
     try {
@@ -229,7 +238,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   };
   /** 朗读版一写完就念（生成还在继续）：只在按策略会念的时候让她写 */
   const voiceFirst = (agentId: string, source: string) => {
-    if (!outbox.allowed()) return undefined;
+    if (!outbox.allowed() || registry.get(agentId)?.external) return undefined;
     return (v: string) => {
       const t0 = Date.now();
       void outbox.say({ text: v, agentId, mirror: true, source })
@@ -401,6 +410,21 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     const o = scope.origin ?? "";
     if (o.startsWith("device:")) await outbox.say({ text, agentId: scope.agentId, device: o.slice("device:".length), source: "subtask" });
     else if (/^(feishu|qq|onebot):/.test(o) && (await sys.channels.deliver(o, text))) await mirror(scope.agentId, text, "subtask");
+  };
+  // 外部 agent 要主人批准：在哪说的就问到哪（IM），手机页面一起弹。管理界面没开着、又不是从 IM 来的，就发到平时主动找主人的那个聊天
+  const ap = sys.external.approvals;
+  const pingPhones = () => { for (const c of ctx.clients?.list() ?? []) ctx.clients!.send(c.id, "cmd", { action: "approvals" }); };
+  ap.onChange = pingPhones;
+  ap.onAsk = (a) => {
+    void (async () => {
+      const im = /^(feishu|qq|onebot):/;
+      const adminOpen = Date.now() - ap.seenAt < 10_000;
+      const home = registry.default().heartbeat.delivery;
+      const chat = im.test(a.origin) ? a.origin : !adminOpen && im.test(home) ? home : "";
+      if (chat) { a.chats.push(chat); if (!(await sys.channels.deliver(chat, approvalText(a)))) a.chats.pop(); }
+      if (a.origin.startsWith("device:")) await outbox.say({ text: `${a.agentName}想${a.action}，在等你批准。`, agentId: null, device: a.origin.slice("device:".length), source: "approval" });
+      if (!adminOpen) for (const id of ctx.webpush?.clients() ?? []) if (!ctx.clients?.online(id)) await ctx.webpush!.send(id, { title: `${a.agentName} 等你批准`, body: `${a.action}：${a.detail.slice(0, 200)}` });
+    })().catch((e) => console.log(`[external] ⚠️  批准请求没通知出去: ${e.message}`));
   };
   scheduler.syncHeartbeats();
   runtime.addTools(cronTools(scheduler));

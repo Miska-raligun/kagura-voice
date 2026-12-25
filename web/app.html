@@ -90,6 +90,8 @@ main { position:relative; z-index:1; flex:1; min-height:0; }
 .bars.idle i:nth-child(2) { animation-delay:.15s } .bars.idle i:nth-child(3) { animation-delay:.3s } .bars.idle i:nth-child(4) { animation-delay:.45s } .bars.idle i:nth-child(5) { animation-delay:.6s }
 @keyframes breathe { 0%,100% { height:4px } 50% { height:12px } }
 
+.appr { flex:none; margin:0 12px 8px; padding:10px 12px; border-radius:14px; background:var(--glass2); border:1px solid var(--accent); font-size:13.5px; }
+.appr pre { margin:6px 0; max-height:28vh; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:12.5px; color:var(--muted); }
 .composer { flex:none; padding:8px 10px calc(var(--safe-b) + 8px); }
 .attach { display:flex; align-items:center; gap:10px; margin:0 4px 8px; padding:6px; border-radius:14px; background:var(--glass2); border:1px solid var(--line); font-size:13px; color:var(--muted); }
 .attach img { width:40px; height:40px; object-fit:cover; border-radius:9px; }
@@ -199,6 +201,7 @@ main { position:relative; z-index:1; flex:1; min-height:0; }
       <div class="stagegap"></div>
       <div class="log" id="log"></div>
       <div class="status hidden" id="status"><span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i></span><span id="stateText"></span><button class="stop play hidden" id="playBtn">▶ 点我播放</button><button class="stop" id="stopBtn">停止</button></div>
+      <div id="apprs"></div>
       <div class="composer">
         <div class="attach hidden" id="attach"><img id="attachImg" alt=""><span>这张照片会和下一句一起发给她</span><button id="attachX" aria-label="移除">×</button></div>
         <div class="cbar">
@@ -807,18 +810,45 @@ function askPhoto() {
   m.appendChild(a);
 }
 
+// ── 外部 agent（Claude Code、Codex……）等着批准的操作 ──
+async function loadApprovals() {
+  let list = [];
+  try { list = (await apiJson("/client/approvals")).approvals || []; } catch { return; }
+  const box = $("apprs");
+  box.textContent = "";
+  for (const a of list) {
+    const d = document.createElement("div"); d.className = "appr";
+    const h = document.createElement("div"); h.textContent = `🔐 ${a.agentName} 想${a.action}（#${a.id}）`;
+    const p = document.createElement("pre"); p.textContent = a.detail + "\n目录：" + a.cwd;
+    const b = document.createElement("div"); b.className = "btns";
+    const opts = a.options.slice();
+    if (!opts.some((o) => String(o.kind).startsWith("reject"))) opts.push({ id: "", name: "拒绝", kind: "reject_once" });
+    for (const o of opts) {
+      const x = document.createElement("button"); x.className = "btn" + (o.kind === "allow_once" ? " primary" : ""); x.textContent = o.name;
+      x.onclick = async () => {
+        for (const y of b.children) y.disabled = true;
+        try { toast((await apiJson("/client/approvals/" + a.id, { method: "POST", json: o.id ? { option: o.id } : { decision: "reject" } })).text); } catch (e) { toast(e.message, true); }
+        loadApprovals();
+      };
+      b.appendChild(x);
+    }
+    d.append(h, p, b); box.appendChild(d);
+  }
+}
+
 // ── 推送（SSE）：服务端发给这台手机的话（提醒、换角色问候……） ──
 function connectEvents() {
   if (S.es) S.es.close();
   const es = new EventSource("/client/events?ct=" + encodeURIComponent(S.token));
   S.es = es;
-  es.onopen = () => { $("conn").className = "dot on"; $("connText").textContent = S.me ? S.me.name : "已连接"; };
+  es.onopen = () => { loadApprovals(); $("conn").className = "dot on"; $("connText").textContent = S.me ? S.me.name : "已连接"; };
   es.onerror = () => { $("conn").className = "dot off"; $("connText").textContent = "重新连接中…"; };
   es.addEventListener("push", (e) => { try { S.pending.push(JSON.parse(e.data)); drainPushes(); } catch {} });
   es.addEventListener("cmd", (e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch {}
     if (d.action === "role" && d.role) { S.role = d.role; renderRoles(); }
     else if (d.action === "images") imagesChanged();
+    else if (d.action === "approvals") loadApprovals();
     else if (d.action === "capture") addMsg("sys", "她想拍照：点左下角相机拍一张发给她");
     else if (d.action === "files") showFiles(d.agent, d.files || []);
   });

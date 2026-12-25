@@ -200,7 +200,7 @@ export class Scheduler {
   // ── heartbeat：按 agent.json 的 heartbeat 配置维护一条 hb-<agent> 任务 ──
 
   syncHeartbeats() {
-    for (const a of this.agents.list()) {
+    for (const a of this.agents.native()) {
       const id = `hb-${a.id}`;
       const hb = a.heartbeat;
       const every = Math.max(5, Number(hb.every_minutes) || 30) * 60;

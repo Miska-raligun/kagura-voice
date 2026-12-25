@@ -24,7 +24,7 @@ export function recentActivity(agents: AgentRegistry, storeOf: (agentId: string)
   const items: { ts: number; line: string; ref: string }[] = [];
   // 同一句话可能同时在 heartbeat 会话和接收方会话里（主动消息会记进接收方会话），只列一次
   const seenText = new Set<string>();
-  for (const a of agents.list()) {
+  for (const a of agents.native()) {
     let rows: ReturnType<AgentStore["recentOwnerMessages"]>;
     try { rows = storeOf(a.id).recentOwnerMessages(since, a.id === agent.id ? currentKey : "", 200); } catch { continue; }
     const mine = a.id === agent.id;

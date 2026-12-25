@@ -3,6 +3,7 @@
 // 会话 key：<agent>:<渠道>:<聊天 id>，同一个 agent 的 MEMORY.md 跨渠道共享（设备上说过的事飞书上也记得）。
 // 主人私聊可以并入 main 会话（账号开 owner_main + 白名单里标记 owner）。
 import fs from "node:fs";
+import { plainAnswer } from "../agent/external/approvals.ts";
 import path from "node:path";
 import type { Runtime } from "../agent/runtime.ts";
 import type { AgentRegistry } from "../agent/registry.ts";
@@ -191,6 +192,11 @@ export class ChannelManager {
           return;
         }
       } catch (e: any) { await this.reply(m, `命令出错：${e.message}`); return; }
+    }
+    // 外部 agent 正等着批准、而且就是在这个聊天里问的：「批准」「拒绝」直接算答复，不当成聊天（那一轮正占着会话，排队就死等了）
+    if (allowed?.owner && this.commands?.approvals) {
+      const said = plainAnswer(this.commands.approvals, `${m.kind}:${a.id}:${m.chatId}`, m.text);
+      if (said !== null) { await this.reply(m, said); return; }
     }
     if (!this.quota(a)) {
       const c = this.daily.get(a.id)!;

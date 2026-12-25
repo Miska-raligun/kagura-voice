@@ -1,3 +1,4 @@
+import type { ExternalAgents } from "./external/host.ts";
 // Agent 运行时（§5 runtime）：每轮 = 组装上下文（soul + 历史 + 摘要）→ pi Agent 跑一轮 → 工具执行 → 落盘。
 //
 // - 会话落 agent.sqlite，服务端重启不丢上下文
@@ -169,6 +170,8 @@ export class Runtime {
     console.log(`[agent] 🛑  ${key} 被手动终止（${r.purpose}/${r.channel}，${r.stage}${r.tool ? `：${r.tool}` : ""}）`);
     return true;
   }
+  /** 外部 agent（Claude Code、Codex……）：这些 agent 的一轮交给它跑 */
+  external: ExternalAgents | null = null;
   private sem: Semaphore;
   private providers: ToolProvider[] = [];
   /** 扩展 / 扩展包 / MCP 的工具：排在所有内置工具后面，重名时内置的赢（不管谁先注册） */
@@ -347,6 +350,8 @@ export class Runtime {
     }
     try {
       const res = await this.sessions.serial(key, async () => {
+        // 外部 agent 一轮可能跑一两个小时、不占自己的模型：不占并发名额；上下文它自己管，下面的压缩重试也跟它无关
+        if (this.agents.get(req.agentId)?.external) return await this.execute(req);
         if (!nested) await this.sem.acquire();
         try {
           try { return await this.execute(req); }
@@ -373,7 +378,7 @@ export class Runtime {
         }
         finally { if (!nested) this.sem.release(); }
       }, nested ? this.lockWaitMs.a2a : 0, nested ? `${req.agentId} 正忙（它在处理别的事），等了 ${Math.round(this.lockWaitMs.a2a / 1000)} 秒还没空，稍后再试或者用 wait=false 发` : "");
-      this.compactor.afterReply(req);
+      if (!this.agents.get(req.agentId)?.external) this.compactor.afterReply(req);
       return res;
     } finally {
       if (from && this.waitsFor.get(from) === key) this.waitsFor.delete(from);
@@ -409,6 +414,7 @@ export class Runtime {
     let liveError = "";
     try {
     if (persist) store.touchSession(req.sessionKey, req.kind, req.channel);
+    if (agent.external) return await this.executeExternal(agent, req, store, { persist, signal, info, liveRun, lockKey });
     const parent = runScope();
     const scope: RunScope = {
       agentId: agent.id, sessionKey: req.sessionKey, kind: req.kind, channel: req.channel,
@@ -443,7 +449,8 @@ export class Runtime {
         console.log(`[agent] 🧰 ${agent.id} ${req.sessionKey} 加载工具组 ${ids.join("、")}`);
       }, toolTokens) : null;
     const tools = lazy ? lazy.visible() : allTools;
-    const peers = this.agents.list().filter((p) => this.agents.canContact(agent.id, p.id)).map((p) => ({ id: p.id, name: p.name }));
+    const peers = this.agents.list().filter((p) => this.agents.canContact(agent.id, p.id)).map((p) => ({ id: p.id, name: p.external ? `${p.name}，外部编程 agent，用 external_task 派活` : p.name }))
+      .filter((p) => scope.trusted || !this.agents.get(p.id)?.external);
     if (persist && scope.trusted) store.markOwner(req.sessionKey);
     // 近况：这个会话看不到的、最近在别处跟主人说过的话。只给可信的会话（主人本人），陌生人 / 群聊不给
     const recent = scope.trusted && req.kind !== "sub" && req.purpose !== "flush" ? this.recentActivity(agent, req.sessionKey, tools.some((t) => t.name === "read_ref")) : "";
@@ -736,6 +743,53 @@ export class Runtime {
       req.signal?.removeEventListener("abort", onOuter);
       parentCancel?.removeEventListener("abort", onParent);
       if (liveRun && this.liveHub.runs.get(lockKey) === liveRun) { this.liveHub.runs.delete(lockKey); this.liveHub.emit(lockKey, { type: "end", ...(liveError ? { error: liveError } : {}) }); }
+    }
+  }
+
+  /**
+   * 外部 agent 的一轮：发给它的只有这句话（没有人设、记忆、近况、我们的工具——它自己管上下文），过程照样进实时页、落盘。
+   * 只给可信的来源：它能在这台电脑上执行命令、改文件。出错 / 被叫停时已经做了的那部分也记下来（它那边的会话里已经有了）
+   */
+  private async executeExternal(agent: AgentInfo, req: RunRequest, store: AgentStore, o: { persist: boolean; signal: AbortSignal; info: RunInfo; liveRun: LiveRun | null; lockKey: string }): Promise<RunResult> {
+    if (!this.external) throw new Error("外部 agent 没有启用");
+    const parent = runScope();
+    if (!(req.trusted ?? parent?.trusted ?? req.lineage?.trusted ?? !IM_CHANNELS.has(req.channel))) throw new Error(`${agent.name} 只听主人的`);
+    const { liveRun, lockKey, info } = o;
+    const msgs: any[] = [];
+    const push = (m: any) => {
+      msgs.push(m);
+      if (!liveRun) return;
+      const l = liveMessage(m);
+      liveRun.messages.push(l);
+      liveRun.partial = { thinking: "", text: "" };
+      this.liveHub.emit(lockKey, { type: "message", message: l });
+    };
+    const delta = (kind: "text" | "thinking", d: string) => { if (liveRun) { liveRun.partial[kind] += d; this.liveHub.emit(lockKey, { type: "delta", kind, delta: d }); } };
+    const save = () => { if (o.persist) store.append(req.sessionKey, msgs.map((m) => stripImages(m, agent.workspace))); };
+    const text = [...(req.extraSystem ?? []), req.text].filter(Boolean).join("\n\n");
+    push({ role: "user", content: [...(req.images ?? []), { type: "text", text }], timestamp: Date.now(), ksrc: { channel: req.channel, purpose: req.purpose ?? "chat" } });
+    try {
+      const r = await this.external.turn({
+        agent, store, sessionKey: req.sessionKey, text, images: req.images ?? [], signal: o.signal, origin: req.origin ?? parent?.origin ?? "",
+        stage: (s) => { info.stage = s; },
+        events: {
+          text: (d) => { delta("text", d); req.onEvent?.({ type: "text", delta: d }); },
+          thinking: (d) => delta("thinking", d),
+          message: (m) => { push(m); if (m.role === "assistant") { const names = m.content.filter((c: any) => c.type === "toolCall").map((c: any) => c.name); req.onEvent?.({ type: "message_end", toolCalls: names.length, toolNames: names }); } },
+          tool: (name, running) => {
+            info.tool = running ? name : "";
+            if (liveRun) { if (running) liveRun.tools.push(name); else { const i = liveRun.tools.indexOf(name); if (i >= 0) liveRun.tools.splice(i, 1); } }
+            this.liveHub.emit(lockKey, { type: "tool", name, running });
+          },
+        },
+      });
+      if (!req.keepIf || req.keepIf(r.text)) save();
+      return { text: r.text, meta: req.meta ?? {}, toolCalls: r.tools, usage: { input: 0, output: 0, cost: 0 }, stopReason: r.stopReason };
+    } catch (e: any) {
+      const why = info.cancelled ? "这一轮被主人打断了" : `没做完：${String(e?.message ?? e)}`;
+      msgs.push({ role: "assistant", content: [{ type: "text", text: `（${why}）` }], api: "acp", provider: "external", model: "interrupted", stopReason: "stop", timestamp: Date.now() });
+      try { save(); } catch (err: any) { console.log(`[agent] ⚠️  记下没做完的那一轮失败: ${err.message}`); }
+      throw info.cancelled ? new Error("已在管理界面终止") : e;
     }
   }
 

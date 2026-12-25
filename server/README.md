@@ -146,6 +146,17 @@ IM 陌生人和群聊里没有；经 a2a 转手、或在不可信会话里建 / 
 `shell`：auto（Windows=PowerShell，其它=bash）/ powershell / cmd / wsl / bash / sh。`search_provider`：auto（有 Key 用对应服务，
 否则抓必应网页，再不行 DuckDuckGo）/ bing / duckduckgo / bocha / tavily / brave / searxng。`proxy` 对所有出站请求生效（含调模型），本机地址直连。
 
+### 外部 agent（Claude Code、Codex、Gemini CLI……）
+
+「Agents → ＋ 添加外部 agent」：从 [ACP](https://agentclientprotocol.com) 官方注册表里选（或自己填一条支持 ACP 的命令），填项目目录。多数用 npx / uvx 启动，要先装 Node.js / uv；有的会自动下载程序。
+没登录时页面上有登录按钮；用 API Key 的填在环境变量里。账号和费用按各家自己的规则。
+
+- **直接聊**：会话页选它；也可以把 IM 渠道绑给它。只有主人能用。
+- **让自己的 agent 派活**：「让 Codex 修一下这个 bug」→ 它用 `external_task` 交出去，做完结果交回来。
+- **批准**：默认用它「每次都问」的模式。要执行命令、改文件时，管理界面右下角、手机页面会弹出来；从 IM 说的就问在那个聊天里，回「批准」「拒绝」或 `/ok` `/no` `/always`（后面可带编号）。30 分钟没答按拒绝。
+  有的（如 OpenCode）没有这种模式，页面上会提醒。
+- 项目目录不是沙箱：它能不能碰外面的文件由它自己的权限管。
+
 ### 扩展与 MCP（agent 自己给自己写工具）
 
 **扩展**用 pi 的格式：一个 .ts/.js 文件 `export default function (pi) { pi.registerTool({ name, description, parameters, execute }) }`，
@@ -375,6 +386,7 @@ IM 回复照常发文字，同时在设备上念：短的去掉格式直接念�
 | `/agent` / `/agent <id>` | 主人 | 看 / 切换这个聊天由哪个 agent 回复 |
 | `/jobs` / `/jobs run <id>` | 主人 | 定时任务一览 / 立即运行 |
 | `/compact` | 主人 | 压缩本会话 |
+| `/ok` `/no` `/always` [编号] | 主人 | 批准 / 拒绝外部 agent 的请求；`/always` 以后同类的都允许 |
 | `/restart` | 主人 | 重启服务端，回来在这个聊天里说一声（systemd 下以退出码 75 退出交给 `Restart=on-failure`；其它情况先拉起新进程再退出） |
 
 不认识的 `/xxx` 照常交给 agent。

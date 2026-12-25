@@ -26,6 +26,7 @@ import { SpeechHub, parseSpeechConfig, minimaxClone, minimaxActivate, minimaxLis
 import { ClonedVoices } from "../voice/minimax-voices.ts";
 import { GLOBAL_OWNER } from "../agent/skills.ts";
 import { registerAdminChat } from "./admin-chat.ts";
+import { registerAdminExternal, checkExternal } from "./admin-external.ts";
 import { registerAdminPlugins } from "./admin-plugins.ts";
 import { restartSelf } from "../util/restart.ts";
 import { unzip } from "../util/zip.ts";
@@ -89,7 +90,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (!a) throw Object.assign(new Error(`没有 agent ${id}`), { status: 404 });
     return a;
   };
-  const view = (id: string) => { const { dir, workspace, ...rest } = agentOr404(id); return { ...rest, workspace }; };
+  const view = (id: string) => { const { dir, workspace, ...rest } = agentOr404(id); return { ...rest, workspace, ...(rest.external ? { device_role: undefined } : {}) }; };
   /** agent 增删改之后：角色表、heartbeat 任务跟着变 */
   const changed = () => {
     // OpenClaw 模式下设备角色仍来自 config.roles，不跟着 agent 列表变
@@ -117,7 +118,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
       try { for (const e of fs.readdirSync(dir, { withFileTypes: true })) n += e.isDirectory() ? countJpg(path.join(dir, e.name)) : /\.(jpe?g|png|webp)$/i.test(e.name) ? 1 : 0; } catch { /* 还没传过 */ }
       return n;
     };
-    const first = registry.list()[0];
+    const first = registry.native()[0];
     const ims = sys.channels.status().filter((c) => c.enabled);
     const voiceNeeded = devs.length > 0 || phones.size > 0;
     const steps = {
@@ -140,7 +141,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     return json({
       agents: registry.list().map((a) => {
         const day = runtime.store(a.id).usageByDay(1).find((d: any) => d.day === today) as any;
-        return { id: a.id, name: a.name, model: a.model || models.defaultRef(), today: day ?? { calls: 0, cost: 0 } };
+        return { id: a.id, name: a.name, model: a.external ? "外部 agent" : a.model || models.defaultRef(), today: day ?? { calls: 0, cost: 0 } };
       }),
       devices: deviceList().map((d) => ({ id: d.id, kind: d.kind, name: d.name, online: d.online, secs_ago: d.secs_ago, agent: d.agent })),
       failing_jobs: sched().list().filter((j) => j.last_status === "error"),
@@ -195,7 +196,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   get("/api/admin/agents", () => json(registry.list().map((a) => view(a.id))));
   post("/api/admin/agents", (req) => {
     const d = req.json() ?? {};
-    const { id, copy_from, ...cfg } = d;
+    const { id, copy_from, external: _x, ...cfg } = d;          // 外部 agent 从 /external 建
     const a = registry.create(String(id ?? ""), cfg);
     if (copy_from) {
       const src = agentOr404(copy_from);
@@ -208,17 +209,22 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   patch("/api/admin/agents/<id>", (req) => {
     agentOr404(req.params.id);
     const { id: _ignore, ...p } = req.json() ?? {};
+    if (p.external) {
+      if (runtime.activeRuns().some((r) => r.agent === req.params.id)) return json({ error: "它正在干活，等做完或者先停掉再改" }, 409);
+      p.external = checkExternal(p.external, ctx.cfg.dataDir);
+    }
     const before = agentOr404(req.params.id).workspace;
     const a = registry.update(req.params.id, p);
     if (a.workspace !== before) {
       memories.forget(a.id);          // 记忆索引按旧目录建的
       console.log(`[agent] 📁 ${a.id} 的工作目录 → ${a.workspace}`);
     }
+    if (p.external) sys.external.stop(a.id);         // 下一句按新设置重新起
     changed();
     return json(view(req.params.id));
   });
   del("/api/admin/agents/<id>", (req) => {
-    agentOr404(req.params.id);
+    if (agentOr404(req.params.id).external) sys.external.stop(req.params.id);
     runtime.closeStore(req.params.id);
     memories.forget(req.params.id);
     registry.remove(req.params.id);
@@ -291,7 +297,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const { describe, RESUME_MAX, RESUME_GAP_MS } = await import("../agent/tidy.ts");
     const last = Object.fromEntries(Object.entries(sys.tidy?.all() ?? {}).map(([k, r]) => [k, { ...r, text: describe(r) }]));
     // pending：没做完的整理（进度存着，会自动接着做；fails 到上限就停下等主人再点）
-    const pending = Object.fromEntries(registry.list().map((a: any) => [a.id, sys.tidy?.pending(a.id) ?? []]).filter(([, v]) => (v as any[]).length));
+    const pending = Object.fromEntries(registry.native().map((a: any) => [a.id, sys.tidy?.pending(a.id) ?? []]).filter(([, v]) => (v as any[]).length));
     return json({ every_days: ctx.cfg.memoryTidy?.everyDays ?? 7, last, running: sys.tidy?.progress() ?? {}, pending, resume_max: RESUME_MAX, resume_gap_min: Math.round(RESUME_GAP_MS / 60_000) });
   });
   post("/api/admin/agents/<id>/memory-tidy", async (req) => {
@@ -330,7 +336,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
       fs.writeFileSync(p, SHARED_TEMPLATES[rel]);
       return json({ status: "ok", reset: ["共享"], backups: backup ? [backup] : [] });
     }
-    const targets = agent === "*" ? registry.list() : [agentOr404(String(agent))];
+    const targets = agent === "*" ? registry.native() : [agentOr404(String(agent))];
     const reset: string[] = [], backups: string[] = [];
     for (const a of targets) {
       const backup = backupFile(a.workspace, rel);
@@ -374,6 +380,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
   post("/api/admin/agents/<id>/sessions/<key>/reset", (req) => { agentOr404(req.params.id); runtime.store(req.params.id).reset(req.params.key); return json({ status: "ok" }); });
   post("/api/admin/agents/<id>/sessions/<key>/compact", async (req) => {
+    if (registry.get(req.params.id)?.external) return json({ error: "外部 agent 自己管上下文，不用压缩" }, 400);
     agentOr404(req.params.id);
     return json({ compacted: await runtime.compact(req.params.id, req.params.key) });
   });
@@ -402,7 +409,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   // ── 技能管理：全局 + 每个 agent 自己的；owner = ~global 或 agent id，name = 技能文件夹名 ──
   get("/api/admin/skills", () => json({
     skills: skills.all(registry).map(({ name, description, scope, folder, owner, dir }) => ({ name, description, scope, folder, owner, dir })),
-    owners: [{ id: GLOBAL_OWNER, name: "全局（所有 agent）" }, ...registry.list().map((a) => ({ id: a.id, name: `只给 ${a.name}（${a.id}）` }))],
+    owners: [{ id: GLOBAL_OWNER, name: "全局（所有 agent）" }, ...registry.native().map((a) => ({ id: a.id, name: `只给 ${a.name}（${a.id}）` }))],
     global_dir: skills.root(GLOBAL_OWNER, registry),
   }));
   post("/api/admin/skills", (req) => {
@@ -865,4 +872,5 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   // 聊天（新建 / 接着聊 / 流式 / 图片文件）与删除会话在 admin-chat.ts
   registerAdminChat(r, sys);
   registerAdminPlugins(r, sys);
+  registerAdminExternal(r, sys, ctx.cfg.dataDir, changed);
 }

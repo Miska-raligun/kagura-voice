@@ -6,6 +6,8 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentRegistry } from "../agent/registry.ts";
+import type { Approvals } from "../agent/external/approvals.ts";
+import { answerApproval } from "./admin-external.ts";
 import type { WebPush } from "../webpush.ts";
 import { resolveInside } from "../agent/paths.ts";
 import { json, bytes, type Req, type Res, type Router } from "../http/router.ts";
@@ -33,7 +35,7 @@ self.addEventListener("notificationclick", (e) => {
 });
 `;
 
-export function registerClient(r: Router, ctx: Ctx, clients: Clients, agents?: AgentRegistry, webpush?: WebPush) {
+export function registerClient(r: Router, ctx: Ctx, clients: Clients, agents?: AgentRegistry, webpush?: WebPush, approvals?: Approvals) {
   const guard = (h: (req: Req) => Res | Promise<Res>) => async (req: Req): Promise<Res> => {
     if (!isLocal(req)) return json({ error: "管理接口只允许本机访问" }, 403);
     try { return await h(req); } catch (e: any) { return json({ error: String(e.message || e) }, e.status ?? 400); }
@@ -110,6 +112,13 @@ export function registerClient(r: Router, ctx: Ctx, clients: Clients, agents?: A
     const dl = mime === "application/octet-stream" || req.query.get("download") === "1";
     return bytes(fs.readFileSync(f), mime, { "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
       ...(dl ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(f))}` } : {}) });
+  });
+
+  // ── 外部 agent 等着批准的操作 ──
+  r.get("/client/approvals", (req) => (clients.fromReq(req) ? json({ approvals: approvals?.list() ?? [] }) : unauthorized()));
+  r.add("POST", "/client/approvals/<id>", (req) => {
+    if (!clients.fromReq(req)) return unauthorized();
+    return approvals ? answerApproval(approvals, req.params.id, req.json()) : json({ error: "没有这个请求" }, 404);
   });
 
   // ── 管理界面：配对 ──

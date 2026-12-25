@@ -8,6 +8,7 @@
 //     /jobs              定时任务一览；/jobs run <id> 立即运行一个
 //     /compact           压缩本会话（较早的对话总结成摘要）
 //     /restart           重启服务端（重启完会在这个聊天里说一声）
+//     /ok /no /always [编号]  批准 / 拒绝外部 agent 的请求；不带编号且只有一个在等时就是它
 //     /home  /away       告诉服务端「我在家 / 我出门了」（在家时私聊回复会同时在设备上播语音）
 // 不认识的 /xxx 照常交给 agent（可能是它自己的约定）。
 import os from "node:os";
@@ -15,6 +16,7 @@ import type { Runtime } from "../agent/runtime.ts";
 import type { AgentRegistry } from "../agent/registry.ts";
 import type { Scheduler } from "../agent/scheduler.ts";
 import type { ChannelStore } from "./store.ts";
+import type { Approvals, Decision } from "../agent/external/approvals.ts";
 import type { InboundMessage } from "./types.ts";
 
 export interface CommandDeps {
@@ -32,6 +34,8 @@ export interface CommandDeps {
   update?: () => string;
   /** 在家状态：读 / 写（主人手动纠正设备蓝牙没感知到的情况） */
   presence?: { text(): string; set(status: "home" | "away"): void };
+  /** 外部 agent 的批准请求 */
+  approvals?: Approvals;
   /** 角色表要跟着 agent 变（换绑 agent 后设备角色不受影响，这里不用；换模型不影响角色） */
   onAgentChanged?: () => void;
 }
@@ -43,6 +47,7 @@ const HELP_OWNER = [
   "/status 服务端状态",
   "/model 看模型；/model 2 或 /model 服务商/模型 切换；/model default 恢复默认",
   "/agent 看谁在回复；/agent <id> 换一个",
+  "/ok 批准、/no 拒绝外部 agent 的请求；/always 以后同类的都允许（后面可以带编号）",
   "/jobs 定时任务；/jobs run <id> 立即运行",
   "/compact 压缩本会话",
   "/restart 重启服务端",
@@ -75,7 +80,7 @@ export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): P
       for (const a of d.agents.list()) {
         const u = d.rt.store(a.id).usageByDay(1).find((x: any) => x.day === today) as any;
         calls += u?.calls ?? 0; cost += u?.cost ?? 0;
-        lines.push(`${a.id === c.agentId ? "▶" : "·"} ${a.name}（${a.id}）模型 ${a.model || `${d.rt.models.defaultRef() || "未配置"}（默认）`}，今天 ${u?.calls ?? 0} 次`);
+        lines.push(`${a.id === c.agentId ? "▶" : "·"} ${a.name}（${a.id}）${a.external ? "外部 agent" : `模型 ${a.model || `${d.rt.models.defaultRef() || "未配置"}（默认）`}`}，今天 ${u?.calls ?? 0} 次`);
       }
       lines.push(`今天合计 ${calls} 次调用${cost ? `，约 ¥${cost.toFixed(2)}` : ""}`);
       const dev = d.devices();
@@ -93,6 +98,7 @@ export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): P
     case "model": {
       if (!c.owner) return ownerOnly();
       const a = d.agents.get(c.agentId)!;
+      if (a.external) return `${a.name} 是外部 agent，模型在管理界面「Agents → ${a.name} → 连接」里选。`;
       const list = d.rt.models.list();
       const cur = a.model || d.rt.models.defaultRef();
       if (!arg) {
@@ -141,8 +147,18 @@ export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): P
         + "\n发 /jobs run <id> 立即运行";
     }
 
+    case "ok": case "no": case "always": {
+      if (!c.owner) return ownerOnly();
+      const list = d.approvals?.list() ?? [];
+      if (!list.length) return "现在没有等着批准的请求。";
+      const id = Number(arg.replace(/^#/, "")) || (list.length === 1 ? list[0].id : 0);
+      if (!id) return `有 ${list.length} 个在等，带上编号：\n${list.map((a) => `#${a.id} ${a.agentName} ${a.action}：${a.detail.split("\n")[0].slice(0, 60)}`).join("\n")}`;
+      return d.approvals!.answer(id, ({ ok: "once", no: "reject", always: "always" } as Record<string, Decision>)[cmd]).text;
+    }
+
     case "compact": {
       if (!c.owner) return ownerOnly();
+      if (d.agents.get(c.agentId)?.external) return "外部 agent 自己管上下文，不用压缩；想重新开始就发 /reset。";
       const r = await d.rt.compact(c.agentId, c.sessionKey);
       return r ? "压缩好了：较早的对话已总结成摘要。" : "对话还短，不用压缩。";
     }

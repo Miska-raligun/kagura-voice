@@ -66,7 +66,7 @@ export class Watchdog {
       for (const r of runs) {
         const id = `${r.key}@${Math.round(now / 1000 - r.secs)}`;
         alive.add(id);
-        if (r.secs * 1000 < this.t.afterMs || r.waiting_for || r.cancelling) continue;
+        if (r.secs * 1000 < this.t.afterMs || r.waiting_for || r.cancelling || this.rt.agents.get(r.agent)?.external) continue;     // 外部 agent 的软停用不了，它有自己的上限
         const prev = this.seen.get(id);
         if (prev && now - prev.at < this.t.everyMs) continue;
         const live = this.rt.liveOf(r.key);

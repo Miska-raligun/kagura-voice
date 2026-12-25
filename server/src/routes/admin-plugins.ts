@@ -37,7 +37,7 @@ export function registerAdminPlugins(r: Router, sys: AgentSystem) {
   // ── 扩展 ──
   r.add("GET", "/api/admin/extensions", guard(() => json({
     extensions: extensions.list().map((e) => view(e)),
-    owners: [{ id: GLOBAL, name: "全局（所有 agent）" }, ...registry.list().map((a) => ({ id: a.id, name: `只给 ${a.name}（${a.id}）` }))],
+    owners: [{ id: GLOBAL, name: "全局（所有 agent）" }, ...registry.native().map((a) => ({ id: a.id, name: `只给 ${a.name}（${a.id}）` }))],
     global_dir: extensions.globalDir, template: TEMPLATE,
   })));
   r.add("POST", "/api/admin/extensions/reload", guard(async () => json({ extensions: (await extensions.reloadAll()).map((e) => view(e)) })));

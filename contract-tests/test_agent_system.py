@@ -1020,3 +1020,48 @@ def test_setup_checklist_does_not_require_hardware(a):
         assert a.get("/api/admin/setup").json()["steps"]["name"]["done"] is True
     finally:
         a.request("PATCH", f"/api/admin/agents/{agent}", json={"name": old})
+
+
+# ── 外部 agent（ACP）───────────────────────────────────────────────────────
+
+def test_external_agent_add_chat_approve_from_admin_and_phone(a, tmp_path):
+    """管理界面加一个外部 agent → 聊天里要执行命令 → 管理界面 / 手机批准 → 结果回来；没配对的手机看不到也批不了。"""
+    import shutil
+    import threading
+    fake = os.path.join(os.path.dirname(__file__), "..", "server", "test", "fixtures", "fake-acp.mjs")
+    r = a.post("/api/admin/external", json={"id": "coder", "name": "Coder", "command": shutil.which("node"), "args": [fake],
+                                            "cwd": str(tmp_path), "env": {"MY_KEY": "k1"}, "delegates": ["main"]})
+    assert r.status_code == 201, r.text
+    try:
+        assert "coder" in a.get("/api/admin/agents/main").json()["a2a"]["allow"]
+        st = a.post("/api/admin/external/coder/test", json={}).json()
+        assert st["state"] == "running" and st["askMode"] == "default"
+        token = a.post("/api/admin/clients", json={"name": "手机"}).json()["token"]
+        phone = {"Authorization": f"Bearer {token}"}
+        assert a.get("/client/approvals").status_code == 401
+
+        def ask(answer):
+            out = {}
+            t = threading.Thread(target=lambda: out.update(a.post("/api/admin/chat", json={"agent": "coder", "text": "run"}, timeout=30).json()))
+            t.start()
+            for _ in range(100):
+                ls = a.get("/api/admin/approvals").json()
+                if ls:
+                    break
+                time.sleep(0.1)
+            assert "npm install left-pad" in ls[0]["detail"]
+            answer(ls[0]["id"])
+            t.join(20)
+            return out["reply"]
+        assert ask(lambda i: a.post(f"/api/admin/approvals/{i}", json={"decision": "once"})) == "结果是 y"
+
+        def by_phone(i):
+            assert a.post(f"/client/approvals/{i}", json={"decision": "once"}).status_code == 401
+            assert a.get("/client/approvals", headers=phone).json()["approvals"][0]["id"] == i
+            assert a.post(f"/client/approvals/{i}", json={"decision": "reject"}, headers=phone).status_code == 200
+        assert ask(by_phone) == "结果是 n"
+        # 数据目录、不存在的目录不收；外部 agent 不进设备角色
+        assert a.request("PATCH", "/api/admin/agents/coder", json={"external": {"cwd": "/no/such"}}).status_code == 400
+        assert a.request("PATCH", "/api/admin/agents/coder", json={"external": {"mode": "auto"}}).json()["external"]["args"] == [fake]
+    finally:
+        assert a.request("DELETE", "/api/admin/agents/coder").status_code == 200

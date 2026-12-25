@@ -13,6 +13,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { RoleDef } from "../config.ts";
+import type { ExternalConfig } from "./external/host.ts";
+import { normLaunch } from "./external/catalog.ts";
 import { personaText, sharedDir, isShared, SHARED_TEMPLATES } from "./persona.ts";
 
 export const SOUL_FILES = ["SOUL.md", "IDENTITY.md", "USER.md", "AGENTS.md", "TOOLS.md", "HEARTBEAT.md", "MEMORY.md"] as const;
@@ -51,6 +53,8 @@ export interface AgentConfig {
   voice_max_chars: number;
   /** 自定义工作目录（绝对路径或 ~/…）；空 = agents/<id>/workspace */
   workspace_dir: string;
+  /** 外部 agent（Claude Code、Codex……，external/host.ts）：有这一节就不走自己的模型，人设、记忆、heartbeat、设备角色都跟它无关 */
+  external?: ExternalConfig | null;
 }
 
 export interface AgentInfo extends AgentConfig {
@@ -125,6 +129,16 @@ function normalize(raw: any, id: string): AgentConfig {
   c.compaction = { ...DEFAULTS.compaction, ...(raw?.compaction ?? {}) };
   // 管理界面保存过就会把当时的默认值（16000 / 16）原样写进 agent.json：没改过的跟着新默认走
   if (c.compaction.max_tokens === 16000 && c.compaction.keep_messages === 16) c.compaction = { ...DEFAULTS.compaction };
+  if (raw?.external) {
+    const x = raw.external;
+    const rec = (v: any): Record<string, string> => Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter(([k, y]) => k && y !== undefined && y !== null).map(([k, y]) => [k, String(y)]));
+    c.external = { registry_id: String(x.registry_id ?? ""), version: String(x.version ?? ""), launch: normLaunch(x.launch), command: String(x.command ?? "").trim(),
+      args: (Array.isArray(x.args) ? x.args : []).map(String), env: rec(x.env), cwd: String(x.cwd ?? "").trim(), mode: String(x.mode ?? ""), options: rec(x.options) };
+    if (!c.external.command && !Object.keys(c.external.launch).length) throw new Error("外部 agent 要有启动命令");
+    c.heartbeat = { ...c.heartbeat, enabled: false };
+    c.device_role = "";
+    c.workspace_dir = "";
+  } else delete c.external;
   return c as AgentConfig;
 }
 
@@ -141,8 +155,8 @@ export class AgentRegistry {
       try { this.agents.set(id, this.read(id)); }
       catch (e: any) { console.log(`[agent] ⚠️  ${id} 加载失败: ${e.message}`); }
     }
-    if (!this.agents.size) throw new Error("没有可用的 agent");
-    const roles = this.list().map((a) => a.device_role);
+    if (!this.native().length) throw new Error("没有可用的 agent");
+    const roles = this.native().map((a) => a.device_role);
     if (new Set(roles).size !== roles.length) console.log(`[agent] ⚠️  多个 agent 的 device_role 重复: ${roles}`);
     console.log(`[agent] 已加载 ${this.agents.size} 个: ${this.list().map((a) => `${a.id}(${a.name})`).join(", ")}`);
   }
@@ -221,7 +235,7 @@ export class AgentRegistry {
     if (fs.existsSync(dir)) throw new Error(`agent ${id} 已存在`);
     // 没指定设备图片目录就用 id（"" 留给默认 agent，重复了角色表会冲突）
     const conf = normalize({ ...cfg, order: cfg.order ?? this.list().length, device_role: cfg.device_role ?? id.slice(0, 24) }, id);
-    if (this.list().some((a) => a.device_role === conf.device_role)) throw new Error(`设备图片目录「${conf.device_role}」已被别的 agent 占用`);
+    if (!conf.external && this.native().some((a) => a.device_role === conf.device_role)) throw new Error(`设备图片目录「${conf.device_role}」已被别的 agent 占用`);
     this.checkWorkspace(id, conf.workspace_dir);
     const ws = resolveWorkspace(dir, conf.workspace_dir);
     fs.mkdirSync(ws, { recursive: true });
@@ -230,7 +244,7 @@ export class AgentRegistry {
     fs.writeFileSync(path.join(dir, "agent.json"), JSON.stringify(rest, null, 2));
     // 指到一个已有的工作区（比如 OpenClaw 的）时别覆盖里面的人设
     // 共享的 USER / AGENTS / TOOLS 不再每个 agent 建一份（要补充时管理界面里再建）
-    for (const [f, t] of Object.entries(templates(conf.name))) if (!fs.existsSync(path.join(ws, f)) && !(sharedDir() && isShared(f))) fs.writeFileSync(path.join(ws, f), t);
+    if (!conf.external) for (const [f, t] of Object.entries(templates(conf.name))) if (!fs.existsSync(path.join(ws, f)) && !(sharedDir() && isShared(f))) fs.writeFileSync(path.join(ws, f), t);
     const info = this.read(id);
     this.agents.set(id, info);
     return info;
@@ -242,9 +256,10 @@ export class AgentRegistry {
     if (!cur) throw new Error(`没有 agent ${id}`);
     const { dir, workspace, workspace_error: _we, id: _i, ...base } = cur;
     const merged: any = { ...base, ...patch };
-    for (const k of ["a2a", "heartbeat", "compaction"] as const) if (patch[k]) merged[k] = { ...(base as any)[k], ...patch[k] };
+    if (!!merged.external !== !!cur.external) throw new Error("外部 agent 和自己的 agent 不能互相转换，新建一个吧");
+    for (const k of ["a2a", "heartbeat", "compaction", "external"] as const) if (patch[k]) merged[k] = { ...(base as any)[k], ...patch[k] };
     const conf = normalize(merged, id);
-    if (patch.device_role !== undefined && this.list().some((a) => a.id !== id && a.device_role === conf.device_role)) throw new Error(`设备图片目录「${conf.device_role}」已被别的 agent 占用`);
+    if (patch.device_role !== undefined && !conf.external && this.native().some((a) => a.id !== id && a.device_role === conf.device_role)) throw new Error(`设备图片目录「${conf.device_role}」已被别的 agent 占用`);
     const newWs = resolveWorkspace(dir, conf.workspace_dir);
     if (newWs !== workspace) {
       this.checkWorkspace(id, conf.workspace_dir);
@@ -268,7 +283,7 @@ export class AgentRegistry {
   remove(id: string) {
     const a = this.get(id);
     if (!a) return false;
-    if (this.agents.size <= 1) throw new Error("至少要保留一个 agent");
+    if (!a.external && this.native().length <= 1) throw new Error("至少要保留一个自己的 agent（外部 agent 不算）");
     this.agents.delete(id);
     // 不直接删：挪到 agents/.trash/ 防手滑（记忆和对话都在里面）
     const trash = path.join(this.root, ".trash");
@@ -279,13 +294,15 @@ export class AgentRegistry {
 
   get(id: string): AgentInfo | undefined { return this.agents.get(id); }
   list(): AgentInfo[] { return [...this.agents.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)); }
-  default(): AgentInfo { return this.list()[0]; }
+  /** 自己的 agent（不含外部的）：人设、记忆、整理、设备角色这些只跟它们有关 */
+  native(): AgentInfo[] { return this.list().filter((a) => !a.external); }
+  default(): AgentInfo { return this.native()[0]; }
 
   /** 给角色切换用：agent → 角色定义（id 是设备图片目录） */
   roleDefs(): RoleDef[] {
     const seen = new Set<string>();
     const out: RoleDef[] = [];
-    for (const a of this.list()) {
+    for (const a of this.native()) {
       if (seen.has(a.device_role)) { console.log(`[agent] ⚠️  ${a.id} 的 device_role「${a.device_role}」重复，设备上切换不到它`); continue; }
       seen.add(a.device_role);
       out.push({ id: a.device_role, name: a.name, agent: a.id, per: a.per, tts_provider: a.tts_provider, tts_voice: a.tts_voice, aliases: a.aliases });

@@ -47,6 +47,7 @@ CoreS3 (MicroPython) ──HTTP──▶ server/（TypeScript 单文件可执行
 | [`docs/lrn/voice.md`](docs/lrn/voice.md) | 改 TTS 缓存、推送播报（出口）、语音服务商、朗读版前 | TTS 缓存 · 出口 · 语音服务商 |
 | [`docs/lrn/phone.md`](docs/lrn/phone.md) | 改 web/app.html、配对、SSE 推送、手机图片前 | 手机 / 平板客户端 |
 | [`docs/lrn/ops.md`](docs/lrn/ops.md) | 加管理接口、改托盘 / 日志 / 在线更新 / 导出导入 / 进程退出 / 管理界面列表前 | 日志与 Windows 托盘 · 管理接口与设备信任 · Windows 托盘版 · 导出 / 导入 · 优雅退出 · 管理界面的长列表 · 新版本提醒 |
+| [`docs/lrn/external-agents.md`](docs/lrn/external-agents.md) | 改 server/src/agent/external、批准请求、外部 agent 的界面，或新写遍历 agent 的代码前 | 整体结构 · list() 还是 native() · 权限模式 · 批准请求 · 超时与叫停 · 接回会话 · 注册表坑 |
 | [`docs/lrn/printer-cad.md`](docs/lrn/printer-cad.md) | 改 server/src/printer、blender、cad 前 | 拓竹打印机 = 自带的 MCP 服务器 · Blender 建模 = 自带的 MCP 服务器 · build123d 建模 = 自带的 MCP 服务器 |
 
 ### 跨子系统的规矩（最容易漏的）

@@ -2,24 +2,27 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, chars, enc, go } from "../api.ts";
 import { Btn, Card, Empty, Err, Field, Input, Select, Split, Tabs, TextArea, Toggle, confirmDo, toast, toastErr, useLoad } from "../ui.tsx";
+import { ExternalTab, NewExternal } from "./external.tsx";
 import { DeliveryPicker } from "./jobs.tsx";
 
 type Tab = "basic" | "soul" | "tools" | "heartbeat" | "a2a";
 
 export function Agents({ arg }: { arg: string }) {
   const [list, reload, err] = useLoad(() => api<any[]>("/agents"));
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"" | "own" | "external">("");
   const cur = arg || list?.[0]?.id || "";
   return (
     <Split left={<>
       <Err msg={err} />
       <ul class="list">{list?.map((a) => (
-        <li class={a.id === cur ? "on" : ""} onClick={() => go("agents", a.id)}>
-          <b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.map((x) => x.order)) ? " · 默认" : ""}</small>
+        <li class={a.id === cur ? "on" : ""} onClick={() => { setCreating(""); go("agents", a.id); }}>
+          <b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.filter((x) => !x.external).map((x) => x.order)) && !a.external ? " · 默认" : ""}{a.external ? " · 外部" : ""}</small>
         </li>))}</ul>
-      <Btn onClick={() => setCreating(true)}>＋ 新建 agent</Btn>
+      <Btn onClick={() => setCreating("own")}>＋ 新建 agent</Btn>
+      <Btn onClick={() => setCreating("external")}>＋ 添加外部 agent</Btn>
     </>}>
-      {creating ? <NewAgent list={list ?? []} done={(id) => { setCreating(false); reload(); if (id) go("agents", id); }} />
+      {creating === "external" ? <NewExternal list={list ?? []} done={(id) => { setCreating(""); reload(); if (id) go("agents", id); }} />
+        : creating ? <NewAgent list={(list ?? []).filter((x) => !x.external)} done={(id) => { setCreating(""); reload(); if (id) go("agents", id); }} />
         : cur ? <AgentDetail key={cur} id={cur} onChange={reload} /> : <Empty>暂无 agent</Empty>}
     </Split>
   );
@@ -61,12 +64,12 @@ function AgentDetail({ id, onChange }: { id: string; onChange: () => void }) {
           <Btn kind="danger" onClick={confirmDo(`删除 ${a.name}？目录将移至 agents/.trash/${a.workspace_dir ? "（自定义工作目录不会动）" : ""}。`, async () => { await api(`/agents/${enc(id)}`, { method: "DELETE" }); toast("已删除"); onChange(); go("agents"); })}>删除</Btn>
         </div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[["basic", "基本"], ["soul", "人设文件"], ["tools", "工具与技能"], ["heartbeat", "Heartbeat"], ["a2a", "通信权限"]]} />
+      {a.external ? <ExternalTab key={a.id} a={a} save={save} /> : <><Tabs value={tab} onChange={setTab} tabs={[["basic", "基本"], ["soul", "人设文件"], ["tools", "工具与技能"], ["heartbeat", "Heartbeat"], ["a2a", "通信权限"]]} />
       {tab === "basic" && <Basic a={a} save={save} />}
       {tab === "soul" && <SoulFiles id={id} />}
       {tab === "tools" && <ToolsTab a={a} save={save} />}
       {tab === "heartbeat" && <HeartbeatTab a={a} save={save} />}
-      {tab === "a2a" && <A2ATab a={a} save={save} />}
+      {tab === "a2a" && <A2ATab a={a} save={save} />}</>}
     </>
   );
 }

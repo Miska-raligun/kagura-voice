@@ -16,6 +16,8 @@ export type HealthKind =
   | "voice"           // 顺带朗读：detail.via = first（她写了朗读版）/ short（直接念）/ summary（事后压成口语）/ cut（失败截断）
   | "push_failed"     // 推送语音合成失败
   | "tts_failed"      // 对话 / 切角色时语音合成失败（回了静音，文字照常）
+  | "approval"        // 外部 agent 的批准请求（ok = 批准了；detail.action / how）
+  | "external_exit"   // 外部 agent 的进程自己退了（detail.why）
   | "sub_cancelled"   // 子任务随发起方一起停了
   | "watchdog"        // 监工判定在兜圈子，叫停（detail.why）
   | "recall"          // 链式召回：她按编号读原文 / 按关键词搜（ok = 找到了；detail.type = tool / msg / range / session / query / task…）
@@ -31,6 +33,7 @@ export interface HealthEvent { ts: number; kind: HealthKind; ok: boolean; agent?
 /** 一轮失败按什么归类（首页按类计数） */
 export function errorClass(msg: string): string {
   const m = msg.toLowerCase();
+  if (/还没登录/.test(m)) return "没登录";
   if (/429|rate.?limit|too many requests|限流|请求过于频繁/.test(m)) return "限流 429";
   if (/\b5\d\d\b|overload|server error|bad gateway|service unavailable|服务繁忙/.test(m)) return "服务商出错";
   // 「Connection error.」是 OpenAI / Anthropic SDK 连不上时的说法（代理挂了时最常见），以前落进「其它」

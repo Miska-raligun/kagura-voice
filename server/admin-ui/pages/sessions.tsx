@@ -157,6 +157,8 @@ function useLive(base: string, onEnd: () => Promise<void>): LiveRun | null {
 function Conversation({ agent, skey, onChange }: { agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
+  const [agents] = useLoad(() => api<any[]>("/agents"));
+  const isExternal = !!agents?.find((a) => a.id === agent)?.external;
   const run = useLive(base, async () => { await reload(); setPending(null); onChange(); });
   // 刚发出去、这一轮还没开始（排队 / 整理上下文）时先把自己说的话摆上
   const [pending, setPending] = useState<any>(null);
@@ -228,7 +230,7 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
   const evs = placeEvents(events, msgs);
   return (
     <Card class={`chat ${dock ? "withdock" : ""} ${dock && dockSmall ? "docksmall" : ""}`} title={s.fresh ? "新对话" : `${sourceOf(agent, { key: skey, channel: s.channel ?? "" }).label} · ${s.title || skey.slice(agent.length + 1)}`} actions={!s.fresh && <>
-      <Btn small onClick={async () => { const r = await api(`${base}/compact`, { body: {} }); toast(r.compacted ? "已压缩" : "太短了，不用压缩"); reload(); }}>压缩</Btn>
+      {!isExternal && <Btn small onClick={async () => { const r = await api(`${base}/compact`, { body: {} }); toast(r.compacted ? "已压缩" : "太短了，不用压缩"); reload(); }}>压缩</Btn>}
       <Btn small onClick={() => download(`${skey.replace(/:/g, "_")}.json`, JSON.stringify(s, null, 2))}>导出</Btn>
       <Btn small onClick={confirmDo("清空上下文？历史记录保留。", async () => { await api(`${base}/reset`, { body: {} }); toast("已清空上下文"); reload(); })}>清空上下文</Btn>
       <Btn small kind="danger" onClick={confirmDo("永久删除此会话的全部记录？", async () => {

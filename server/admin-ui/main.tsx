@@ -15,6 +15,7 @@ import { A2A } from "./pages/a2a.tsx";
 import { Channels } from "./pages/channels.tsx";
 import { Devices } from "./pages/devices.tsx";
 import { Usage } from "./pages/usage.tsx";
+import { ApprovalBar } from "./pages/external.tsx";
 import { Settings } from "./pages/settings.tsx";
 import { Logs } from "./pages/health.tsx";
 
@@ -96,6 +97,7 @@ function App() {
         <header class="top"><button class="menu" onClick={() => setMenu(!menu)}><Icon name="menu" /></button><h2>{cur[1]}</h2></header>
         <PageComp key={page} arg={arg} />
       </main>
+      <ApprovalBar />
       <Toasts />
     </div>
   );

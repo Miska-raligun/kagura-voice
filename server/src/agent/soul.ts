@@ -244,6 +244,7 @@ export function toolGuide(tools: string[]): string {
     + "改之前先读；改完看 edit_file 返回的那几行对不对，写进去的东西别只凭印象说「改好了」。"
     + "改代码 / 文本一律用 edit_file（Windows 换行、WSL 写法的 /mnt/c/… 路径它都认），别用 exec 跑自己写的 Python 补丁脚本去替换——换行、缩进差一点 assert 就失败，文件一个字没改。");
   if (has("exec")) g.push("exec 能在这台电脑上执行命令（跑脚本、装东西、调本机程序）；会删改文件、花钱、对外发东西的操作先跟主人确认。");
+  if (has("external_task")) g.push("主人点名让某个外部编程 agent 做（「让 Codex 改一下」），或者是它那个项目里的改代码、跑测试、修 bug，用 external_task 交给它；结果交回来后你看一眼再告诉主人，没做完就带上 session 让它接着做。");
   if (has("exec_jobs")) g.push("估计要跑一两分钟以上的命令用 exec 的 background=true 放到后台，先回复主人；跑完结果会作为新消息交回给你。");
   if (has("sessions_steer")) g.push("子任务还在跑时主人追加了要求、或者你发现交代错了，用 sessions_steer 直接告诉它，别等它做完再重派。");
   if (has("memory_tidy")) g.push("主人让你整理记忆 / 守则，或者你发现记忆、AGENTS / TOOLS / HEARTBEAT 里重复、过时的很多，用 memory_tidy（会备份、删掉的进归档），别自己用文件工具去大改这些文件。");

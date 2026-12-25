@@ -364,7 +364,7 @@ export class MemoryTidy {
     const days = this.host.everyDays();
     const inWindow = inActiveHours(this.host.window(), now);
     const done: string[] = [];
-    for (const a of this.reg.list()) {
+    for (const a of this.reg.native()) {
       if (this.host.busy(a.id) || this.running.size) continue;
       const jobs = Object.values(this.jobs).filter((j) => j.agent === a.id);
       if (jobs.length) {

@@ -34,7 +34,12 @@ export class AgentStore {
     `);
     // owner：主人本人参与的会话（可信的那几种：设备、网页、主人私聊）。「近况」只从这些会话里摘，陌生人 / 群聊不混进来
     try { this.db.exec("ALTER TABLE sessions ADD COLUMN owner INTEGER NOT NULL DEFAULT 0"); } catch { /* 已有 */ }
+    // ext：外部 agent 那边对应的会话（external/host.ts 存的 JSON）；清空上下文时一起清，下一句就是新会话
+    try { this.db.exec("ALTER TABLE sessions ADD COLUMN ext TEXT NOT NULL DEFAULT ''"); } catch { /* 已有 */ }
   }
+
+  getExt(key: string): string { return (this.db.prepare("SELECT ext FROM sessions WHERE key = ?").get(key) as any)?.ext ?? ""; }
+  setExt(key: string, v: string) { this.db.prepare("UPDATE sessions SET ext = ? WHERE key = ?").run(v, key); }
 
   close() { try { this.db.close(); } catch { /* 已关 */ } }
 
@@ -181,7 +186,7 @@ export class AgentStore {
 
   reset(key: string) {
     this.db.prepare("UPDATE messages SET compacted = 1 WHERE session = ?").run(key);
-    this.db.prepare("UPDATE sessions SET summary = '' WHERE key = ?").run(key);
+    this.db.prepare("UPDATE sessions SET summary = '', ext = '' WHERE key = ?").run(key);
   }
 
   /** 会话里的系统事件（压缩等，管理界面会话页按时间穿插显示）。只留每个会话最近 200 条 */

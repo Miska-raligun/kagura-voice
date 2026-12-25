@@ -151,6 +151,11 @@ function stripSecrets(v: any, key = ""): any {
 function stripFile(rel: string, data: Buffer): Buffer {
   try {
     const j = JSON.parse(data.toString("utf8"));
+    if (/^agents\/[^/]+\/agent\.json$/.test(rel)) {
+      if (!j.external?.env) return data;
+      j.external.env = Object.fromEntries(Object.entries(j.external.env).map(([k, x]) => [k, /^\$\{.+\}$/.test(String(x)) ? x : ""]));
+      return Buffer.from(JSON.stringify(j, null, 2));
+    }
     if (rel === "config.json") return Buffer.from(JSON.stringify(stripSecrets(j), null, 2));
     if (rel === "channels.json") {
       for (const a of j.accounts ?? []) a.credentials = Object.fromEntries(Object.keys(a.credentials ?? {}).map((k) => [k, ""]));
@@ -187,7 +192,7 @@ export function exportBackup(dataDir: string, ids: string[], opts: { secrets: bo
       // 通知的订阅绑着服务端私钥：不带密钥导出时整个不带（换台机器手机上重新点一下「开启」就行）
       if (!opts.secrets && f === "webpush.json") continue;
       let data: Buffer = fs.readFileSync(realPath(dataDir, f));
-      if (!opts.secrets && ["config.json", "channels.json", "mcp.json"].includes(f)) data = stripFile(f, data);
+      if (!opts.secrets && (["config.json", "channels.json", "mcp.json"].includes(f) || /^agents\/[^/]+\/agent\.json$/.test(f))) data = stripFile(f, data);
       entries.push({ name: `data/${f}`, data });
       bytes += data.length;
     }

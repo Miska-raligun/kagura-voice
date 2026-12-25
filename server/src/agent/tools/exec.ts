@@ -52,7 +52,7 @@ export function clipOutput(s: string, limit = OUTPUT_LIMIT): string {
 export interface ExecResult { code: number | null; output: string; timedOut: boolean; ms: number; error?: string }
 
 /** 结束整棵进程树：命令里起的子进程也要一起停 */
-function killTree(pid: number | undefined) {
+export function killTree(pid: number | undefined) {
   if (!pid) return;
   if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   else { try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ } } }

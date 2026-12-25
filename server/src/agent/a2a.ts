@@ -159,6 +159,7 @@ export class A2A {
         execute: async (_id, p: any) => {
           const sub = this.subs.get(String(p.session));
           if (!sub || sub.owner !== agent.id) return fail(`没有正在跑的子任务 ${p.session}（可能已经做完了，结果会交回给你）`);
+          if (this.agents.get(sub.to)?.external) return fail("外部 agent 干到一半插不进话。等它这次的结果交回来，再用 external_task 带上 session 补充");
           const okd = this.rt.steer(sub.to, String(p.session), `[来自发起方 ${agent.name} 的补充] ${p.message}`);
           if (!okd) return fail(`子任务 ${p.session} 正在收尾，插不进去了。等它的结果交回来再说`);
           console.log(`[a2a] 🧵 ${agent.id} 给子任务 ${p.session} 补充：${String(p.message).slice(0, 60)}`);
@@ -173,6 +174,7 @@ export class A2A {
           execute: async (_id, p: any) => {
             const err = this.check(scope, p.agent);
             if (err) { this.record({ kind: "send", from: scope, to: p.agent, toSession: "", message: p.message, status: "rejected", reply: err }); return fail(err); }
+            if (this.agents.get(p.agent)?.external) return fail(`${p.agent} 是外部编程 agent，用 external_task 派给它`);
             const toKey = a2aKey(p.agent, agent.id, scope.trace);
             if (scope.chain.some((c) => c.startsWith(`${p.agent}|`))) return fail(`${p.agent} 正在等你的回复（是它在问你），直接在回复里回答它即可`);
             const logId = this.record({ kind: "send", from: scope, to: p.agent, toSession: toKey, message: p.message, status: "running" });
@@ -205,61 +207,87 @@ export class A2A {
             + "wait=false（默认）时立即返回，完成后结果会自动交回给你；wait=true 时等它做完。",
           parameters: Type.Object({ task: Type.String(), agent: Type.Optional(Type.String()), wait: Type.Optional(Type.Boolean()) }),
           execute: async (_id, p: any) => {
-            const to = p.agent || agent.id;
-            const err = this.check(scope, to, { allowSelf: true });
-            if (err) { this.record({ kind: "spawn", from: scope, to, toSession: "", message: p.task, status: "rejected", reply: err }); return fail(err); }
-            const busy = this.subsRunning.get(agent.id) ?? 0;
-            if (busy >= MAX_RUNNING_SUBS) {
-              this.record({ kind: "spawn", from: scope, to, toSession: "", message: p.task, status: "rejected", reply: "子任务太多" });
-              return fail(`你已经有 ${busy} 个子任务在后台跑了（上限 ${MAX_RUNNING_SUBS} 个）。等它们做完、结果交回来再派，或者这件自己做。`);
-            }
-            const subKey = `${to}:sub:${crypto.randomUUID().slice(0, 8)}`;
-            const logId = this.record({ kind: "spawn", from: scope, to, toSession: subKey, message: p.task, status: "running" });
-            const req = {
-              agentId: to, sessionKey: subKey, kind: "sub" as const, channel: "a2a", purpose: "spawn", timeoutSecs: SPAWN_TIMEOUT, maxSecs: SPAWN_MAX_SECS,
-              // 发起这一轮的被主人叫停了，子任务一起停（不管等不等它）
-              signal: scope.cancel,
-              text: `[子任务，来自 ${agent.name}] ${p.task}\n\n完成后直接给出结果（会原样交回给发起方），不要寒暄。`,
-              toolAllow: (n: string) => n !== "sessions_spawn" && n !== "sessions_send",
-              trace: scope.trace, a2aCall: logId,
-            };
-            const t0 = Date.now();
-            this.subsRunning.set(agent.id, busy + 1);
-            this.subs.set(subKey, { owner: agent.id, ownerSession: scope.sessionKey, to, task: String(p.task), started: t0 });
-            const done = () => { this.subs.delete(subKey); this.subsRunning.set(agent.id, Math.max(0, (this.subsRunning.get(agent.id) ?? 1) - 1)); };
-            console.log(`[a2a] 🧵 ${agent.id} 派出子任务 ${subKey}（${p.wait ? "等它做完" : "后台"}，现在共 ${busy + 1} 个在跑）：${String(p.task).slice(0, 60)}`);
-            if (p.wait) {
-              try {
-                const r = await this.rt.run(req);
-                this.finish(logId, "ok", r.text, Date.now() - t0);
-                return ok(`子任务完成：${r.text}`);
-              } catch (e: any) { this.finish(logId, "error", String(e.message), Date.now() - t0); return fail(`子任务失败：${e.message}`); }
-              finally { done(); }
-            }
-            const caller = { ...scope, meta: {} };
-            const lineage = { hop: scope.hop + (to !== agent.id ? 1 : 0), chain: scope.chain, trusted: scope.trusted };
-            outsideScope(() => {
-              (async () => {
-                let result: string;
-                try { result = (await this.rt.run({ ...req, lineage })).text; this.finish(logId, "ok", result, Date.now() - t0); }
-                catch (e: any) { result = `（失败：${e.message}）`; this.finish(logId, "error", String(e.message), Date.now() - t0); }
-                finally { done(); }
-                // 主人叫停了：别再拿「子任务失败」去惊动发起方（那又是一轮模型调用）
-                if (scope.cancel?.aborted) {
-                  console.log(`[a2a] 🛑 ${subKey} 随发起方一起停了，不再交回结果`);
-                  health.record({ kind: "sub_cancelled", ok: true, agent: to, session: subKey, ms: Date.now() - t0 });
-                  return;
-                }
-                console.log(`[a2a] 🧵 ${subKey} 做完了（${((Date.now() - t0) / 1000).toFixed(0)}s），结果交回 ${caller.agentId}`);
-                await this.deliverResult(caller, p.task, to, result, logId, subKey);
-              })().catch((e) => console.log(`[a2a] ⚠️  子任务结果交回失败: ${e.message}`));
-            });
-            return ok(`已派出子任务（${subKey}），完成后结果会交回给你。现在可以先告诉主人你已经安排了。`);
+            if (p.agent && this.agents.get(p.agent)?.external) return fail(`${p.agent} 是外部编程 agent，用 external_task 派给它`);
+            return this.spawnSub(scope, agent, p);
           },
         },
       );
+      // 外部编程 agent（Claude Code、Codex……）：主人给了权限的才有这个工具，陌生人的会话里没有
+      const ext = scope.trusted ? peers().filter((p) => p.external) : [];
+      if (ext.length) tools.push({
+        name: "external_task", label: "交给外部编程 agent",
+        description: "把一件编程 / 项目里的活交给外部 agent 在后台做（它在自己的项目目录里读写文件、执行命令；需要批准的操作系统会直接问主人）。立即返回，做完结果自动交回给你。"
+          + "task 要写完整：它看不到你和主人的对话。接着上次的活往下做就把上次返回的会话名填进 session，它还记得前面的。\n可以交给："
+          + ext.map((p) => `${p.id}（${p.name}，项目 ${p.external!.cwd}）`).join("；"),
+        parameters: Type.Object({ agent: Type.String(), task: Type.String(), session: Type.Optional(Type.String({ description: "上次返回的会话名（接着做时填）" })) }),
+        execute: async (_id, p: any) => {
+          if (!ext.some((e) => e.id === p.agent)) return fail(`没有外部 agent ${p.agent}，可以用的：${ext.map((e) => e.id).join("、")}`);
+          if (p.session) {
+            if (!String(p.session).startsWith(`${p.agent}:sub:`) || !this.rt.store(p.agent).getSession(p.session)) return fail(`没有会话 ${p.session}，不填 session 就是新开一个`);
+            if (this.rt.busy(p.agent, p.session)) return fail(`会话 ${p.session} 还在做上一件，等结果交回来再说`);
+          }
+          return this.spawnSub(scope, agent, { agent: p.agent, task: String(p.task), session: p.session || undefined });
+        },
+      });
       return tools;
     };
+  }
+
+  /** 派一个子任务出去（sessions_spawn / external_task 共用） */
+  private async spawnSub(scope: RunScope, agent: AgentInfo, p: { task: string; agent?: string; wait?: boolean; session?: string }) {
+    const to = p.agent || agent.id;
+    const ext = this.agents.get(to)?.external;
+    const err = this.check(scope, to, { allowSelf: true });
+    if (err) { this.record({ kind: "spawn", from: scope, to, toSession: "", message: p.task, status: "rejected", reply: err }); return fail(err); }
+    const busy = this.subsRunning.get(agent.id) ?? 0;
+    if (busy >= MAX_RUNNING_SUBS) {
+      this.record({ kind: "spawn", from: scope, to, toSession: "", message: p.task, status: "rejected", reply: "子任务太多" });
+      return fail(`你已经有 ${busy} 个子任务在后台跑了（上限 ${MAX_RUNNING_SUBS} 个）。等它们做完、结果交回来再派，或者这件自己做。`);
+    }
+    const subKey = p.session || `${to}:sub:${crypto.randomUUID().slice(0, 8)}`;
+    const logId = this.record({ kind: "spawn", from: scope, to, toSession: subKey, message: p.task, status: "running" });
+    const req = {
+      agentId: to, sessionKey: subKey, kind: "sub" as const, channel: "a2a", purpose: "spawn", timeoutSecs: SPAWN_TIMEOUT, maxSecs: SPAWN_MAX_SECS,
+      origin: scope.origin,         // 外部 agent 要批准时，问回主人说话的那个地方
+      // 发起这一轮的被主人叫停了，子任务一起停（不管等不等它）
+      signal: scope.cancel,
+      text: ext ? p.task : `[子任务，来自 ${agent.name}] ${p.task}\n\n完成后直接给出结果（会原样交回给发起方），不要寒暄。`,
+      toolAllow: (n: string) => n !== "sessions_spawn" && n !== "sessions_send",
+      trace: scope.trace, a2aCall: logId,
+    };
+    const t0 = Date.now();
+    this.subsRunning.set(agent.id, busy + 1);
+    this.subs.set(subKey, { owner: agent.id, ownerSession: scope.sessionKey, to, task: String(p.task), started: t0 });
+    const done = () => { this.subs.delete(subKey); this.subsRunning.set(agent.id, Math.max(0, (this.subsRunning.get(agent.id) ?? 1) - 1)); };
+    console.log(`[a2a] 🧵 ${agent.id} 派出子任务 ${subKey}（${p.wait ? "等它做完" : "后台"}，现在共 ${busy + 1} 个在跑）：${String(p.task).slice(0, 60)}`);
+    if (p.wait && !ext) {       // 外部 agent 一干就是几十分钟，不能占着发起方的会话干等
+      try {
+        const r = await this.rt.run(req);
+        this.finish(logId, "ok", r.text, Date.now() - t0);
+        return ok(`子任务完成：${r.text}`);
+      } catch (e: any) { this.finish(logId, "error", String(e.message), Date.now() - t0); return fail(`子任务失败：${e.message}`); }
+      finally { done(); }
+    }
+    const caller = { ...scope, meta: {} };
+    const lineage = { hop: scope.hop + (to !== agent.id ? 1 : 0), chain: scope.chain, trusted: scope.trusted };
+    outsideScope(() => {
+      (async () => {
+        let result: string;
+        try { result = (await this.rt.run({ ...req, lineage })).text; this.finish(logId, "ok", result, Date.now() - t0); }
+        catch (e: any) { result = `（失败：${e.message}）`; this.finish(logId, "error", String(e.message), Date.now() - t0); }
+        finally { done(); }
+        // 主人叫停了：别再拿「子任务失败」去惊动发起方（那又是一轮模型调用）
+        if (scope.cancel?.aborted) {
+          console.log(`[a2a] 🛑 ${subKey} 随发起方一起停了，不再交回结果`);
+          health.record({ kind: "sub_cancelled", ok: true, agent: to, session: subKey, ms: Date.now() - t0 });
+          return;
+        }
+        console.log(`[a2a] 🧵 ${subKey} 做完了（${((Date.now() - t0) / 1000).toFixed(0)}s），结果交回 ${caller.agentId}`);
+        await this.deliverResult(caller, p.task, to, result, logId, subKey);
+      })().catch((e) => console.log(`[a2a] ⚠️  子任务结果交回失败: ${e.message}`));
+    });
+    if (ext) return ok(`已经交给 ${this.agents.get(to)!.name}（会话 ${subKey}），做完结果会交回给你。它要执行命令、改文件时系统会直接去问主人批不批，你不用管。现在先告诉主人你安排了。`);
+    return ok(`已派出子任务（${subKey}），完成后结果会交回给你。现在可以先告诉主人你已经安排了。`);
   }
 
   /** 后台子任务完成：把结果作为系统事件投回发起方会话，让它决定怎么告诉主人 */

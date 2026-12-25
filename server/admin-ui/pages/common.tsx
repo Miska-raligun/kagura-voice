@@ -8,8 +8,9 @@ import { renderMarkdown } from "../md.ts";
 export function AgentPicker({ page, value }: { page: string; value: string }) {
   const [list] = useLoad(() => api<any[]>("/agents"));
   if (!list) return null;
+  const shown = page === "sessions" ? list : list.filter((a) => !a.external);       // 记忆这些页面跟外部 agent 无关
   const v = value || list[0]?.id || "";
-  return <div class="picker">Agent：<Select value={v} onChange={(x) => go(page, x)} options={list.map((a) => [a.id, `${a.name}（${a.id}）`] as [string, string])} /></div>;
+  return <div class="picker">Agent：<Select value={v} onChange={(x) => go(page, x)} options={shown.map((a) => [a.id, `${a.name}（${a.id}）`] as [string, string])} /></div>;
 }
 
 export function useAgentId(arg: string) {
