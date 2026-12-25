@@ -6,7 +6,7 @@ import { api, go } from "../api.ts";
 
 /** 模型的思考等级（正常对话）。MiniMax / 智谱只有开关，等级只影响给思考留多少额度；DeepSeek / 通义 / OpenAI 还会按等级控制想多深 */
 const THINKING: [string, string][] = [["", "默认（服务商决定）"], ["off", "关"], ["low", "低"], ["medium", "中"], ["high", "高"]];
-import { Btn, Card, Err, Field, Input, Select, Tabs, Toggle, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
+import { ask, Btn, Card, Err, Field, Input, Select, Tabs, Toggle, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
 
 const APIS: [string, string][] = [
   ["openai-completions", "OpenAI 兼容（DeepSeek / 通义 / Kimi / 智谱 / Ollama…）"],
@@ -370,7 +370,7 @@ function VoiceClone({ p, sp, onDone }: { p: any; sp: any; onDone: (voiceId: stri
     } catch (e) { toastErr(e); } finally { setBusy(""); }
   };
   const act = async (id: string) => {
-    if (!window.confirm(`激活 ${id}？\n会用按量计费 Key 正式合成一句，扣一次音色费（MiniMax 目前 9.9 元/音色）。之后订阅 Key 也能用这个音色。`)) return;
+    if (!await ask(`激活 ${id}？\n会用按量计费 Key 正式合成一句，扣一次音色费（MiniMax 目前 9.9 元/音色）。之后订阅 Key 也能用这个音色。`)) return;
     setBusy(id);
     try { await api("/minimax-voices/activate", { body: body({ voice_id: id }) }); toast(`${id} 已激活`); load(); }
     catch (e) { toastErr(e); } finally { setBusy(""); }
@@ -381,7 +381,7 @@ function VoiceClone({ p, sp, onDone }: { p: any; sp: any; onDone: (voiceId: stri
     try { await api("/minimax-voices/update", { body: { provider: p.id, voice_id: v.voice_id, name: n } }); load(); } catch (e) { toastErr(e); }
   };
   const remove = async (v: any) => {
-    if (!window.confirm(`从列表里移除 ${v.voice_id}？\n（只删本地记录，MiniMax 账户里的音色不受影响）`)) return;
+    if (!await ask(`从列表里移除 ${v.voice_id}？\n（只删本地记录，MiniMax 账户里的音色不受影响）`)) return;
     try { await api("/minimax-voices/remove", { body: { voice_id: v.voice_id } }); load(); } catch (e) { toastErr(e); }
   };
   const day = (ms: number) => (ms ? new Date(ms).toLocaleDateString() : "—");
@@ -533,7 +533,7 @@ function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any
       <Card title="重启">
         <p class="muted">IM 中主人也可发送 <code>/restart</code>。</p>
         <Btn kind="danger" onClick={async () => {
-          if (!window.confirm("重启服务端？进行中的对话会中断。")) return;
+          if (!await ask("重启服务端？进行中的对话会中断。")) return;
           await api("/restart", { body: {} });
           toast("正在重启…");
           for (let i = 0; i < 40; i++) {
@@ -575,7 +575,7 @@ export function Update() {
         {info.notes ? <details><summary>更新内容</summary><pre>{info.notes}</pre></details> : null}
         <div class="row">
           <Btn kind="primary" disabled={busy || d.kind === "unsupported"} onClick={async () => {
-            if (!window.confirm(`更新到 ${info.latest}？\n安装后服务端将重启，数据与设置保留。`)) return;
+            if (!await ask(`更新到 ${info.latest}？\n安装后服务端将重启，数据与设置保留。`)) return;
             try { await api("/update/install", { body: {} }); reload(); } catch (e) { toastErr(e); }
           }}>更新到 {info.latest}</Btn>
           <a href={info.url} target="_blank">发布页 ↗</a>
@@ -648,7 +648,7 @@ function Backup() {
           {man.items.map((i: any) => <div><Toggle checked={imp.has(i.id)} onChange={(v) => setImp(toggle(imp, i.id, v))} label={i.label} /> <small class="muted">{fmtMB(i.bytes)}</small></div>)}
           <div class="row"><span class="grow" />
             <Btn kind="primary" disabled={!imp.size} onClick={async () => {
-              if (!window.confirm(`导入 ${imp.size} 项并重启服务端？`)) return;
+              if (!await ask(`导入 ${imp.size} 项并重启服务端？`)) return;
               try { await api("/backup/import", { body: { items: [...imp] } }); toast("导入中，服务端重启后刷新页面"); setMan(null); } catch (e) { toastErr(e); }
             }}>导入并重启</Btn></div>
         </>}

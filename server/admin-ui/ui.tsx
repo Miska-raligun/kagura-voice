@@ -172,7 +172,29 @@ export function Pop(p: { icon: ComponentChildren; tip?: string; class?: string; 
   );
 }
 
-export function confirmDo(msg: string, fn: () => any) { return () => (window.confirm(msg) ? fn() : undefined); }
+/**
+ * 页面自己的确认框。不用 window.confirm：连着弹几次浏览器就会给「不再显示对话框」，勾上以后它直接返回 false，
+ * 全站的删除、停止点了都没反应，也没有任何提示（2026-12 主人碰到的「有些会话点删除没反应」）
+ */
+let openAsk: (q: { msg: string; done: (ok: boolean) => void } | null) => void = () => {};
+export const ask = (msg: string) => new Promise<boolean>((done) => openAsk({ msg, done }));
+export function confirmDo(msg: string, fn: () => any) { return async () => ((await ask(msg)) ? fn() : undefined); }
+export function AskBox() {
+  const [q, set] = useState<{ msg: string; done: (ok: boolean) => void } | null>(null);
+  openAsk = (n) => set((old) => { old?.done(false); return n; });
+  const end = (ok: boolean) => { q?.done(ok); set(null); };
+  useEffect(() => {
+    if (!q) return;
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); end(false); } };
+    document.addEventListener("keydown", h);
+    return () => document.removeEventListener("keydown", h);
+  }, [q]);
+  if (!q) return null;
+  return <div class="askbg" onMouseDown={(e) => { if (e.target === e.currentTarget) end(false); }}>
+    <div class="askbox" role="alertdialog" aria-modal="true"><p>{q.msg}</p>
+      <div class="actions"><Btn onClick={() => end(false)}>取消</Btn>
+        <button type="button" class="btn primary" ref={(el) => el?.focus()} onClick={() => end(true)}>确定</button></div></div></div>;
+}
 
 // ── 图标（lucide 风格的线条图标，内联，不依赖外部资源）──
 const ICONS = {

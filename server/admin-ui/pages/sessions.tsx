@@ -3,7 +3,7 @@
 // 路由：#/sessions/<agent>|<会话 key>
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc, fmtTime, go, money } from "../api.ts";
-import { Btn, Card, Empty, Err, Pop, SideList, Split, TextArea, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
+import { ask, Btn, Card, Empty, Err, Pop, SideList, Split, TextArea, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
 import { AgentPicker, Message, useAgentId } from "./common.tsx";
 import { renderMarkdown } from "../md.ts";
 import { A2ADock } from "./a2a.tsx";
@@ -32,7 +32,7 @@ const GROUPS: [string, string][] = [["", "全部"], ["main", "主会话"], ["web
 
 export function Sessions({ arg }: { arg: string }) {
   const agent = useAgentId(arg);
-  const key = arg.split("|")[1] ?? "";
+  const key = arg.split("|").slice(1).join("|");
   const [list, reload, err] = useLoad(() => (agent ? api<any[]>(`/agents/${enc(agent)}/sessions`) : Promise.resolve([])), [agent]);
   // 飞书、设备、heartbeat 随时会新开会话 / 开始回复：列表每 5 秒刷新一次
   useInterval(reload, 5000);
@@ -154,6 +154,16 @@ function useLive(base: string, onEnd: () => Promise<void>): LiveRun | null {
   return run;
 }
 
+/** 删除会话；正在回复的问一句，停掉再删。返回 false = 主人不删了 */
+async function removeSession(agent: string, skey: string, base: string): Promise<boolean> {
+  const del = () => api(base, { method: "DELETE" }).then(() => true, (e) => { if (/正在回复/.test(e.message)) return false; throw e; });
+  if (await del()) return true;
+  if (!await ask("这个会话正在回复。停掉它再删除？")) return false;
+  await api("/runs/cancel", { body: { key: `${agent}|${skey}` } }).catch(() => { /* 刚好说完了 */ });
+  for (let i = 0; i < 20; i++) { if (await del()) return true; await new Promise((ok) => setTimeout(ok, 500)); }
+  throw new Error("它还没停下来，过一会儿再删");
+}
+
 function Conversation({ agent, skey, onChange }: { agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
@@ -234,7 +244,7 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
       <Btn small onClick={() => download(`${skey.replace(/:/g, "_")}.json`, JSON.stringify(s, null, 2))}>导出</Btn>
       <Btn small onClick={confirmDo("清空上下文？历史记录保留。", async () => { await api(`${base}/reset`, { body: {} }); toast("已清空上下文"); reload(); })}>清空上下文</Btn>
       <Btn small kind="danger" onClick={confirmDo("永久删除此会话的全部记录？", async () => {
-        try { await api(base, { method: "DELETE" }); toast("已删除"); onChange(); go("sessions", agent); } catch (e) { toastErr(e); }
+        try { if (!(await removeSession(agent, skey, base))) return; toast("已删除"); onChange(); go("sessions", agent); } catch (e) { toastErr(e); }
       })}>删除</Btn></>}>
       {s.summary && <details class="summary"><summary><b>较早对话的摘要</b></summary><div>{s.summary}</div></details>}
       <div class="msgs" ref={box} onScroll={(e) => { const el = e.currentTarget as HTMLDivElement; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>

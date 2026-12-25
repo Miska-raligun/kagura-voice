@@ -3,7 +3,7 @@ import { useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { api, ago, download, enc, fmtTime } from "../api.ts";
 import { DeviceFiles } from "./devicefiles.tsx";
-import { Badge, Btn, Card, Empty, Err, Field, Input, Select, Tabs, toast, useInterval, useLoad } from "../ui.tsx";
+import { ask, Badge, Btn, Card, Empty, Err, Field, Input, Select, Tabs, toast, useInterval, useLoad } from "../ui.tsx";
 
 export function Devices({ arg }: { arg?: string } = {}) {
   const [devs, reload, err] = useLoad(() => api<any[]>("/devices"));
@@ -38,11 +38,11 @@ export function Devices({ arg }: { arg?: string } = {}) {
                 <td onClick={(e) => e.stopPropagation()}>{d.kind === "phone" ? <>
                   <Badge s="ok" text="配对令牌" />{" "}
                   <Btn small kind="ghost" onClick={async () => { const n = window.prompt("名称", d.name); if (!n) return; try { await api(`/clients/${enc(d.id)}/rename`, { body: { name: n } }); reload(); } catch (e: any) { toast(e.message, "err"); } }}>改名</Btn>
-                  <Btn small kind="danger" onClick={async () => { if (!window.confirm(`吊销「${d.name}」？\n这台手机会立刻断开，要用的话得重新扫码。`)) return; try { await api(`/clients/${enc(d.id)}`, { method: "DELETE" }); reload(); } catch (e: any) { toast(e.message, "err"); } }}>吊销</Btn>
+                  <Btn small kind="danger" onClick={async () => { if (!await ask(`吊销「${d.name}」？\n这台手机会立刻断开，要用的话得重新扫码。`)) return; try { await api(`/clients/${enc(d.id)}`, { method: "DELETE" }); reload(); } catch (e: any) { toast(e.message, "err"); } }}>吊销</Btn>
                 </> : d.trust_mode === "all" ? <span class="muted">全部受信</span> : <>
                   <Badge s={d.trusted ? "ok" : "deferred"} text={d.trusted ? "受信" : "待批准"} /> <small class="muted">{d.ip}</small>{" "}
                   <Btn small kind={d.trusted ? "ghost" : "primary"} onClick={async () => {
-                    if (!d.trusted && !window.confirm(`批准 ${d.id}（${d.ip}）？\n受信设备的对话可执行命令。`)) return;
+                    if (!d.trusted && !await ask(`批准 ${d.id}（${d.ip}）？\n受信设备的对话可执行命令。`)) return;
                     try { await api(`/devices/${enc(d.id)}/trust`, { body: { trusted: !d.trusted } }); reload(); } catch (e: any) { toast(e.message, "err"); }
                   }}>{d.trusted ? "取消" : "批准"}</Btn></>}</td>
                 <td onClick={(e) => e.stopPropagation()}>{(roles ?? []).length > 1 ? <Select value={d.role} onChange={async (v) => {

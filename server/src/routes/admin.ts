@@ -380,7 +380,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const st = runtime.store(req.params.id);
     return json(st.listSessions(200).map((s) => ({ ...s, title: st.title(s.key), busy: runtime.busy(req.params.id, s.key) })));
   });
-  get("/api/admin/agents/<id>/sessions/<key>", (req) => {
+  get("/api/admin/agents/<id>/sessions/<key*>", (req) => {
     agentOr404(req.params.id);
     const st = runtime.store(req.params.id);
     const s = st.getSession(req.params.key);
@@ -389,8 +389,8 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     // 系统事件（压缩等）：只取这批消息时间范围内的
     return json({ ...s, title: st.title(req.params.key), messages, events: st.events(req.params.key, messages[0]?.ts ?? 0) });
   });
-  post("/api/admin/agents/<id>/sessions/<key>/reset", (req) => { agentOr404(req.params.id); runtime.store(req.params.id).reset(req.params.key); return json({ status: "ok" }); });
-  post("/api/admin/agents/<id>/sessions/<key>/compact", async (req) => {
+  post("/api/admin/agents/<id>/sessions/<key*>/reset", (req) => { agentOr404(req.params.id); runtime.store(req.params.id).reset(req.params.key); return json({ status: "ok" }); });
+  post("/api/admin/agents/<id>/sessions/<key*>/compact", async (req) => {
     if (registry.get(req.params.id)?.external) return json({ error: "外部 agent 自己管上下文，不用压缩" }, 400);
     agentOr404(req.params.id);
     return json({ compacted: await runtime.compact(req.params.id, req.params.key) });

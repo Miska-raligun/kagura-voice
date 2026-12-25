@@ -107,7 +107,7 @@ export function registerAdminChat(r: Router, sys: AgentSystem) {
    * 实时看一个会话（NDJSON 长连接）：先 {type:"start",run} 或 {type:"idle"}，之后 delta / message / tool / end，
    * 下一轮开始再来 start。不管这一轮是从哪来的（网页、飞书、设备、heartbeat、待办）都看得到；页面关了就断开。
    */
-  r.add("GET", "/api/admin/agents/<id>/sessions/<key>/live", guard((req) => {
+  r.add("GET", "/api/admin/agents/<id>/sessions/<key*>/live", guard((req) => {
     const a = registry.get(req.params.id);
     if (!a) return json({ error: `没有 agent ${req.params.id}` }, 404);
     return {
@@ -139,7 +139,7 @@ export function registerAdminChat(r: Router, sys: AgentSystem) {
     return bytes(fs.readFileSync(f), mime, { "Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff", ...(dl ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(f))}` } : {}) });
   }));
 
-  r.add("DELETE", "/api/admin/agents/<id>/sessions/<key>", guard((req) => {
+  r.add("DELETE", "/api/admin/agents/<id>/sessions/<key*>", guard((req) => {
     const a = registry.get(req.params.id);
     if (!a) return json({ error: `没有 agent ${req.params.id}` }, 404);
     if (runtime.busy(a.id, req.params.key)) return json({ error: "这个会话正在回复，等它说完再删" }, 409);

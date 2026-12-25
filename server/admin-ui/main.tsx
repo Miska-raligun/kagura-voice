@@ -2,7 +2,7 @@
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
-import { Icon, Toasts, type IconName } from "./ui.tsx";
+import { Icon, Toasts, AskBox, type IconName } from "./ui.tsx";
 import { Overview } from "./pages/overview.tsx";
 import { Agents } from "./pages/agents.tsx";
 import { Sessions } from "./pages/sessions.tsx";
@@ -102,7 +102,7 @@ function App() {
         <PageComp key={page} arg={arg} />
       </main>
       <ApprovalBar />
-      <Toasts />
+      <Toasts /><AskBox />
     </div>
   );
 }

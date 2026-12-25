@@ -10,10 +10,12 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 export class Req {
   readonly path: string;
+  readonly rawPath: string;
   readonly query: URLSearchParams;
   params: Record<string, string> = {};
   constructor(readonly raw: http.IncomingMessage, readonly body: Buffer) {
     const u = new URL(raw.url || "/", "http://x");
+    this.rawPath = u.pathname;
     this.path = decodeURIComponent(u.pathname);
     this.query = u.searchParams;
   }
@@ -63,7 +65,7 @@ export const file = (p: string, mime: string, extra: Record<string, string | num
 export const empty = (status: number): Res => ({ status, headers: {}, body: "" });
 
 type Handler = (req: Req) => Res | Promise<Res>;
-interface Route { method: string; re: RegExp; keys: string[]; handler: Handler }
+interface Route { method: string; re: RegExp; keys: string[]; handler: Handler; /** 按没解码的路径匹配，参数里可以有 / */ raw: boolean }
 
 export class Router {
   private routes: Route[] = [];
@@ -72,11 +74,12 @@ export class Router {
   /** 每个请求处理完之后（管理界面改了东西要记版本） */
   after?: (req: Req, res: Res) => void;
 
+  /** <名字> 不许带 /（好些接口拿它拼文件路径，靠这个挡住 ../）；<名字*> 可以，只给不当路径用的（会话名） */
   add(method: string, pattern: string, handler: Handler): this {
     const keys: string[] = [];
     const re = new RegExp("^" + pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      .replace(/<([a-z_]+)>/g, (_, k) => { keys.push(k); return "([^/]+)"; }) + "$");
-    this.routes.push({ method, re, keys, handler });
+      .replace(/<([a-z_]+)\\\*>/g, "<$1>").replace(/<([a-z_]+)>/g, (_, k) => { keys.push(k); return "([^/]+)"; }) + "$");
+    this.routes.push({ method, re, keys, handler, raw: pattern.includes("*>") });
     return this;
   }
   get(p: string, h: Handler) { return this.add("GET", p, h); }
@@ -85,11 +88,11 @@ export class Router {
   async dispatch(req: Req): Promise<Res> {
     let pathMatched = false;
     for (const r of this.routes) {
-      const m = r.re.exec(req.path);
+      const m = r.re.exec(r.raw ? req.rawPath : req.path);
       if (!m) continue;
       pathMatched = true;
       if (r.method !== req.method) continue;
-      r.keys.forEach((k, i) => (req.params[k] = m[i + 1]));
+      r.keys.forEach((k, i) => (req.params[k] = r.raw ? decodeURIComponent(m[i + 1]) : m[i + 1]));
       const res = await r.handler(req);
       this.after?.(req, res);
       return res;

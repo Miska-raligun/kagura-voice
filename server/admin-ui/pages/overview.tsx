@@ -1,5 +1,5 @@
 import { api, ago, fmtTime, go, money } from "../api.ts";
-import { Badge, Btn, Card, Empty, Err, Stat, toast, useInterval, useLoad } from "../ui.tsx";
+import { ask, Badge, Btn, Card, Empty, Err, Stat, toast, useInterval, useLoad } from "../ui.tsx";
 import { HealthCard } from "./health.tsx";
 
 const PURPOSE: Record<string, string> = { chat: "对话", heartbeat: "heartbeat", cron: "定时任务", a2a: "agent 间", spawn: "子任务", flush: "记忆整理" };
@@ -9,7 +9,7 @@ const CHANNEL: Record<string, string> = { device: "设备 / 手机", webchat: "�
 function Runs(p: { runs: any[]; reload: () => void }) {
   if (!p.runs.length) return <Empty>没有正在运行的任务</Empty>;
   const kill = async (r: any) => {
-    if (!confirm(`终止 ${r.agent} 的这一轮（${PURPOSE[r.purpose] ?? r.purpose}，已运行 ${ago(r.secs).replace("前", "")}）？\n正在执行的工具会被中止，后面排队的消息会接着处理。`)) return;
+    if (!await ask(`终止 ${r.agent} 的这一轮（${PURPOSE[r.purpose] ?? r.purpose}，已运行 ${ago(r.secs).replace("前", "")}）？\n正在执行的工具会被中止，后面排队的消息会接着处理。`)) return;
     await api("/runs/cancel", { body: { key: r.key } });
     toast("已终止");
     setTimeout(p.reload, 2500);
