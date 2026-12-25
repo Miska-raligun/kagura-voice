@@ -2,6 +2,7 @@
 import { useState } from "preact/hooks";
 import { api, enc, fmtTime, go } from "../api.ts";
 import { Badge, Btn, Card, Empty, Err, Field, Input, Select, TextArea, confirmDo, toast, toastErr, useInterval, useLoad, usePage } from "../ui.tsx";
+import { Patch } from "./common.tsx";
 import { renderMarkdown } from "../md.ts";
 
 const ST: Record<string, [string, string]> = { running: ["running", "在做"], done: ["ok", "做完了"], failed: ["error", "失败"], stopped: ["deferred", "停了"], merged: ["ok", "已合并"], dropped: ["skipped", "已丢弃"] };
@@ -106,7 +107,7 @@ function Diff({ id, r }: { id: string; r: any }) {
     <Err msg={err || perr} />
     {d && !d.files.length ? <Empty>没有改动</Empty> : <div class="diff">
       <div class="diff-files">{d?.files.map((f: any) => <a class={f.path === file ? "on" : ""} title={f.path} onClick={() => setCur(f.path)}><span>{f.path}</span><small>{f.binary ? "二进制" : <><span class="plus">+{f.add}</span> <span class="minus">−{f.del}</span></>}</small></a>)}</div>
-      <pre>{(p ?? "").split("\n").map((l: string) => <div class={/^(diff |index |--- |\+\+\+ |new file|deleted file|old mode|new mode)/.test(l) ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : l.startsWith("@@") ? "k" : ""}>{l || " "}</div>)}</pre>
+      <Patch text={p ?? ""} />
     </div>}
   </Card>;
 }

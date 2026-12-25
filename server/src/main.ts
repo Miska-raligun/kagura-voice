@@ -37,6 +37,7 @@ import { applyPending } from "./backup.ts";
 import { registerAdminSystem } from "./routes/admin-system.ts";
 import type { PackageManager } from "./agent/packages.ts";
 import { initLogFile, installCrashLogging, uncleanLastRun } from "./util/logfile.ts";
+import { history } from "./agent/history.ts";
 import { health } from "./agent/health.ts";
 import { startTray } from "./tray.ts";
 import { isGuiProcess, messageBox } from "./util/wingui.ts";
@@ -170,6 +171,9 @@ async function main() {
     .then(() => reinstallImportedPackages(cfg.dataDir, sys.packages));
   // 退出 / 重启 / 更新前先正常断开 IM 长连接（飞书：不断开的话事件会继续投给死连接十几分钟）
   onShutdown("关闭外部 agent", () => { sys.terminals.closeAll(); sys.external.stopAll(); });
+  // 启动时先把停着的时候被改过的（或第一次的底）记上；退出前把排队的写完
+  void history.sweepAll("Kagura 没开着的时候改的");
+  onShutdown("写完版本记录", () => history.settle());
   onShutdown("关闭 IM 渠道", () => sys.channels.stopAll());
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { void gracefulExit(0, `收到 ${sig}`); });
   sys.channels.startAll().then(async () => {

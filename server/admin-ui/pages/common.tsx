@@ -103,3 +103,9 @@ export function Message({ m, agent = "" }: { m: any; agent?: string }) {
     </div>
   );
 }
+
+/** 一段 diff，按行上色 */
+export function Patch({ text }: { text: string }) {
+  const cls = (l: string) => /^(diff |index |--- |\+\+\+ |new file|deleted file|old mode|new mode)/.test(l) ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : l.startsWith("@@") ? "k" : "";
+  return <pre>{text.split("\n").map((l) => <div class={cls(l)}>{l || " "}</div>)}</pre>;
+}

@@ -23,6 +23,7 @@ import { A2A } from "./a2a.ts";
 import { Skills } from "./skills.ts";
 import { BgJobs, execTools } from "./tools/exec.ts";
 import { recallTools } from "./tools/recall.ts";
+import { history } from "./history.ts";
 import { fileTools } from "./tools/files.ts";
 import { sendTools } from "./tools/send.ts";
 import { MemoryTidy, tidyTools } from "./tidy.ts";
@@ -93,6 +94,7 @@ export function createAgentSystem(cfg: Config, dirs: Dirs, fake: FakeLlm | null)
   health.open(dirs.systemDb);
   const registry = new AgentRegistry(dirs.agents);
   registry.load(cfg.roles);
+  history.open(cfg.dataDir, registry);
   // 假服务商模式：所有 agent 都用按脚本回复的假模型
   const models = new ModelRegistry(fake ? { ...cfg.models, default: FAKE_MODEL, cheap: FAKE_MODEL } : cfg.models);
   if (fake) {
@@ -101,6 +103,7 @@ export function createAgentSystem(cfg: Config, dirs: Dirs, fake: FakeLlm | null)
   }
   const runtime = new Runtime(registry, models, cfg.runtime);
   runtime.lazyTools = cfg.runtime.lazyTools !== false;
+  history.busy = (id) => runtime.activeRuns().some((r) => r.agent === id);
   const memories = new Memories(runtime, cfg.embedding && !fake ? new OpenAIEmbedder(cfg.embedding) : null);
   runtime.addTools(memories.tools());
   // 压缩时摘要模型顺手挑出要记住的事直接写进记忆。以前是压缩前用整段上下文另跑一轮「记忆冲刷」（一次就是几万 token）

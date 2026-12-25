@@ -12,9 +12,19 @@ export interface GitResult { code: number; out: string; err: string }
 const SAFE = ["-c", "core.hooksPath=" + path.join(os.tmpdir(), "kagura-no-hooks"), "-c", "commit.gpgsign=false", "-c", "core.longpaths=true", "-c", "core.quotepath=false"];
 const TIMEOUT = 3 * 60_000;
 
+let bin = "";
+/** git 在哪。Windows 上装过但没进 PATH（或者装完还没重启 Kagura）的，去常见位置找 */
+export function gitBin(): string {
+  if (bin) return bin;
+  if (process.platform !== "win32") return (bin = "git");
+  const dirs = [...(process.env.PATH ?? "").split(path.delimiter), ...[process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")].filter(Boolean).map((d) => path.join(d!, "Git", "cmd"))];
+  const hit = dirs.map((d) => path.join(d, "git.exe")).find((f) => fs.existsSync(f));
+  if (hit) bin = hit;                    // 没找到不记住：可能一会儿就装上了
+  return hit ?? "git";
+}
 export function gitRaw(cwd: string, args: string[], env: Record<string, string> = {}, maxBuffer = 64 * 1024 * 1024): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", [...SAFE, ...args], { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env } }, (e: any, out, err) => {
+    execFile(gitBin(), [...SAFE, ...args], { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env } }, (e: any, out, err) => {
       if (e?.code === "ENOENT") return reject(new Error(fs.existsSync(cwd) ? "这台电脑上没装 git（git-scm.com），装好再试" : `没有这个目录：${cwd}`));
       if (e && typeof e.code !== "number") return reject(new Error(e.killed ? "git 太久没反应，停了" : `git 出错：${e.message.slice(0, 300)}`));
       resolve({ code: e ? e.code : 0, out: String(out), err: String(err) });

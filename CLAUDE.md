@@ -48,6 +48,7 @@ CoreS3 (MicroPython) ──HTTP──▶ server/（TypeScript 单文件可执行
 | [`docs/lrn/phone.md`](docs/lrn/phone.md) | 改 web/app.html、配对、SSE 推送、手机图片前 | 手机 / 平板客户端 |
 | [`docs/lrn/ops.md`](docs/lrn/ops.md) | 加管理接口、改托盘 / 日志 / 在线更新 / 导出导入 / 进程退出 / 管理界面列表前 | 日志与 Windows 托盘 · 管理接口与设备信任 · Windows 托盘版 · 导出 / 导入 · 优雅退出 · 管理界面的长列表 · 新版本提醒 |
 | [`docs/lrn/external-agents.md`](docs/lrn/external-agents.md) | 改 server/src/agent/external、批准请求、外部 agent 的界面，或新写遍历 agent 的代码前 | 整体结构 · list() 还是 native() · 权限模式 · 批准请求 · 超时与叫停 · 接回会话 · 注册表坑 · 外部任务（worktree、合并、自动批准）· 待办交给外部 agent · 终端 · 用量与账号 |
+| [`docs/lrn/file-history.md`](docs/lrn/file-history.md) | 改 agent/history.ts，或新写任何「写文件」的代码前 | 范围 · 写文件怎么接 · 扫描兜底 · 什么算删除 · 密钥 · 恢复 |
 | [`docs/lrn/printer-cad.md`](docs/lrn/printer-cad.md) | 改 server/src/printer、blender、cad 前 | 拓竹打印机 = 自带的 MCP 服务器 · Blender 建模 = 自带的 MCP 服务器 · build123d 建模 = 自带的 MCP 服务器 |
 
 ### 跨子系统的规矩（最容易漏的）
@@ -58,6 +59,7 @@ CoreS3 (MicroPython) ──HTTP──▶ server/（TypeScript 单文件可执行
 - **附在用户消息里的系统块**（回忆、备注）放在主人的话前面、落盘前去掉；`kctx` / `ksrc` 发给模型前去掉；截历史只能在一轮开头切（→ agent-runtime.md）。
 - **新加内置工具**默认不给陌生人；想清楚进不进按需加载的组；扩展 / MCP 的工具用 `addTools(p, { plugin: true })`（→ agent-tools.md）。
 - **外部设备 / 服务做成 MCP 服务器**（要主动说话用 `notify`，要她自己看了再说用 `wake`），别往核心里加模块；打印机、Blender、build123d 是独立组件（→ printer-cad.md）。
+- **写人设 / 记忆 / 技能等文件**用 `history.write` / `append`（自动留版本），别直接 `fs.writeFileSync`（→ file-history.md）。
 - **数据目录里新加的文件**要在 `backup.ts` 的 `catalog` / `filesOf` / `itemOf` 登记；**退出进程**走 `gracefulExit`，别直接 `process.exit`（→ ops.md）。
 - **新加兜底 / 降级逻辑**顺手 `health.record` 一条，不然总览上看不出它在起作用（→ agent-runtime.md）。
 - **设备端**：长循环里 `hw._wdt_feed()`、纯硬件条件的等待要有上限；会直接铺满屏幕的地方先 `_ui_invalidate()`；出问题先关回退开关（→ device-reliability.md、device-ui.md）。

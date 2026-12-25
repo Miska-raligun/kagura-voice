@@ -1106,3 +1106,27 @@ def test_external_work_diff_merge_and_terminal_routes(a, tmp_path):
     assert a.get("/api/admin/terminals", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
     assert a.post("/api/admin/external/wk/terminal", json={}).status_code == 400
     assert a.request("DELETE", "/api/admin/agents/wk").status_code == 200
+
+
+def test_file_history_edit_diff_restore_over_http(a):
+    """管理界面改人设 → 有版本、看得到改动、能恢复；设置里的密钥不进历史。"""
+    url = "/api/admin/agents/main/file?path=SOUL.md"
+    old = a.get(url).json()["content"]
+    assert a.request("PUT", url, json={"content": "新的人设\n"}).status_code == 200
+    q = "/api/admin/history?root=agent-main&path=SOUL.md"
+    d = a.get(q).json()
+    assert d["error"] == "", d
+    v = d["versions"][0]
+    assert (v["who"], v["why"]) == ("主人", "在管理界面修改")
+    assert "+新的人设" in a.get(f"/api/admin/history/diff?root=agent-main&commit={v['commit']}&path=SOUL.md").json()["patch"]
+    r = a.post("/api/admin/history/restore", json={"root": "agent-main", "commit": v["commit"], "path": "SOUL.md", "before": True})
+    assert r.status_code == 200, r.text
+    assert a.get(url).json()["content"] == old
+    assert a.get("/api/admin/history?root=nope").status_code == 404
+    assert a.get(q, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
+    a.request("PUT", "/api/admin/config", json={"embedding": {"base_url": "http://x", "api_key": "sk-should-not-leak", "model": ""}})
+    time.sleep(2.5)
+    d = a.get("/api/admin/history?root=settings&path=config.json").json()["versions"]
+    assert d and d[0]["who"] == "主人"
+    p = a.get(f"/api/admin/history/diff?root=settings&commit={d[0]['commit']}&path=config.json").json()["patch"]
+    assert "embedding" in p and "sk-should-not-leak" not in p

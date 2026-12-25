@@ -69,6 +69,8 @@ export class Router {
   private routes: Route[] = [];
   /** 允许大请求体的路径（只对本机来源生效） */
   bigBodyPaths = new Set<string>();
+  /** 每个请求处理完之后（管理界面改了东西要记版本） */
+  after?: (req: Req, res: Res) => void;
 
   add(method: string, pattern: string, handler: Handler): this {
     const keys: string[] = [];
@@ -88,7 +90,9 @@ export class Router {
       pathMatched = true;
       if (r.method !== req.method) continue;
       r.keys.forEach((k, i) => (req.params[k] = m[i + 1]));
-      return r.handler(req);
+      const res = await r.handler(req);
+      this.after?.(req, res);
+      return res;
     }
     return pathMatched ? json({ error: "method not allowed" }, 405) : json({ error: "not found" }, 404);
   }

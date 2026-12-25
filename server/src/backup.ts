@@ -148,7 +148,7 @@ function stripSecrets(v: any, key = ""): any {
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripSecrets(x, k)]));
   return typeof v === "string" && v && SECRET_KEY.test(key) && !/^\$\{.+\}$/.test(v) ? "" : v;
 }
-function stripFile(rel: string, data: Buffer): Buffer {
+export function stripFile(rel: string, data: Buffer): Buffer {
   try {
     const j = JSON.parse(data.toString("utf8"));
     if (/^agents\/[^/]+\/agent\.json$/.test(rel)) {
@@ -169,6 +169,13 @@ function stripFile(rel: string, data: Buffer): Buffer {
     }
   } catch { /* 不是 JSON 就原样 */ }
   return data;
+}
+
+/** stripFile 的反过来：清空了的密钥用本机现在的补上（env / headers / credentials 里的不管叫什么名字都算） */
+export function fillSecrets(inc: any, loc: any, key = "", box = false): any {
+  if (Array.isArray(inc)) return inc.map((v, i) => fillSecrets(v, Array.isArray(loc) ? (loc.find((x: any) => x?.id && x.id === v?.id) ?? loc[i]) : undefined, "", box));
+  if (inc && typeof inc === "object") return Object.fromEntries(Object.entries(inc).map(([k, v]) => [k, fillSecrets(v, loc?.[k], k, box || ["env", "headers", "credentials"].includes(k))]));
+  return inc === "" && (box || SECRET_KEY.test(key)) && typeof loc === "string" ? loc : inc;
 }
 
 /** 数据库快照：VACUUM INTO 得到一致的单文件（WAL 里没合并的也在里面），不用停服务 */

@@ -17,8 +17,9 @@ import type { RunScope } from "../scope.ts";
 import type { AgentInfo } from "../registry.ts";
 import type { ToolsConfig } from "../../config.ts";
 import { ok, fail } from "./device.ts";
+import { history } from "../history.ts";
 
-export const FILE_TOOLS = ["read_file", "edit_file", "write_file", "search_files", "list_files"];
+export const FILE_TOOLS = ["read_file", "edit_file", "write_file", "search_files", "list_files", "file_history"];
 /** read_file 默认 / 最多读多少行 */
 export const READ_LINES = 400;
 const READ_CHARS = 40_000;
@@ -174,7 +175,8 @@ export function fileTools(cfg: ToolsConfig, canSee: (agent: AgentInfo) => boolea
           try { st = fs.statSync(abs); } catch { return fail(`没有这个文件：${show(abs)}${wslHint(p.path) || "（新建用 write_file）"}`); }
           const not = mustHaveRead(abs, st);
           if (not) return fail(not);
-          let text = fs.readFileSync(abs, "utf8");
+          const raw = fs.readFileSync(abs);
+          let text = raw.toString("utf8");
           // 文件是 Windows 换行（\r\n）、她写的是 \n：按文件的换行来
           if (!text.includes(oldS) && text.includes("\r\n") && oldS.includes("\n")) { oldS = oldS.replace(/\r?\n/g, "\r\n"); newS = newS.replace(/\r?\n/g, "\r\n"); }
           const count = text.split(oldS).length - 1;
@@ -186,6 +188,7 @@ export function fileTools(cfg: ToolsConfig, canSee: (agent: AgentInfo) => boolea
           const at = text.indexOf(oldS);
           text = p.replace_all ? text.split(oldS).join(newS) : text.slice(0, at) + newS + text.slice(at + oldS.length);
           fs.writeFileSync(abs, text);
+          history.edit(abs, raw, text, "改文件");
           remember(scope.sessionKey, abs, fs.statSync(abs));
           // 改完那几行（前后各 3 行）给她看：顺手确认，不用再读一遍
           const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -209,7 +212,7 @@ export function fileTools(cfg: ToolsConfig, canSee: (agent: AgentInfo) => boolea
           if (st) { const not = mustHaveRead(abs, st); if (not) return fail(not); }
           fs.mkdirSync(path.dirname(abs), { recursive: true });
           const content = String(p.content ?? "");
-          fs.writeFileSync(abs, content);
+          history.write(abs, content, st ? "重写文件" : "新建文件");
           remember(scope.sessionKey, abs, fs.statSync(abs));
           console.log(`[files] ${agent.id} 📝 ${st ? "重写" : "新建"} ${show(abs)}`);
           return ok(`已${st ? "重写" : "新建"} ${show(abs)}（${content.split("\n").length} 行，${Buffer.byteLength(content)} 字节）`, { path: abs });
@@ -281,6 +284,29 @@ export function fileTools(cfg: ToolsConfig, canSee: (agent: AgentInfo) => boolea
           return ok(`${show(root)} 下：\n${list.join("\n")}${found.length > 200 ? `\n（共 ${found.length} 个，只列了最近改过的 200 个）` : capped ? "\n（目录太大，没看完）" : ""}`, { count: found.length });
         },
       },
+      ...(history.on ? [{
+        name: "file_history", label: "文件历史",
+        description: "看一个文件以前的版本（改文件、记忆、人设都会自动留版本），改坏了能恢复。只给 path = 列出版本；加 version = 看那次改了什么；再加 restore：before 恢复到那次改动之前，after 恢复成那次改完的样子。",
+        parameters: Type.Object({
+          path: Type.String(), version: Type.Optional(Type.String({ description: "列表里的版本号" })),
+          restore: Type.Optional(Type.Union([Type.Literal("before"), Type.Literal("after")])),
+        }),
+        async execute(_id: string, p: any) {
+          const abs = where(p.path), at = history.locate(abs);
+          if (!at) return fail(`${show(abs)} 没有版本记录`);
+          try {
+            await history.settle();
+            const list = await history.log({ ...at, path: at.rel, limit: 200 });
+            if (!list.length) return fail(`${show(abs)} 没有版本记录${history.error ? `（${history.error}）` : ""}`);
+            if (!p.version) return ok(list.slice(0, 30).map((v) => `${v.commit.slice(0, 10)}  ${new Date(v.ts * 1000).toLocaleString("zh-CN", { hour12: false })}  ${v.who || "—"}：${v.why}`).join("\n") + (list.length > 30 ? `\n（只列了最近 30 个）` : ""));
+            const v = list.find((x) => x.commit.startsWith(String(p.version)) && String(p.version).length >= 6);
+            if (!v) return fail("没有这个版本，先只给 path 看看有哪些");
+            if (p.restore) return ok(`${show(abs)}：${(await history.restore(at.root, v.commit, at.rel, p.restore === "before", agent.id)).text}`);
+            const d = await history.diff(at.root, v.commit, at.rel);
+            return ok(d.length > READ_CHARS ? `${d.slice(0, READ_CHARS)}\n…（太长，截断了）` : d);
+          } catch (e: any) { return fail(e.message); }
+        },
+      }] : []),
     ] as AgentTool<any>[];
   };
 }

@@ -17,6 +17,7 @@ import type { ModelRegistry } from "./models.ts";
 import { stripThinkText } from "./models.ts";
 import { USER_AUTO_HEAD, USER_AUTO_MAX, USER_ITEM_MAX, STALE_RECALLS } from "./memory.ts";
 import { stripProv, stripAlias, provOf, pinnedOf, PINNED_HEAD, PINNED_MAX, TOPICS_DIR, topicName } from "./memfmt.ts";
+import { history } from "./history.ts";
 import { parseFiles, numbered, cleanOps, applyOps, batches, parseDocUnits, numberedDoc, cleanDocOps, applyDocOps, docBatches, halves } from "./tidy-ops.ts";
 import { ownExtra, sharedPath } from "./persona.ts";
 import { inActiveHours } from "./cron.ts";
@@ -632,15 +633,16 @@ export class MemoryTidy {
     if (addedMem.length) memOut += "\n" + addedMem.map((x) => `- ${x}`).join("\n");
 
     const stamp = stampOf(new Date(now));
+    const WHY = "整理记忆";
     const backups = [backup(userFile, stamp), backup(memFile, stamp), ...changedTopics.map(([n]) => backup(path.join(topicDir, `${n}.md`), stamp))].filter(Boolean);
-    fs.writeFileSync(userFile, hand.replace(/\n*$/, hand.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n" + userFinal.map((x) => `- ${x}`).join("\n") + (userFinal.length ? "\n" : ""));
-    fs.writeFileSync(memFile, memOut + "\n");
+    history.write(userFile, hand.replace(/\n*$/, hand.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n" + userFinal.map((x) => `- ${x}`).join("\n") + (userFinal.length ? "\n" : ""), WHY, agent.id);
+    history.write(memFile, memOut + "\n", WHY, agent.id);
     if (changedTopics.length) fs.mkdirSync(topicDir, { recursive: true });
-    for (const [n, t] of changedTopics) fs.writeFileSync(path.join(topicDir, `${n}.md`), t.trim() + "\n");
+    for (const [n, t] of changedTopics) history.write(path.join(topicDir, `${n}.md`), t.trim() + "\n", WHY, agent.id);
     if (removed.length) {
       const arch = path.join(agent.workspace, ARCHIVE_FILE);
       const head = fs.existsSync(arch) ? "" : "# 整理时移出长期记忆的条目（不会注入、不会自动想起；需要时可以翻）\n";
-      fs.appendFileSync(arch, `${head}\n## ${new Date(now).toLocaleString("zh-CN", { hour12: false })}（${trigger}）\n${removed.map((r) => `- ${r.text}${r.why ? `（${r.why}）` : ""}`).join("\n")}\n`);
+      history.append(arch, `${head}\n## ${new Date(now).toLocaleString("zh-CN", { hour12: false })}（${trigger}）\n${removed.map((r) => `- ${r.text}${r.why ? `（${r.why}）` : ""}`).join("\n")}\n`, WHY, agent.id);
     }
     finish();
     for (const k of checked) this.verified[k] = now / 1000;
@@ -736,12 +738,12 @@ export class MemoryTidy {
     try { cur = fs.readFileSync(t.p, "utf8"); } catch { /* 被删了 */ }
     if (cur !== text) { this.save(); return { status: "skipped", why: "整理期间文件被改过，没写入；看过的记着，下次只看改过的部分" }; }
     const bk = backup(t.p, stampOf(new Date(now)));
-    fs.writeFileSync(t.p, applied.text);
+    history.write(t.p, applied.text, "整理守则", agent.id);
     this.docHash[t.p] = sha(applied.text);
     if (applied.removed.length) {
       const arch = path.join(path.dirname(t.p), DOC_ARCHIVE);
       const head = fs.existsSync(arch) ? "" : "# 整理时从守则文件里移出的条目（不会注入；需要时可以翻）\n";
-      fs.appendFileSync(arch, `${head}\n## ${new Date(now).toLocaleString("zh-CN", { hour12: false })} ${file}（${trigger}）\n${applied.removed.map((r) => `- ${r.text}${r.why ? `（${r.why}）` : ""}`).join("\n")}\n`);
+      history.append(arch, `${head}\n## ${new Date(now).toLocaleString("zh-CN", { hour12: false })} ${file}（${trigger}）\n${applied.removed.map((r) => `- ${r.text}${r.why ? `（${r.why}）` : ""}`).join("\n")}\n`, "整理守则", agent.id);
     }
     finish();
     return { status: "done", after, removed: applied.removed, summary, backup: bk, resumed: resumed || undefined };

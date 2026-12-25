@@ -5,6 +5,7 @@
 // 索引按文件 mtime/size 增量更新：每次检索前同步一次，管理 UI 手改文件也能马上搜到。
 import fs from "node:fs";
 import path from "node:path";
+import { history } from "./history.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentInfo } from "./registry.ts";
@@ -475,7 +476,7 @@ export class MemoryIndex {
         return `${this.write("long", t, now, tag, prov)}（没记进 USER.md：USER.md 的「自动记录」已满 ${USER_AUTO_MAX} 字，先记进了长期记忆；告诉主人到管理界面整理一下 USER.md，别自己去改文件）`;
       }
       const base = at >= 0 ? cur.replace(/\n*$/, "\n") : cur.replace(/\n*$/, cur.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n";
-      fs.writeFileSync(p, base + `- ${t}\n`);
+      history.write(p, base + `- ${t}\n`, "记关于主人的事", this.agent.id);
       return "USER.md";
     }
     if (target === "long") {
@@ -483,13 +484,13 @@ export class MemoryIndex {
       const cur = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "# 长期记忆\n";
       // 已经有一模一样的就不重复记（出处不同也算同一条）
       if (cur.split("\n").some((l) => stripProv(l).replace(/^[-*•]\s+/, "") === t)) return "MEMORY.md";
-      fs.writeFileSync(p, cur.replace(/\n*$/, "\n") + `- ${t}${provTag(prov.ref ?? "", prov.how ?? "")}\n`);
+      history.write(p, cur.replace(/\n*$/, "\n") + `- ${t}${provTag(prov.ref ?? "", prov.how ?? "")}\n`, "记长期记忆", this.agent.id);
       return "MEMORY.md";
     }
     const p = dailyNotePath(ws, now);
     const head = fs.existsSync(p) ? "" : `# ${strftime("%Y-%m-%d", now)}\n\n`;
     // tag：后台场景（heartbeat / 定时任务 / 待办）写的带个标记，聊天时不把这些流水带进系统提示（soul.recentNotes）
-    fs.appendFileSync(p, `${head}- ${strftime("%H:%M", now)} ${tag && !t.startsWith(`[${tag}]`) ? `[${tag}] ` : ""}${t}\n`);
+    history.append(p, `${head}- ${strftime("%H:%M", now)} ${tag && !t.startsWith(`[${tag}]`) ? `[${tag}] ` : ""}${t}\n`, "记每日笔记", this.agent.id);
     return path.relative(ws, p).split(path.sep).join("/");
   }
 }

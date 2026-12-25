@@ -15,6 +15,7 @@ import { A2A } from "./pages/a2a.tsx";
 import { Channels } from "./pages/channels.tsx";
 import { Devices } from "./pages/devices.tsx";
 import { Usage } from "./pages/usage.tsx";
+import { History } from "./pages/history.tsx";
 import { Works } from "./pages/works.tsx";
 import { ApprovalBar } from "./pages/external.tsx";
 import { Settings } from "./pages/settings.tsx";
@@ -42,6 +43,7 @@ const GROUPS: [string, Page[]][] = [
     ["devices", "设备", "cpu", Devices],
   ]],
   ["系统", [
+    ["history", "版本记录", "clock", History],
     ["logs", "日志", "list", Logs],
     ["settings", "设置", "gear", Settings],
   ]],

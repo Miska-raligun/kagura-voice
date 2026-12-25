@@ -16,6 +16,7 @@ export type HealthKind =
   | "voice"           // 顺带朗读：detail.via = first（她写了朗读版）/ short（直接念）/ summary（事后压成口语）/ cut（失败截断）
   | "push_failed"     // 推送语音合成失败
   | "tts_failed"      // 对话 / 切角色时语音合成失败（回了静音，文字照常）
+  | "history"         // 文件版本记录没记上（detail.root / error）
   | "approval"        // 外部 agent 的批准请求（ok = 批准了；detail.action / how）
   | "external_exit"   // 外部 agent 的进程自己退了（detail.why）
   | "sub_cancelled"   // 子任务随发起方一起停了

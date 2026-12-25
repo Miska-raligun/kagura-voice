@@ -18,6 +18,7 @@ import { buildSystemPrompt, loadMode, sceneOf, turnContext, type PromptTrace, ty
 import { toolAllowed, guestLocked } from "./toolpolicy.ts";
 import { runScope, withScope, type RunScope } from "./scope.ts";
 import { health, errorClass } from "./health.ts";
+import { history as fileHistory } from "./history.ts";
 import { LazyTools, LOADED_TTL_MS } from "./toolgroups.ts";
 import { estimateTokens, toolTokens, msgTokens, pruneToolResults, repairHistory, DEFAULT_CONTEXT_WINDOW, OVERFLOW_RE } from "./context.ts";
 import { TurnGuard, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TURN_TOKENS, GUARD_STOP } from "./turnguard.ts";
@@ -607,6 +608,8 @@ export class Runtime {
       }
       if (e.type === "tool_execution_start") { toolCalls.push(e.toolName); toolsRunning++; info.tool = e.toolName; info.stage = "执行工具"; }
       else if (e.type === "tool_execution_end") { toolsRunning = Math.max(0, toolsRunning - 1); if (!toolsRunning) { info.tool = ""; info.stage = "生成回复"; } }
+      // 执行命令、扩展这些改了什么文件我们不知道：做完扫一遍，记成她改的
+      if (e.type === "tool_execution_end" && /^(exec$|extension_|package_|skill_|mcp__)/.test(e.toolName)) fileHistory.touch([`agent-${agent.id}`, "global", "files"], agent.id, e.toolName === "exec" ? "执行命令" : `用工具 ${e.toolName}`, req.sessionKey);
       kick();
       if (!req.onEvent) return;
       try {

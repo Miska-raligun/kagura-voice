@@ -17,7 +17,7 @@ export const KIND_LABEL: Record<string, string> = {
   "voice:cut": "朗读兜底失败、截断着念",
   push_failed: "推送语音合成失败",
   tts_failed: "语音合成失败（没出声）",
-  approval: "外部 agent 请求批准",
+  approval: "外部 agent 请求批准", history: "文件版本记录",
   external_exit: "外部 agent 进程退出",
   sub_cancelled: "子任务随叫停一起停",
   watchdog: "监工叫停（兜圈子）",

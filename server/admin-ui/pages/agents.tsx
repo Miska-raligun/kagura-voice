@@ -154,6 +154,7 @@ export function FileEditor({ id, path, budget, budgets, onBudget, src, onSaved, 
           try { await api("/config", { method: "PUT", body: { prompt_budgets: { ...budgets, [path]: nb } } }); toast(`注入上限改成 ${nb}，下一轮对话生效`); onBudget?.(); } catch (e) { toastErr(e); }
         }}>改上限</Btn>}
         {actions?.(() => setVer(ver + 1))}
+        <Btn small kind="ghost" title="以前的版本，可以看改动、恢复" onClick={() => go("history", src ? `global|shared_persona/${path}` : `agent-${id}|${path}`)}>历史</Btn>
         <span class="grow" />
         {stale ? <span class="over">文件在你打开后被改过，没保存</span> : text !== orig && <span class="muted">未保存</span>}
         {stale && <Btn small kind="ghost" onClick={() => setVer(ver + 1)}>重新加载</Btn>}

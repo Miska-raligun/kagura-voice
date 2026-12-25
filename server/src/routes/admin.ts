@@ -10,6 +10,8 @@ import type { Ctx } from "../ctx.ts";
 import type { AgentSystem } from "../agent/system.ts";
 import { DEFAULT_AGENT_NAME, SOUL_FILES, templates } from "../agent/registry.ts";
 import { health } from "../agent/health.ts";
+import { history, OWNER } from "../agent/history.ts";
+import { registerAdminHistory } from "./admin-history.ts";
 import { logFilePath } from "../util/logfile.ts";
 import { SHARED_FILES, SHARED_TEMPLATES, isShared, ownExtra, sharedDir, sharedPath } from "../agent/persona.ts";
 import { POLICY, applyToolPolicy } from "../agent/toolpolicy.ts";
@@ -71,6 +73,11 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (!isLocal(req)) return json({ error: "管理接口只允许本机访问" }, 403);
     try { return await h(req); }
     catch (e: any) { return json({ error: String(e.message || e) }, e.status ?? 400); }
+  };
+  registerAdminHistory(r, sys, guard);
+  // 管理界面里改技能、扩展、设置……不一个个接：成功的写操作之后扫一遍这几处
+  r.after = (req, res) => {
+    if (req.method !== "GET" && res.status < 300 && /^\/api\/admin\/(agents|skills|extensions|packages|mcp|config|channels|external|devices|models)\b/.test(req.path)) history.touch(["settings", "global"], OWNER, "在管理界面修改");
   };
   const get = (p: string, h: H) => r.add("GET", p, guard(h));
   const post = (p: string, h: H) => r.add("POST", p, guard(h));
@@ -271,7 +278,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (typeof content !== "string") return json({ error: "content 必须是字符串" }, 400);
     const stale = staleSave(p, body.base);
     if (stale) return stale;
-    fs.writeFileSync(p, content);
+    history.write(p, content, "在管理界面修改", OWNER);
     return json({ status: "ok", path: rel, chars: Array.from(content).length, version: fileVersion(content) });
   });
 
@@ -292,7 +299,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (typeof content !== "string") return json({ error: "content 必须是字符串" }, 400);
     const stale = staleSave(p, body.base);
     if (stale) return stale;
-    fs.writeFileSync(p, content);
+    history.write(p, content, "在管理界面修改", OWNER);
     return json({ status: "ok", path: rel, chars: Array.from(content).length, version: fileVersion(content) });
   });
   // 记忆整理（agent/tidy.ts）：看上次结果、立即整理一次
@@ -337,7 +344,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (agent === "_shared") {
       const p = sharedFileOr400(rel);
       const backup = backupFile(path.dirname(p), rel);
-      fs.writeFileSync(p, SHARED_TEMPLATES[rel]);
+      history.write(p, SHARED_TEMPLATES[rel], "恢复默认", OWNER);
       return json({ status: "ok", reset: ["共享"], backups: backup ? [backup] : [] });
     }
     const targets = agent === "*" ? registry.native() : [agentOr404(String(agent))];
@@ -346,7 +353,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
       const backup = backupFile(a.workspace, rel);
       // 共享的三份：agent 自己的恢复成「没有补充」（只用共享的）；其它按模板
       const def = sharedDir() && isShared(rel) ? "" : templates(a.name)[rel] ?? "";
-      fs.writeFileSync(path.join(a.workspace, rel), def);
+      history.write(path.join(a.workspace, rel), def, "恢复默认", OWNER);
       reset.push(a.id);
       if (backup) backups.push(`${a.id}: ${backup}`);
     }
@@ -362,8 +369,8 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (!extra) return json({ status: "ok", moved: 0 });
     backupFile(path.dirname(sp), rel);
     const backup = backupFile(a.workspace, rel);
-    fs.writeFileSync(sp, fs.readFileSync(sp, "utf8").replace(/\n*$/, "\n\n") + extra.replace(/^#\s.*\n*/, "") + "\n");
-    fs.writeFileSync(own, "");
+    history.write(sp, fs.readFileSync(sp, "utf8").replace(/\n*$/, "\n\n") + extra.replace(/^#\s.*\n*/, "") + "\n", "挪进共享", OWNER);
+    history.write(own, "", "挪进共享", OWNER);
     return json({ status: "ok", moved: Array.from(extra).length, backup });
   });
 
