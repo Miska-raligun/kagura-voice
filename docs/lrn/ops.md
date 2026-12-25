@@ -82,3 +82,10 @@
   - 只有起服务端才计次数，`--version`、`mcp` 这类子命令不计。`app/` 不进导出包（能重新下）。
   - 发版 CI 在 Windows 上真跑一遍小更新 + 坏版本退回。
 - **下载源先测速再挑**（`SelfUpdater.rank`）：同时向直连和各镜像要开头 256KB，从快到慢用；以前固定先直连，几 KB/s 也要干等 15 秒才换，换到的镜像也未必快。中途太慢仍会换，但只在下一个源测出来确实更快时才换。
+- **托盘版不弹 cmd / wsl 窗口**（`util/hidewindows.ts`，LRN 2026-12-25，症状「执行一些命令总弹 cmd.exe、wsl.exe 窗口」）：托盘版没有控制台，起控制台程序不带 `windowsHide` 就会开新窗口。
+  我们自己的调用和 pi-mcp 都带了，漏的是扩展 / 扩展包里直接用的 `child_process`（`exec` / `execSync` 在 Windows 上就是起 `cmd.exe`；扩展多半是 agent 自己写的，不会记得加）。所以托盘版里把 `child_process` 的入口统一包了一层，没写的当隐藏。
+  - 必须是 `main.ts` 的第一个 import：有的库加载时就 `promisify(execFile)` 存下来了。`promisify` 走单独的实现，也要包。
+  - 标准输入输出有一个是继承的，libuv 就不会隐藏，所以继承的换成 `ignore`（托盘版本来也没有）。
+  - `detached: true` 的子进程没有控制台，它再起的命令仍会弹——别用 detached 起命令行程序。
+  - 管不到的：WSL 里放到后台、父 `wsl.exe` 已经退出后再调 Windows 程序，由 wslhost 起，会弹（微软 WSL 的 #7568）；MCP 服务器自己起子进程时另开控制台的。
+  - 发版 CI 有检查（带对照组：`KAGURA_SHOW_WINDOWS=1` 关掉兜底）。

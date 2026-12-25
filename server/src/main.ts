@@ -1,4 +1,5 @@
 // Kagura 服务端入口：读配置 → 起 HTTP / MQTT / UDP / 直播 TCP → 后台任务。
+import "./util/hidewindows.ts";      // 要在最前面：别的模块加载时就可能把 child_process 的函数存下来
 import { loadConfig, dirs as makeDirs } from "./config.ts";
 import { Router } from "./http/router.ts";
 import { MqttHub } from "./mqtt.ts";

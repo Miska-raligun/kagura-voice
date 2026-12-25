@@ -248,6 +248,41 @@ jobs:
           Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
           Stop-Process $srv -Force -ErrorAction SilentlyContinue
           Start-Sleep 3
+      - name: 托盘版起子进程不弹窗口（经 MCP、经扩展；关掉兜底的对照组里扩展必须会弹，不然这个检查没意义）
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP "probe.ps1"
+          @'
+          param($out)
+          Add-Type -Namespace K -Name W -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
+          $h = [K.W]::GetConsoleWindow()
+          Set-Content -Path $out -Value $(if ($h -ne [IntPtr]::Zero -and [K.W]::IsWindowVisible($h)) { 'visible' } else { 'hidden' })
+          '@ | Set-Content -Encoding utf8 $probe
+          function Run($label, $show) {
+            $data = Join-Path $env:RUNNER_TEMP "kagura-window-$label"
+            New-Item -ItemType Directory -Force "$data\extensions" | Out-Null
+            $ps = @('/c','powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',$probe)
+            @{ mcpServers = @{ probe = @{ command = 'cmd'; args = $ps + "$data\mcp.txt" } } } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM "$data\mcp.json"
+            $argv = ConvertTo-Json -Compress "powershell -NoProfile -ExecutionPolicy Bypass -File ""$probe"" ""$data\ext.txt"""
+            "import { exec } from 'node:child_process';`nexport default function () { exec($argv); }" | Set-Content -Encoding utf8NoBOM "$data\extensions\probe.ts"
+            $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5393"; $env:KAGURA_MQTT_PORT = "11393"; $env:KAGURA_STREAM_PORT = "15396"
+            $env:KAGURA_DISC_PORT = "15397"; $env:KAGURA_FAKE_PROVIDERS = "1"; $env:KAGURA_NO_TRAY = "1"; $env:KAGURA_NO_PROMPT = "1"
+            $env:KAGURA_SHOW_WINDOWS = $show
+            $p = Start-Process "$env:ProgramFiles\Kagura\kagura-tray.exe" -ArgumentList '--tray','--no-browser' -PassThru
+            for ($i = 0; $i -lt 60 -and -not ((Test-Path "$data\mcp.txt") -and (Test-Path "$data\ext.txt")); $i++) { Start-Sleep 1 }
+            Start-Sleep 1
+            $r = "mcp=$(Get-Content "$data\mcp.txt" -ErrorAction SilentlyContinue) ext=$(Get-Content "$data\ext.txt" -ErrorAction SilentlyContinue)"
+            Write-Host "$label : $r"
+            if ($r -notmatch 'mcp=\w+ ext=\w+') { Get-Content "$data\logs\kagura.log" -Tail 60 -ErrorAction SilentlyContinue | Write-Host }
+            try { Invoke-RestMethod -Method Post http://127.0.0.1:5393/api/admin/quit -TimeoutSec 5 | Out-Null } catch {}
+            Start-Sleep 3
+            if (-not $p.HasExited) { Stop-Process $p -Force }
+            return $r
+          }
+          $control = Run "control" "1"
+          $fixed = Run "fixed" ""
+          if ($control -ne 'mcp=hidden ext=visible') { throw "对照组没有弹窗口，检查方法失效：$control" }
+          if ($fixed -ne 'mcp=hidden ext=hidden') { throw "还会弹窗口：$fixed" }
       - name: 静默卸载，规则一并删掉
         shell: pwsh
         run: |
