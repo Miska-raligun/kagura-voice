@@ -16,6 +16,14 @@ const joinArgs = (a: string[]) => a.map((x) => (/\s/.test(x) || !x ? `"${x}"` : 
 const CUSTOM = "*";
 const ACCOUNTS = ["claude-acp", "codex-acp"];         // 和 host.ts 的 ACCOUNT_ENV 一致
 
+/** 在 Windows 上跑还是在 WSL 里跑；没有 WSL 就不显示 */
+function WhereField({ value, onChange, list }: { value: string; onChange: (v: string) => void; list?: string[] }) {
+  const all = [...new Set([...(list ?? []), ...(value ? [value] : [])])];
+  if (!all.length) return null;
+  return <Field label="在哪运行" hint={value ? "用 WSL 里的登录和配置。Node.js 这些要装在 WSL 里" : "用 Windows 里的登录和配置，和 WSL 里的不通"}>
+    <Select value={value} onChange={onChange} options={[["", "Windows"], ...all.map((d) => [d, `WSL：${d}`] as [string, string])]} /></Field>;
+}
+
 /** 账号限额：每一项用了多少、什么时候恢复 */
 export function Quota({ q }: { q: any }) {
   const meters = (q?.pools ?? []).flatMap((p: any) => p.meters.map((m: any) => ({ ...m, pool: p.label })));
@@ -32,7 +40,7 @@ export function Quota({ q }: { q: any }) {
 export function NewExternal({ list, done }: { list: any[]; done: (id?: string) => void }) {
   const [cat, , err] = useLoad(() => api("/external/catalog"));
   const natives = list.filter((a) => !a.external);
-  const [f, set] = useState({ pick: "", id: "", name: "", cwd: "", cmd: "", env: "", how: "acp" });
+  const [f, set] = useState({ pick: "", id: "", name: "", cwd: "", cmd: "", env: "", how: "acp", wsl: "" });
   const [who, setWho] = useState<string[]>(natives.map((a) => a.id));
   const agents: any[] = cat?.agents ?? [];
   const cur = agents.find((a) => a.id === f.pick);
@@ -45,11 +53,11 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
   };
   const create = async () => {
     const [command, ...args] = splitArgs(f.cmd);
-    const r = await api("/external", { body: { id: f.id, name: f.name || f.id, cwd: f.cwd, env: parseEnv(f.env), delegates: who, ...(f.pick === CUSTOM ? { command, args, terminal: f.how === "terminal" } : { registry_id: f.pick }) } });
+    const r = await api("/external", { body: { id: f.id, name: f.name || f.id, cwd: f.cwd, wsl: f.wsl, env: parseEnv(f.env), delegates: who, ...(f.pick === CUSTOM ? { command, args, terminal: f.how === "terminal" } : { registry_id: f.pick }) } });
     toast("已添加，正在连接");
     done(r.id);
   };
-  const how = cur && (cur.launch.npx && cat.node ? `用 npx 启动（${cur.launch.npx.package}）` : cur.launch.uvx && cat.uv ? `用 uvx 启动（${cur.launch.uvx.package}）`
+  const how = cur && (f.wsl ? (cur.launch.npx ? "用 WSL 里的 npx 启动" : cur.launch.uvx ? "用 WSL 里的 uvx 启动" : cur.launch.linux ? "第一次用时下载它的程序" : "它没有能在 WSL 里跑的版本") : cur.launch.npx && cat.node ? `用 npx 启动（${cur.launch.npx.package}）` : cur.launch.uvx && cat.uv ? `用 uvx 启动（${cur.launch.uvx.package}）`
     : cur.launch.binary ? "第一次用时下载它的程序" : cur.launch.npx ? "要先装 Node.js（nodejs.org），装好重启 Kagura" : "要先装 uv（docs.astral.sh/uv），装好重启 Kagura");
   return (
     <Card title="添加外部 agent" actions={<Btn kind="ghost" onClick={() => done()}>取消</Btn>}>
@@ -58,7 +66,8 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
         <Field label="哪一个" hint={cur ? <>{cur.description} · {how}</> : "来自 ACP 官方注册表"}><Select value={f.pick} onChange={choose} options={[["", cat ? "选择…" : "读取中…"], ...agents.map((a) => [a.id, a.name] as [string, string]), [CUSTOM, "其它（自己填命令）"]]} /></Field>
         {f.pick === CUSTOM && <Field label="启动命令" hint={f.how === "acp" ? "它要支持 ACP（Agent Client Protocol）" : ""}><Input value={f.cmd} placeholder={f.how === "acp" ? "例如 my-agent --acp" : "例如 my-agent"} onInput={(v) => set({ ...f, cmd: v })} /></Field>}
         {f.pick === CUSTOM && <Field label="怎么接" hint={f.how === "terminal" ? "不支持 ACP 的用这个：在这里显示它的终端，你自己操作；不能派活、不能在聊天里用" : ""}><Select value={f.how} onChange={(v) => set({ ...f, how: v })} options={[["acp", "ACP"], ["terminal", "终端"]]} /></Field>}
-        <Field label="项目目录" hint="它在这个目录里干活。一个项目加一个"><Input value={f.cwd} placeholder="D:\code\myapp" onInput={(v) => set({ ...f, cwd: v })} /></Field>
+        <WhereField value={f.wsl} list={cat?.wsl} onChange={(v) => set({ ...f, wsl: v })} />
+        <Field label="项目目录" hint="它在这个目录里干活。一个项目加一个"><Input value={f.cwd} placeholder={f.wsl ? "~/myapp 或 D:\\code\\myapp" : "D:\\code\\myapp"} onInput={(v) => set({ ...f, cwd: v })} /></Field>
         <Field label="名字"><Input value={f.name} onInput={(v) => set({ ...f, name: v })} /></Field>
         <Field label="id" hint="字母、数字、_-"><Input value={f.id} onInput={(v) => set({ ...f, id: v })} /></Field>
         {!(f.pick === CUSTOM && f.how === "terminal") && <Field label="谁可以派活给它"><div class="chips">{natives.map((a) => <a class={who.includes(a.id) ? "on" : ""} onClick={() => setWho(who.includes(a.id) ? who.filter((x) => x !== a.id) : [...who, a.id])}>{a.name}</a>)}</div></Field>}
@@ -78,8 +87,9 @@ export function ExternalTab(p: { a: any; save: (p: any) => Promise<void> }) {
 function TerminalTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   const x = a.external;
   const [list, reload] = useLoad(() => api<any[]>(`/terminals?agent=${enc(a.id)}`), [a.id]);
+  const [distros] = useLoad(() => api<string[]>("/external-wsl"));
   const [cur, setCur] = useState("");
-  const [f, set] = useState({ name: a.name, cwd: x.cwd, env: envText(x.env), cmd: joinArgs([x.command, ...x.args]) });
+  const [f, set] = useState({ name: a.name, cwd: x.cwd, wsl: x.wsl ?? "", env: envText(x.env), cmd: joinArgs([x.command, ...x.args]) });
   const id = list?.some((t) => t.id === cur) ? cur : list?.at(-1)?.id ?? "";
   const start = async () => { try { const t = await api(`/external/${enc(a.id)}/terminal`, { body: {} }); setCur(t.id); await reload(); } catch (e) { toastErr(e); } };
   return <>
@@ -91,11 +101,12 @@ function TerminalTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
     <Card title="设置">
       <div class="form">
         <Field label="名字"><Input value={f.name} onInput={(v) => set({ ...f, name: v })} /></Field>
+        <WhereField value={f.wsl} list={distros} onChange={(v) => set({ ...f, wsl: v })} />
         <Field label="项目目录"><Input value={f.cwd} onInput={(v) => set({ ...f, cwd: v })} /></Field>
         <Field label="启动命令"><Input value={f.cmd} onInput={(v) => set({ ...f, cmd: v })} /></Field>
         <Field label="环境变量" wide hint="每行一个 名字=值"><TextArea rows={3} mono value={f.env} onInput={(v) => set({ ...f, env: v })} /></Field>
       </div>
-      <Btn kind="primary" onClick={() => { const [command = "", ...args] = splitArgs(f.cmd); return save({ name: f.name, external: { cwd: f.cwd, env: parseEnv(f.env), command, args } }); }}>保存</Btn>
+      <Btn kind="primary" onClick={() => { const [command = "", ...args] = splitArgs(f.cmd); return save({ name: f.name, external: { cwd: f.cwd, wsl: f.wsl, env: parseEnv(f.env), command, args } }); }}>保存</Btn>
     </Card>
   </>;
 }
@@ -103,10 +114,11 @@ function TerminalTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
 function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   const [usage, reloadUsage] = useLoad(async () => (await api<any[]>("/external-usage")).find((u) => u.id === a.id), [a.id]);
   const [term, setTerm] = useState("");
+  const [distros] = useLoad(() => api<string[]>("/external-wsl"));
   const x = a.external;
   const [st, reload] = useLoad(() => api(`/external/${enc(a.id)}/status`), [a.id]);
   useInterval(reload, 3000);
-  const [f, set] = useState({ name: a.name, cwd: x.cwd, env: envText(x.env), cmd: joinArgs([x.command, ...x.args].filter(Boolean)), mode: x.mode, auto: x.auto, account: x.account, options: { ...x.options } as Record<string, string> });
+  const [f, set] = useState({ name: a.name, cwd: x.cwd, wsl: x.wsl ?? "", env: envText(x.env), cmd: joinArgs([x.command, ...x.args].filter(Boolean)), mode: x.mode, auto: x.auto, account: x.account, options: { ...x.options } as Record<string, string> });
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const run = async (what: string, fn: () => Promise<any>) => {
@@ -119,15 +131,15 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   useEffect(() => { if (st && st.state === "stopped" && !st.modes.length && !busy) void test(); }, [!!st]);
   const saveAll = () => {
     const [command = "", ...args] = splitArgs(f.cmd);
-    return save({ name: f.name, external: { cwd: f.cwd, env: parseEnv(f.env), mode: f.mode, auto: f.auto, account: f.account, options: f.options, ...(x.registry_id ? {} : { command, args }) } });
+    return save({ name: f.name, external: { cwd: f.cwd, wsl: f.wsl, env: parseEnv(f.env), mode: f.mode, auto: f.auto, account: f.account, options: f.options, ...(x.registry_id ? {} : { command, args }) } });
   };
   const ask = st?.modes.find((m: any) => m.value === st.askMode);
   return <>
     <Card title="连接" actions={<>
       <Btn small onClick={test} disabled={!!busy}>{busy === "test" ? "连接中…" : "测试连接"}</Btn>
       {x.registry_id && <Btn small disabled={!!busy} onClick={() => run("update", async () => { const r = await api(`/external/${enc(a.id)}/update`, { body: {} }); toast(r.changed ? `已换到 ${r.version}` : "已经是最新的"); })}>检查更新</Btn>}
-      {st?.state === "running" && <Btn small disabled={!!busy} onClick={() => run("stop", () => api(`/external/${enc(a.id)}/stop`, { body: {} }))}>停止进程</Btn>}</>}>
-      <div>{STATE[st?.state ?? "stopped"]}{st?.title ? ` · ${st.title} ${st.version}` : x.version ? ` · ${x.version}` : ""}{st?.sessions ? ` · ${st.sessions} 个会话` : ""}</div>
+      {(st?.state === "running" || st?.state === "starting") && <Btn small disabled={!!busy && st.state === "running"} onClick={() => run("stop", () => api(`/external/${enc(a.id)}/stop`, { body: {} }))}>停止进程</Btn>}</>}>
+      <div>{st?.state === "starting" && st.stage ? st.stage : STATE[st?.state ?? "stopped"]}{st?.title ? ` · ${st.title} ${st.version}` : x.version ? ` · ${x.version}` : ""}{st?.sessions ? ` · ${st.sessions} 个会话` : ""}</div>
       <Err msg={err || st?.error || ""} />
       {st && st.state === "running" && !st.needLogin && (st.modes.length || st.settings.length) && !st.askMode ? <div class="errbox">它没有「每次都问」的模式：执行命令、改文件可能不会先问你。要它问，得在它自己的配置里设。</div> : null}
       {st?.needLogin && <div class="errbox">
@@ -147,6 +159,7 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
     <Card title="设置">
       <div class="form">
         <Field label="名字"><Input value={f.name} onInput={(v) => set({ ...f, name: v })} /></Field>
+        <WhereField value={f.wsl} list={distros} onChange={(v) => set({ ...f, wsl: v })} />
         <Field label="项目目录" hint="它从这里开始干活；能不能碰外面的文件由它自己的权限管"><Input value={f.cwd} onInput={(v) => set({ ...f, cwd: v })} /></Field>
         {!x.registry_id && <Field label="启动命令"><Input value={f.cmd} onInput={(v) => set({ ...f, cmd: v })} /></Field>}
         {st?.modes.length ? <Field label="权限模式" hint={st.modes.find((m: any) => m.value === (f.mode || st.askMode))?.description || (!f.mode && !ask ? "它没有「每次都问」的模式，哪些操作会问由它自己定" : "")}>

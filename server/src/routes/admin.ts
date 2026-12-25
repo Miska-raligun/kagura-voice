@@ -213,12 +213,12 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     return json(view(a.id), 201);
   });
   get("/api/admin/agents/<id>", (req) => json(view(req.params.id)));
-  patch("/api/admin/agents/<id>", (req) => {
+  patch("/api/admin/agents/<id>", async (req) => {
     agentOr404(req.params.id);
     const { id: _ignore, ...p } = req.json() ?? {};
     if (p.external) {
       if (runtime.activeRuns().some((r) => r.agent === req.params.id)) return json({ error: "它正在干活，等做完或者先停掉再改" }, 409);
-      p.external = checkExternal(p.external, ctx.cfg.dataDir);
+      p.external = await checkExternal({ wsl: agentOr404(req.params.id).external?.wsl ?? "", ...p.external }, ctx.cfg.dataDir);
     }
     const before = agentOr404(req.params.id).workspace;
     const a = registry.update(req.params.id, p);

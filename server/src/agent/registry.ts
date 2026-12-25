@@ -132,10 +132,11 @@ function normalize(raw: any, id: string): AgentConfig {
   if (raw?.external) {
     const x = raw.external;
     const rec = (v: any): Record<string, string> => Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter(([k, y]) => k && y !== undefined && y !== null).map(([k, y]) => [k, String(y)]));
-    c.external = { registry_id: String(x.registry_id ?? ""), version: String(x.version ?? ""), launch: normLaunch(x.launch), command: String(x.command ?? "").trim(),
+    c.external = { wsl: String(x.wsl ?? "").trim(), registry_id: String(x.registry_id ?? ""), version: String(x.version ?? ""), launch: normLaunch(x.launch), command: String(x.command ?? "").trim(),
       args: (Array.isArray(x.args) ? x.args : []).map(String), env: rec(x.env), cwd: String(x.cwd ?? "").trim(), mode: String(x.mode ?? ""), options: rec(x.options),
       auto: ["ask", "edits", "all"].includes(x.auto) ? x.auto : "edits", account: String(x.account ?? "").trim(), terminal: !!x.terminal };
     if (c.external.account && !/^[\w-]{1,32}$/.test(c.external.account)) throw new Error("账号名只能用字母、数字、_-");
+    if (c.external.wsl && !/^[^\\/"'\s-][^\\/"']{0,63}$/.test(c.external.wsl)) throw new Error("WSL 发行版的名字不对");
     if (!c.external.command && !Object.keys(c.external.launch).length) throw new Error("外部 agent 要有启动命令");
     c.heartbeat = { ...c.heartbeat, enabled: false };
     c.device_role = "";

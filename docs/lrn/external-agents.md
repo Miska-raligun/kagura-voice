@@ -15,12 +15,28 @@
 - **批准请求**：内容用 `approvalDetail`（完整命令 / 改动），不能只显示对方起的标题。30 分钟没人答按拒绝；等批准的时间不算超时；叫停这一轮时一起撤掉。
   聊天里回「批准」要在排队之前截住（`channels/manager.ts`）——那一轮正占着会话，进了队列就死等；而且只认问过的那个聊天。
 - **超时按「有没有动静」算**：没用工具 10 分钟、用着工具 30 分钟、总共 2 小时。叫停先 `session/cancel`，5 秒不理才关进程（还有别的会话在用就只丢这个会话）。
+- **第一次用先单独下载、再启动**（2026-12，主人的 Claude Code「一直正在启动」）：npx 边下边启动时一点动静都没有，Claude Code 解开 300 多 MB，
+  5 分钟没下完就被启动时限关掉、下次从头再来。现在 `download()` 先跑 `npx -y -p <包> node --version`（和正式启动是同一份 npx 缓存），30 分钟时限，进度写进 `info.stage`；
+  下载过的记在 `external_agents/ready.json`，启动失败就划掉。下载、启动中也要能停（`starting`）：改设置会停掉重来，不停的话旧设置的进程会后来居上。
 - **进程启动不挂在某一轮的取消上**：几个会话可能一起等它启动（第一次 npx 下载要一会儿），叫停的那一轮自己不等就行。
 - **接回会话**：`sessions.ext` 存 ACP 会话 id 和目录，进程重启后 resume → load → 新开；load 会把历史重放一遍，那时还没挂 sink，不会混进这一轮。接不上要在会话里说一声。
 - **它不占并发名额、不压缩、看门狗不管**：一轮可能一两个小时，占名额会把自己的 agent 饿死。
 - **派活用 `external_task`**（和 `sessions_spawn` 共用 `spawnSub`），一律后台；`sessions_send` / `sessions_spawn` 指向外部的会被拒并提示换工具。
 - **注册表坑**：Windows 上有的 `cmd` 混用正反斜杠；有的包是裸文件；有的没给 sha256（给了就必须对）。只收 https，解压路径不许跳出目录。
 - **密钥**：`external.env` 导出时不勾密钥就清空（`backup.ts` 的 `stripFile`）。`external_agents/` 是可重新下载的程序，不进备份。
+
+## 在 WSL 里跑（Windows 版，`wsl.ts`，`external.wsl` = 发行版名）
+
+- Windows 版默认起的是 Windows 上的那份，和 WSL 里的登录、配置不通。选了发行版才经 `wsl.exe` 起。
+- **Kagura 存的、用的一律是 Windows 认得的路径**（`D:\…`、`\\wsl.localhost\…`），只在交给 WSL 里的程序时 `toWsl`，它给回来的 `toHost`。盘符按默认的 `/mnt/<盘>` 算。
+- **启动命令放环境变量（WSLENV）里带过去**，命令行固定：不用管 wsl.exe 和各种 shell 的转义，密钥也不上命令行。
+  要过主人的登录 + 交互 shell（`-lic`）：nvm 写在 `.bashrc` 里，非交互的不会加载。然后查 npx 是不是 `/mnt/…` 的——WSL 里没装 Node 时找到的是 Windows 那个。
+- **代理不带过去**：WSL 里的 127.0.0.1 多半不是 Windows 的。
+- **先 `wslHome` 再碰 `\\wsl.localhost`**：没开着的发行版要几秒才起来，同步的 `fs` 会把整个服务端卡住。
+- **git 看项目在哪**：项目在 WSL 里的用 WSL 里的 git（`gitSpawn`），副本放那边的 `~/kagura-worktrees`；Windows 的 git 碰那边会报目录所有者不对，换行、可执行位、符号链接也不对。
+  项目在 Windows 盘上的用 Windows 的 git，副本里的 `.git` 改成相对路径两边才都认得，所以副本要和项目同一个盘。
+- **「改的文件在不在副本里」在 WSL 里解析**（`insideWsl`）：那边的符号链接 Windows 当成普通文件夹，在这边解析会放过指到外面的。
+- 没在真的 Windows + WSL 上试过：测试用的是假的 `wsl.exe`（`test/wsl.test.ts`）。
 
 ## 外部任务（git worktree，`works.ts` / `git.ts`）
 

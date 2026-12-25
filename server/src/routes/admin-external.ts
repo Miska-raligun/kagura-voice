@@ -6,6 +6,7 @@ import type { AgentInfo } from "../agent/registry.ts";
 import { validateCwd } from "../agent/external/host.ts";
 import { open, workKey, type Work } from "../agent/external/works.ts";
 import { currentBranch } from "../agent/external/git.ts";
+import { hostCwd, listDistros } from "../agent/external/wsl.ts";
 import { which } from "../agent/external/catalog.ts";
 import type { Approvals, Decision } from "../agent/external/approvals.ts";
 import { isLocal } from "./admin.ts";
@@ -20,10 +21,11 @@ export function answerApproval(ap: Approvals, id: string, body: any): Res {
 }
 
 /** 新建 / 修改时填的那几项，检查过再存 */
-export function checkExternal(x: any, dataDir: string): any {
+export async function checkExternal(x: any, dataDir: string): Promise<any> {
   const out = { ...x };
+  if (out.wsl && !(await listDistros()).includes(out.wsl)) throw new Error(`这台电脑的 WSL 里没有 ${out.wsl}`);
   if (out.auto !== undefined && !["ask", "edits", "all"].includes(out.auto)) throw new Error("权限选项不对");
-  if (out.cwd !== undefined) out.cwd = validateCwd(out.cwd, dataDir);
+  if (out.cwd !== undefined) out.cwd = validateCwd(out.wsl ? await hostCwd(out.cwd, out.wsl) : out.cwd, dataDir);
   if (out.command !== undefined) out.command = String(out.command).trim();
   delete out.launch; delete out.version;         // 启动方式只从注册表抄，不收页面传来的
   return out;
@@ -44,13 +46,14 @@ export function registerAdminExternal(r: Router, sys: AgentSystem, dataDir: stri
 
   r.add("GET", "/api/admin/external/catalog", guard(async (req) => {
     const c = await external.catalog.list(req.query.get("refresh") === "1");
-    return json({ ...c, node: !!which("npx"), uv: !!which("uvx") });
+    return json({ ...c, node: !!which("npx"), uv: !!which("uvx"), wsl: await listDistros() });
   }));
+  r.add("GET", "/api/admin/external-wsl", guard(async () => json(await listDistros())));
 
   /** { id, name, registry_id | command + args, cwd, env, delegates: 哪些自己的 agent 可以派活给它 } */
   r.add("POST", "/api/admin/external", guard(async (req) => {
     const d = req.json() ?? {};
-    const x = checkExternal({ cwd: d.cwd ?? "", env: d.env, command: d.command ?? "", args: d.args, terminal: !!d.terminal && !d.registry_id }, dataDir);
+    const x = await checkExternal({ wsl: String(d.wsl ?? ""), cwd: d.cwd ?? "", env: d.env, command: d.command ?? "", args: d.args, terminal: !!d.terminal && !d.registry_id }, dataDir);
     if (d.registry_id) {
       const e = (await external.catalog.list()).agents.find((a) => a.id === d.registry_id);
       if (!e) throw new Error(`注册表里没有 ${d.registry_id}`);

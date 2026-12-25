@@ -9,9 +9,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AcpConnection, AcpError, AUTH_REQUIRED, PROTOCOL_VERSION } from "./acp.ts";
+import spawn from "cross-spawn";
+import { killTree } from "../tools/exec.ts";
+import { insideWsl, toWsl, wslCommand, wslHome } from "./wsl.ts";
+import { type SpawnSpec, AcpConnection, AcpError, AUTH_REQUIRED, PROTOCOL_VERSION } from "./acp.ts";
 import type { Approvals } from "./approvals.ts";
-import type { Catalog, Launch } from "./catalog.ts";
+import type { Catalog, Launch, Resolved } from "./catalog.ts";
 import { TurnSink, approvalDetail, KIND, type SinkEvents } from "./messages.ts";
 import { health } from "../health.ts";
 
@@ -24,7 +27,9 @@ export interface ExternalConfig {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** 项目目录（绝对路径） */
+  /** 在哪个 WSL 发行版里跑（只有 Windows 版有用）；空 = 就在这台电脑上跑 */
+  wsl: string;
+  /** 项目目录（绝对路径；WSL 里的写成 \\\\wsl.localhost\\<发行版>\\…） */
   cwd: string;
   /** 权限模式；空 = 自动选「每次都问」的那个 */
   mode: string;
@@ -57,7 +62,7 @@ export interface Setting { id: string; name: string; category: string; current: 
 export interface AuthMethod { id: string; name: string; description: string; type: string; args?: string[]; env?: Record<string, string> }
 export interface QuotaPool { poolId: string; label?: string; url?: string; state?: string; meters: { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; resetsAt?: string; status?: string }[] }
 export interface ExternalInfo {
-  state: "stopped" | "starting" | "running" | "error"; error: string; title: string; version: string;
+  state: "stopped" | "starting" | "running" | "error"; error: string; /** 启动到哪一步了 */ stage: string; title: string; version: string;
   auth: AuthMethod[]; needLogin: boolean;
   modes: Choice[]; mode: string;
   /** 默认用的「每次都问」模式；空 = 它没有这样的模式，问不问由它自己定 */
@@ -73,6 +78,8 @@ export const LIMITS = {
   toolMs: 30 * 60_000,
   /** 一轮总时长；等主人批准的时间不算 */
   maxMs: 2 * 3600_000,
+  /** 第一次用时下载它的程序（Claude Code 解开有 300 多 MB） */
+  downloadMs: 30 * 60_000,
   initMs: 5 * 60_000, loginMs: 5 * 60_000, cancelMs: 5000, tickMs: 1000,
 };
 const IDLE_KILL_MS = 30 * 60_000;
@@ -110,10 +117,14 @@ export function readSettings(res: any): { modes: Choice[]; mode: string; modeOpt
 }
 export const askModeOf = (modes: Choice[]) => ASK_MODES.find((m) => modes.some((x) => x.value === m)) ?? "";
 
+/** 这个操作只改文件的话，改哪些；还带别的（执行命令）或者没说清楚返回空 */
+export function editPaths(tool: { kind: string; rawInput: any; content: any[]; locations: any[] }): string[] {
+  if (!["edit", "delete", "move"].includes(tool.kind) || tool.rawInput?.command || tool.rawInput?.cmd) return [];
+  return [...tool.locations.map((l) => l?.path), ...tool.content.filter((c) => c?.type === "diff").map((c) => c.path)].filter((p) => typeof p === "string" && p);
+}
 /** 改的文件是不是都在 root 里面（跟着符号链接看真实位置；.git 不算，改钩子能执行命令） */
 export function editsInside(tool: { kind: string; rawInput: any; content: any[]; locations: any[] }, root: string): boolean {
-  if (!["edit", "delete", "move"].includes(tool.kind) || tool.rawInput?.command || tool.rawInput?.cmd) return false;
-  const paths = [...tool.locations.map((l) => l?.path), ...tool.content.filter((c) => c?.type === "diff").map((c) => c.path)].filter((p) => typeof p === "string" && p);
+  const paths = editPaths(tool);
   if (!paths.length) return false;
   let home: string;
   try { home = fs.realpathSync(root); } catch { return false; }
@@ -136,6 +147,8 @@ export function editsInside(tool: { kind: string; rawInput: any; content: any[];
 export class ExternalAgents {
   private procs = new Map<string, Promise<Proc>>();
   private live = new Map<string, Proc>();
+  /** 正在下载 / 启动的：停止、改设置时要能停下来 */
+  private starting = new Map<string, AbortController>();
   private infos = new Map<string, ExternalInfo>();
   private reaper: ReturnType<typeof setInterval>;
   /** 会话 → 工作目录和权限（外部任务、待办各有各的），不给就是项目目录、都问 */
@@ -149,13 +162,17 @@ export class ExternalAgents {
   }
 
   info(id: string): ExternalInfo {
-    const i = this.infos.get(id) ?? { state: "stopped", error: "", title: "", version: "", auth: [], needLogin: false, modes: [], mode: "", askMode: "", settings: [], sessions: 0, quota: null };
+    const i = this.infos.get(id) ?? { state: "stopped", error: "", stage: "", title: "", version: "", auth: [], needLogin: false, modes: [], mode: "", askMode: "", settings: [], sessions: 0, quota: null };
     return { ...i, sessions: this.live.get(id)?.sessions.size ?? 0 };
   }
   private set(id: string, p: Partial<ExternalInfo>) { this.infos.set(id, { ...this.info(id), ...p }); }
 
-  stop(id: string) { this.live.get(id)?.conn.kill(); this.live.delete(id); this.procs.delete(id); }
-  stopAll() { clearInterval(this.reaper); for (const id of [...this.live.keys()]) this.stop(id); }
+  stop(id: string) {
+    const s = this.starting.get(id);
+    if (s) { this.starting.delete(id); this.procs.delete(id); this.set(id, { state: "stopped", error: "", stage: "" }); s.abort(); }
+    this.live.get(id)?.conn.kill(); this.live.delete(id); this.procs.delete(id);
+  }
+  stopAll() { clearInterval(this.reaper); for (const id of [...this.live.keys(), ...this.starting.keys()]) this.stop(id); }
 
   /** 它的环境变量：系统的 + 代理 + 账号目录 + 自己填的 */
   private accountEnv(a: Agent): Record<string, string> {
@@ -169,8 +186,42 @@ export class ExternalAgents {
   async terminalSpec(a: Agent, method?: string): Promise<{ command: string; args: string[]; env: Record<string, string>; cwd: string }> {
     const x = a.external!, m = method ? this.info(a.id).auth.find((y) => y.id === method && y.type === "terminal") : undefined;
     if (method && !m) throw new Error("没有这种登录方式");
-    const spec = x.command ? { command: x.command, args: x.args, env: {} } : await this.catalog.resolve(x.launch, () => {});
-    return { command: spec.command, args: [...spec.args, ...(m?.args ?? [])], env: this.envOf({ ...spec.env, ...this.accountEnv(a) }, { ...x.env, ...(m?.env ?? {}) }), cwd: validateCwd(x.cwd) };
+    if (x.wsl) await wslHome(x.wsl);
+    const cwd = validateCwd(x.cwd);
+    const spec: Resolved = x.command ? { command: x.command, args: x.args, env: {} } : await this.catalog.resolve(x.launch, () => {}, x.wsl);
+    return this.spawnSpec(a, { ...spec, args: [...spec.args, ...(m?.args ?? [])] }, cwd, m?.env);
+  }
+
+  /** 真正要起的进程（在 WSL 里跑的包一层） */
+  private spawnSpec(a: Agent, r: Resolved, cwd: string, more: Record<string, string> = {}): SpawnSpec {
+    const x = a.external!, extra = { ...r.env, ...this.accountEnv(a) }, own = { ...x.env, ...more };
+    if (!x.wsl) return { command: r.command, args: r.args, env: this.envOf(extra, own), cwd };
+    // 代理不带过去：WSL 里的 127.0.0.1 多半不是 Windows 的，主人在那边的 shell 里自己配过
+    for (const k of Object.values(ACCOUNT_ENV)) if (extra[k]) extra[k] = toWsl(extra[k]);
+    return wslCommand(x.wsl, cwd, r.command, r.args, { ...extra, ...own }, Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== undefined)) as any);
+  }
+
+  /** 第一次用：先把程序下载好再启动。npx 边下边启动时一点动静都没有，和卡死分不出来，还会撞上启动的时限、下次从头再来 */
+  private async download(spec: SpawnSpec, stage: (s: string) => void, signal: AbortSignal): Promise<void> {
+    const t0 = Date.now(), at = () => { const s = Math.round((Date.now() - t0) / 1000); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`; };
+    const show = () => stage(`第一次用，正在下载它的程序（${at()}，可能有几百 MB）`);
+    show();
+    const tick = setInterval(show, 1000);
+    try {
+      await new Promise<void>((ok, no) => {
+        const c = spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+        let err = "";
+        const end = (e?: Error) => { clearTimeout(timer); signal.removeEventListener("abort", stop); if (e) no(e); else ok(); };
+        const stop = () => { killTree(c.pid); end(new Error("已停止")); };
+        const timer = setTimeout(() => { killTree(c.pid); end(new Error(`${Math.round(LIMITS.downloadMs / 60000)} 分钟还没下载完，看看网络和代理`)); }, LIMITS.downloadMs);
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) return stop();
+        c.stderr!.on("data", (d) => { err = (err + d).slice(-4000); });
+        c.on("error", (e: any) => end(new Error(e.code === "ENOENT" ? `找不到命令 ${spec.command}` : e.message)));
+        c.on("close", (code) => end(code ? new Error(`下载没成功（${code}）：${err.trim().slice(-500)}`) : undefined));
+      });
+      console.log(`[external] ⬇️  程序下载好了（${at()}）`);
+    } finally { clearInterval(tick); }
   }
 
   private envOf(extra: Record<string, string>, own: Record<string, string>): Record<string, string> {
@@ -185,25 +236,34 @@ export class ExternalAgents {
   private connect(a: Agent, stage: (s: string) => void): Promise<Proc> {
     const cur = this.procs.get(a.id);
     if (cur) return cur;
-    const p = this.start(a, stage).catch((e) => {
-      if (this.procs.get(a.id) === p) this.procs.delete(a.id);
-      this.set(a.id, { state: "error", error: e.message });
+    const ac = new AbortController();
+    this.starting.set(a.id, ac);
+    const p = this.start(a, (s) => { if (!ac.signal.aborted) this.set(a.id, { stage: s }); stage(s); }, ac.signal).catch((e) => {
+      // 被停掉的不算出错；这时可能已经按新设置重新在启动了，别动它的状态
+      if (this.procs.get(a.id) === p) { this.procs.delete(a.id); this.set(a.id, { state: "error", error: e.message, stage: "" }); }
       throw e;
-    });
+    }).finally(() => { if (this.starting.get(a.id) === ac) this.starting.delete(a.id); });
     this.procs.set(a.id, p);
     return p;
   }
 
-  private async start(a: Agent, stage: (s: string) => void): Promise<Proc> {
+  private async start(a: Agent, stage: (s: string) => void, signal: AbortSignal): Promise<Proc> {
     const x = a.external!;
-    const cwd = validateCwd(x.cwd);
     this.set(a.id, { state: "starting", error: "" });
-    stage("正在启动");
-    const spec = x.command ? { command: x.command, args: x.args, env: {} } : await this.catalog.resolve(x.launch, stage);
-    stage("正在启动");
+    stage(x.wsl ? `正在启动 WSL（${x.wsl}）` : "正在启动");
+    if (x.wsl) await wslHome(x.wsl);
+    const cwd = validateCwd(x.cwd);
+    const spec: Resolved = x.command ? { command: x.command, args: x.args, env: {} } : await this.catalog.resolve(x.launch, stage, x.wsl);
+    const key = `${x.wsl}|${spec.pkg}`, fresh = !!spec.pkg && !this.catalog.isReady(key);
+    if (fresh && spec.prepare) {
+      try { await this.download(this.spawnSpec(a, { ...spec, args: spec.prepare }, cwd), stage, signal); }
+      catch (e: any) { throw new Error(`${a.name} 没启动起来：${e.message}`); }
+    }
+    if (signal.aborted) throw new Error("已停止");
+    stage(fresh && !spec.prepare ? "第一次用，正在下载并启动" : "正在启动");
     const t0 = Date.now();
     const sessions = new Map<string, Session>();
-    const conn: AcpConnection = new AcpConnection({ command: spec.command, args: spec.args, env: this.envOf({ ...spec.env, ...this.accountEnv(a) }, x.env), cwd }, {
+    const conn: AcpConnection = new AcpConnection(this.spawnSpec(a, spec, cwd), {
       notify: (method, p) => {
         if (method === "quota/status_update") { this.setQuota(a.id, p); return; }
         if (method !== "session/update") return;
@@ -227,21 +287,26 @@ export class ExternalAgents {
         if (!quiet) { console.log(`[external] ⚠️  ${a.id} ${why}${conn.stderr ? `：${conn.stderr.trim().slice(-300)}` : ""}`); health.record({ kind: "external_exit", ok: false, agent: a.id, detail: { why } }); }
       },
     });
+    const abort = () => conn.kill();
+    signal.addEventListener("abort", abort, { once: true });
     try {
       const init = await conn.request("initialize", {
         protocolVersion: PROTOCOL_VERSION, clientInfo: { name: "kagura", title: "Kagura", version: this.opts.version },
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
-      }, LIMITS.initMs);
+      }, fresh && !spec.prepare ? LIMITS.downloadMs : LIMITS.initMs);
+      if (signal.aborted) throw new Error("已停止");
+      if (spec.pkg) this.catalog.setReady(key, true);
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error(`它用的 ACP 协议版本是 ${init.protocolVersion}，这里只支持 ${PROTOCOL_VERSION}`);
       const proc: Proc = { conn, init, sessions, turns: 0, used: Date.now() };
       this.live.set(a.id, proc);
-      this.set(a.id, { state: "running", error: "", title: String(init.agentInfo?.title ?? init.agentInfo?.name ?? ""), version: String(init.agentInfo?.version ?? ""),
+      this.set(a.id, { state: "running", error: "", stage: "", title: String(init.agentInfo?.title ?? init.agentInfo?.name ?? ""), version: String(init.agentInfo?.version ?? ""),
         auth: (init.authMethods ?? []).map((m: any) => ({ id: String(m.id), name: String(m.name ?? m.id), description: String(m.description ?? ""), type: String(m.type ?? "agent"), ...(m.type === "terminal" ? { args: (Array.isArray(m.args) ? m.args : []).map(String), env: m.env && typeof m.env === "object" && !Array.isArray(m.env) ? m.env : {} } : {}) })) });
       console.log(`[external] ▶️  ${a.id} 起来了（${init.agentInfo?.name ?? spec.command} ${init.agentInfo?.version ?? ""}，${((Date.now() - t0) / 1000).toFixed(1)}s）`);
       return proc;
     } catch (e: any) {
       const tail = conn.stderr.trim().split("\n").slice(-6).join("\n").slice(-500);
       conn.kill();
+      if (spec.pkg && !signal.aborted) this.catalog.setReady(key, false);       // 也许是 npm 缓存清过了：下次先下载
       throw new Error(`${a.name} 没启动起来：${e.message}${tail ? `\n${tail}` : ""}`);
     }
   }
@@ -253,7 +318,7 @@ export class ExternalAgents {
 
   /** 开一个 / 接回一个 ACP 会话，并把权限模式和设置项调好 */
   private async open(a: Agent, p: Proc, resumeId: string, dir = a.external!.cwd): Promise<{ s: Session; resumed: boolean }> {
-    const cwd = validateCwd(dir);
+    const cwd = a.external!.wsl ? toWsl(validateCwd(dir)) : validateCwd(dir);
     const caps = p.init.agentCapabilities ?? {};
     const how = caps.sessionCapabilities?.resume ? "session/resume" : caps.loadSession ? "session/load" : "";
     let id = "", res: any = null;
@@ -371,7 +436,7 @@ export class ExternalAgents {
       const tool = sink.tool(q.toolCall ?? {});
       const options = (Array.isArray(q.options) ? q.options : []).map((o: any) => ({ id: String(o.optionId), name: String(o.name ?? o.optionId), kind: String(o.kind ?? "") }));
       const once = options.find((o: any) => o.kind === "allow_once");
-      if (once && (place.auto === "all" || (place.auto === "edits" && editsInside(tool, place.cwd)))) return { outcome: { outcome: "selected", optionId: once.id } };
+      if (once && (place.auto === "all" || (place.auto === "edits" && (a.external!.wsl ? !!editPaths(tool).length && await insideWsl(a.external!.wsl, place.cwd, editPaths(tool)) : editsInside(tool, place.cwd))))) return { outcome: { outcome: "selected", optionId: once.id } };
       if (place.quiet) {
         const what = approvalDetail(tool).replace(/\s+/g, " ").slice(0, 100);
         denied.push(what);

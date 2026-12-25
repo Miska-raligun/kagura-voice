@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { distroOf, toHost, toWsl, wslEnv } from "./wsl.ts";
 
 export interface FileStat { path: string; add: number; del: number; binary: boolean }
 export interface GitResult { code: number; out: string; err: string }
@@ -22,9 +23,22 @@ export function gitBin(): string {
   if (hit) bin = hit;                    // 没找到不记住：可能一会儿就装上了
   return hit ?? "git";
 }
+/** 实际怎么起 git。项目在 WSL 里的用 WSL 里的 git：Windows 的 git 去碰那边的文件会报「不是你的目录」，换行、可执行位、符号链接也都不对 */
+export function gitSpawn(cwd: string, args: string[], env: Record<string, string>, base: Record<string, string>) {
+  const d = distroOf(cwd), own = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env };
+  if (!d) return { file: gitBin(), args: [...SAFE, ...args], cwd, env: { ...base, ...own } };
+  const abs = (s: string) => (/^[a-zA-Z]:[\\/]/.test(s) || distroOf(s) ? toWsl(s) : s);
+  const safe = SAFE.map((s) => (s.startsWith("core.hooksPath=") ? "core.hooksPath=/nonexistent/kagura-no-hooks" : s));
+  return { file: "wsl.exe", args: ["-d", d, "--cd", toWsl(cwd), "-e", "git", ...safe, ...args.map((a, i) => (args[i - 1] === "-m" ? a : abs(a)))], cwd: os.homedir(),
+    env: wslEnv(Object.fromEntries(Object.entries(own).map(([k, v]) => [k, abs(v)])), base) };
+}
+/** git 打印出来的绝对路径 → 这边认得的 */
+const fromGit = (cwd: string, p: string) => { const d = distroOf(cwd); return path.resolve(cwd, d ? toHost(p, d) : p); };
 export function gitRaw(cwd: string, args: string[], env: Record<string, string> = {}, maxBuffer = 64 * 1024 * 1024): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    execFile(gitBin(), [...SAFE, ...args], { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env } }, (e: any, out, err) => {
+    const s = gitSpawn(cwd, args, env, process.env as Record<string, string>), wsl = s.file === "wsl.exe";
+    execFile(s.file, s.args, { cwd: s.cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: "utf8", env: s.env }, (e: any, out, err) => {
+      if (wsl && e && /execvpe/i.test(`${out}${err}`)) return reject(new Error(`WSL 的 ${distroOf(cwd)} 里没装 git，在里面装好再试`));
       if (e?.code === "ENOENT") return reject(new Error(fs.existsSync(cwd) ? "这台电脑上没装 git（git-scm.com），装好再试" : `没有这个目录：${cwd}`));
       if (e && typeof e.code !== "number") return reject(new Error(e.killed ? "git 太久没反应，停了" : `git 出错：${e.message.slice(0, 300)}`));
       resolve({ code: e ? e.code : 0, out: String(out), err: String(err) });
@@ -40,7 +54,7 @@ export async function git(cwd: string, args: string[], env?: Record<string, stri
 /** 所在的 git 仓库根目录；不是仓库返回 "" */
 export async function repoRoot(dir: string): Promise<string> {
   const r = await gitRaw(dir, ["rev-parse", "--show-toplevel"]);
-  return r.code ? "" : path.resolve(r.out.trim());
+  return r.code ? "" : fromGit(dir, r.out.trim());
 }
 /** 当前分支名；游离状态返回 "" */
 export const currentBranch = async (repo: string) => (await gitRaw(repo, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim();
@@ -55,7 +69,7 @@ async function identity(repo: string): Promise<string[]> {
 export async function snapshot(wt: string): Promise<string> {
   const idx = path.join(os.tmpdir(), `kagura-idx-${crypto.randomUUID()}`);
   try {
-    const own = path.resolve(wt, await git(wt, ["rev-parse", "--git-path", "index"]));
+    const own = fromGit(wt, await git(wt, ["rev-parse", "--git-path", "index"]));
     if (fs.existsSync(own)) {
       fs.copyFileSync(own, idx);
       // 索引的修改时间要带过去：git 靠它认出「和检出在同一秒、大小没变」的文件要比内容，时间变新了就会漏掉这种改动
@@ -113,6 +127,14 @@ export async function merge(repo: string, commit: string, message: string): Prom
 export async function addWorktree(repo: string, dir: string, branch: string, base: string) {
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   await git(repo, ["worktree", "add", "-b", branch, dir, base]);
+}
+/**
+ * 副本里的 .git 文件指回主仓库，默认写的是绝对路径（C:/…），WSL 里的 git 认不出来；改成相对的两边都认（老版本 git 也支持读）。
+ * 副本要和项目在同一个盘
+ */
+export function relativeGitLink(dir: string) {
+  const f = path.join(dir, ".git"), to = /^gitdir: (.+)$/m.exec(fs.readFileSync(f, "utf8"))?.[1].trim();
+  if (to && path.isAbsolute(to)) fs.writeFileSync(f, `gitdir: ${path.relative(dir, to).split(path.sep).join("/")}\n`);
 }
 /** 删掉工作目录和分支。dir 必须在 root 下面（免得记录坏了删错地方） */
 export async function removeWorktree(repo: string, dir: string, branch: string, root: string) {

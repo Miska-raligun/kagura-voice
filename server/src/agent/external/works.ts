@@ -13,8 +13,9 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentInfo, AgentRegistry } from "../registry.ts";
 import type { RunRequest, RunResult } from "../runtime.ts";
-import { ConflictError, addWorktree, commitAll, currentBranch, git, merge, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
+import { ConflictError, addWorktree, relativeGitLink, commitAll, currentBranch, git, merge, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
 import { validateCwd, type Place } from "./host.ts";
+import { distroOf, toHost, wslHome } from "./wsl.ts";
 
 export type RunStatus = "running" | "done" | "failed" | "stopped" | "merged" | "dropped";
 export interface WorkRun {
@@ -97,6 +98,20 @@ export class Works {
     return p;
   }
 
+  /**
+   * 副本放哪：平时是家目录下的 kagura-worktrees。项目在 WSL 里的放那边的家目录（跨过去读写很慢）；
+   * 项目在 Windows 盘上、交给 WSL 里的 agent 做的，要和项目同一个盘（见 relativeGitLink）。
+   * 给 dir = 问这个已有的副本在哪个目录下面（删之前核对用），都不在就按平时的，由删除那里拒绝
+   */
+  private async rootOf(repo: string, dir = "", wsl = false): Promise<string> {
+    const d = distroOf(repo);
+    if (d) return path.join(toHost(await wslHome(d), d), "kagura-worktrees");
+    const disk = path.parse(repo).root, near = path.join(disk, "kagura-worktrees");
+    const other = disk.toLowerCase() !== path.parse(this.root).root.toLowerCase();
+    if (dir) { const r = path.relative(near, dir); return other && r && !r.startsWith("..") && !path.isAbsolute(r) ? near : this.root; }
+    return wsl && other ? near : this.root;
+  }
+
   /** 开好 worktree，还没开始做 */
   async prepare(q: { title?: string; task: string; agents: string[]; repo?: string; origin?: string; source: Work["source"] }): Promise<Work> {
     const task = String(q.task ?? "").trim();
@@ -109,6 +124,13 @@ export class Works {
       if (a.external.terminal) throw bad(`${a.name} 是用终端方式接的，不能自动派活`);
       return a;
     });
+    // 项目在 WSL 里：先把它叫醒，再去读那边的文件
+    const where = q.repo || infos[0].external!.cwd, distro = distroOf(where);
+    if (distro) {
+      const out = infos.find((a) => a.external!.wsl.toLowerCase() !== distro.toLowerCase());
+      if (out) throw bad(`项目在 WSL 的 ${distro} 里，${out.name} 不在那里运行。到它的设置里把「在哪运行」改成 ${distro}`);
+      await wslHome(distro);
+    }
     const project = validateCwd(q.repo || infos[0].external!.cwd, this.dataDir);
     const repo = await repoRoot(project);
     if (!repo) throw bad(`${project} 不是 git 仓库，没法开单独的副本。先在里面 git init 并提交一次`);
@@ -123,16 +145,19 @@ export class Works {
       w.id = Number(this.db.prepare("INSERT INTO works(data) VALUES (?)").run("{\"runs\":[]}").lastInsertRowid);
       // 项目在仓库子目录里：realpath 之后再算，免得符号链接让相对路径跳出去
       const sub = path.relative(fs.realpathSync(repo), fs.realpathSync(project));
-      const home = path.join(this.root, `${path.basename(repo).replace(/[^\w.-]/g, "_")}-${crypto.createHash("sha1").update(repo).digest("hex").slice(0, 6)}`);
+      const inWsl = infos.some((a) => a.external!.wsl);
+      const root = await this.rootOf(repo, "", inWsl);
+      const home = path.join(root, `${path.basename(repo).replace(/[^\w.-]/g, "_")}-${crypto.createHash("sha1").update(repo).digest("hex").slice(0, 6)}`);
       try {
         for (const a of infos) {
           const dir = path.join(home, `${w.id}-${a.id}`), branch = `kagura/${w.id}-${a.id}`;
           w.runs.push({ agent: a.id, branch, dir, cwd: path.join(dir, sub), status: "stopped", result: "", error: "", started: nowS(), finished: null, files: 0, add: 0, del: 0, commit: "" });
           await addWorktree(repo, dir, branch, base);
+          if (a.external!.wsl && !distroOf(repo)) relativeGitLink(dir);
           fs.mkdirSync(path.join(dir, sub), { recursive: true });
         }
       } catch (e) {
-        for (const r of w.runs) await removeWorktree(repo, r.dir, r.branch, this.root).catch(() => {});
+        for (const r of w.runs) await removeWorktree(repo, r.dir, r.branch, root).catch(() => {});
         this.db.prepare("DELETE FROM works WHERE id = ?").run(w.id);
         throw e;
       }
@@ -242,7 +267,7 @@ export class Works {
       this.patchRun(id, agent, { status: "merged", commit: done, files: (await stat(w.repo, `${done}^1`, done)).length });
       console.log(`[works] ✅ #${id} ${agent} 合并进 ${cur}（${done.slice(0, 8)}）`);
       let note = "";
-      await removeWorktree(w.repo, r.dir, r.branch, this.root).catch((e) => { note = `\n${e.message}`; });
+      await removeWorktree(w.repo, r.dir, r.branch, await this.rootOf(w.repo, r.dir)).catch((e) => { note = `\n${e.message}`; });
       return { text: `合并进 ${cur} 了（${done.slice(0, 8)}，没有推送）${note}` };
     });
   }
@@ -253,8 +278,8 @@ export class Works {
       if (fs.existsSync(r.dir)) {
         const c = await commitAll(r.dir, `${w.title}（丢弃前的样子）`);
         if (c !== w.base) commit = c;
-        await removeWorktree(w.repo, r.dir, r.branch, this.root);
-      } else if (fs.existsSync(w.repo)) await removeWorktree(w.repo, r.dir, r.branch, this.root);      // 副本被手动删了：分支还在
+        await removeWorktree(w.repo, r.dir, r.branch, await this.rootOf(w.repo, r.dir));
+      } else if (fs.existsSync(w.repo)) await removeWorktree(w.repo, r.dir, r.branch, await this.rootOf(w.repo, r.dir));      // 副本被手动删了：分支还在
       this.patchRun(id, agent, { status: "dropped", commit });
       console.log(`[works] 🗑️  #${id} ${agent} 丢弃了${commit ? `（改动存在 ${commit.slice(0, 12)}）` : ""}`);
       return { text: `丢弃了${commit ? `。反悔的话在项目里执行 git branch 找回来 ${commit.slice(0, 12)}（git 过一阵会清掉）` : ""}` };

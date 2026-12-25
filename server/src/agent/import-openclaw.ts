@@ -7,6 +7,8 @@
 //   sessionTarget: "main" | "isolated"；agentId
 import fs from "node:fs";
 import path from "node:path";
+import { parseWslList } from "../util/platform.ts";
+export { parseWslList };
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -321,13 +323,6 @@ export function findOpenClawDirs(configured: string, home: string, wslDistros: (
     }
   }
   return out;
-}
-
-/** wsl.exe -l -q 的输出是 UTF-16LE，还可能带 BOM 和空行 */
-export function parseWslList(buf: Buffer): string[] {
-  const utf16 = buf.length > 1 && (buf[1] === 0 || (buf[0] === 0xff && buf[1] === 0xfe));
-  const text = utf16 ? buf.toString("utf16le") : buf.toString("utf8");
-  return text.replace(/^\uFEFF/, "").split(/\r?\n/).map((s) => s.replace(/\0/g, "").trim()).filter(Boolean);
 }
 
 function listWslDistros(): string[] {

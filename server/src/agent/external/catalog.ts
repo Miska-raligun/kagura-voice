@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { toWsl } from "./wsl.ts";
 import { unzip } from "../../util/zip.ts";
 
 export const REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -17,7 +18,8 @@ const DOWNLOAD_MS = 20 * 60_000;
 export interface PkgLaunch { package: string; args?: string[]; env?: Record<string, string> }
 export interface BinLaunch { archive: string; cmd: string; args?: string[]; env?: Record<string, string>; sha256?: string }
 /** 这台电脑上能用的启动方式（从注册表抄来的，binary 只留本平台那份） */
-export interface Launch { npx?: PkgLaunch; uvx?: PkgLaunch; binary?: BinLaunch }
+export interface Launch { npx?: PkgLaunch; uvx?: PkgLaunch; binary?: BinLaunch; /** Windows 上：放到 WSL 里跑时用的 Linux 版 */ linux?: BinLaunch }
+export interface Resolved { command: string; args: string[]; env: Record<string, string>; /** 先跑这个把程序下载好（npx） */ prepare?: string[]; /** 第一次用要下载的包 */ pkg?: string }
 export interface CatalogEntry { id: string; name: string; version: string; description: string; website: string; launch: Launch; popular: boolean }
 
 /** 排在前面的（用的人多）；其余按名字排 */
@@ -41,8 +43,10 @@ const envOf = (v: any): Record<string, string> => (v && typeof v === "object" ? 
 export function normLaunch(d: any): Launch {
   const out: Launch = {};
   for (const k of ["npx", "uvx"] as const) if (d?.[k]?.package) out[k] = { package: String(d[k].package), args: strs(d[k].args), env: envOf(d[k].env) };
-  const b = d?.binary;
-  if (b?.archive && b?.cmd) out.binary = { archive: String(b.archive), cmd: String(b.cmd), args: strs(b.args), env: envOf(b.env), ...(b.sha256 ? { sha256: String(b.sha256).toLowerCase() } : {}) };
+  for (const k of ["binary", "linux"] as const) {
+    const b = d?.[k];
+    if (b?.archive && b?.cmd) out[k] = { archive: String(b.archive), cmd: String(b.cmd), args: strs(b.args), env: envOf(b.env), ...(b.sha256 ? { sha256: String(b.sha256).toLowerCase() } : {}) };
+  }
   return out;
 }
 
@@ -53,6 +57,7 @@ export function parseRegistry(raw: any, platform = platformKey()): CatalogEntry[
     const d = a.distribution ?? {};
     const launch = normLaunch({ npx: d.npx, uvx: d.uvx, binary: d.binary?.[platform] });
     if (!Object.keys(launch).length) continue;       // 没有这个平台的版本
+    if (platform.startsWith("windows-")) Object.assign(launch, normLaunch({ linux: d.binary?.[platform.replace("windows", "linux")] }));
     out.push({ id: a.id, name: String(a.name ?? a.id), version: String(a.version ?? ""), description: String(a.description ?? ""),
       website: String(a.website ?? a.repository ?? ""), launch, popular: POPULAR.includes(a.id) });
   }
@@ -102,13 +107,29 @@ export class Catalog {
    * 启动方式 → 真正要跑的命令。有 Node 就用 npx（装得小、npm 国内镜像好找），没有就下载可执行文件。
    * env 是注册表要求带的环境变量
    */
-  async resolve(launch: Launch, stage: (s: string) => void): Promise<{ command: string; args: string[]; env: Record<string, string> }> {
-    if (launch.npx && which("npx")) return { command: "npx", args: ["-y", launch.npx.package, ...(launch.npx.args ?? [])], env: launch.npx.env ?? {} };
-    if (launch.uvx && which("uvx")) return { command: "uvx", args: [launch.uvx.package, ...(launch.uvx.args ?? [])], env: launch.uvx.env ?? {} };
+  async resolve(launch: Launch, stage: (s: string) => void, wsl = ""): Promise<Resolved> {
+    // WSL 里装没装 npx 从这边看不出来，启动时在那边查（wsl.ts）
+    if (launch.npx && (wsl || which("npx"))) return { command: "npx", args: ["-y", launch.npx.package, ...(launch.npx.args ?? [])], env: launch.npx.env ?? {}, pkg: launch.npx.package, prepare: ["-y", "-p", launch.npx.package, "node", "--version"] };
+    if (launch.uvx && (wsl || which("uvx"))) return { command: "uvx", args: [launch.uvx.package, ...(launch.uvx.args ?? [])], env: launch.uvx.env ?? {}, pkg: launch.uvx.package };
+    if (wsl) {
+      if (!launch.linux) throw new Error("它没有能在 WSL 里跑的版本（刚从 Windows 改过来的，点一下「更新」再试）");
+      return { command: toWsl(await this.install(launch.linux, stage)), args: launch.linux.args ?? [], env: launch.linux.env ?? {} };
+    }
     if (launch.binary) return { command: await this.install(launch.binary, stage), args: launch.binary.args ?? [], env: launch.binary.env ?? {} };
     if (launch.npx) throw new Error("这台电脑没装 Node.js（要用它的 npx 来启动）：到 nodejs.org 装好、重启 Kagura 再试");
     if (launch.uvx) throw new Error("这台电脑没装 uv（要用它的 uvx 来启动）：到 docs.astral.sh/uv 装好、重启 Kagura 再试");
     throw new Error("没有可用的启动方式");
+  }
+
+  // 哪些 npx / uvx 的包下载过了：没下载过的启动前单独下载，不算在启动的时限里
+  private get readyFile() { return path.join(this.dir, "ready.json"); }
+  private readyList(): string[] { try { const v = JSON.parse(fs.readFileSync(this.readyFile, "utf8")); return Array.isArray(v) ? v : []; } catch { return []; } }
+  isReady(key: string) { return this.readyList().includes(key); }
+  setReady(key: string, on: boolean) {
+    const l = this.readyList();
+    if (l.includes(key) === on) return;
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.writeFileSync(this.readyFile, JSON.stringify(on ? [...l, key].slice(-50) : l.filter((k) => k !== key)));
   }
 
   /** 下载并解开可执行文件，返回它的路径；装过就直接用。同一份同时只装一次 */

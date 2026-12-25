@@ -22,3 +22,10 @@ export function toLinuxPath(winPath: string, uncRoot: string, linuxRoot: string)
   if (!norm(winPath).startsWith(norm(uncRoot))) return winPath;
   return path.posix.join(linuxRoot, winPath.slice(uncRoot.length).replace(/\\/g, "/"));
 }
+
+/** wsl.exe -l -q 的输出是 UTF-16LE，还可能带 BOM 和空行 */
+export function parseWslList(buf: Buffer): string[] {
+  const utf16 = buf.length > 1 && (buf[1] === 0 || (buf[0] === 0xff && buf[1] === 0xfe));
+  const text = utf16 ? buf.toString("utf16le") : buf.toString("utf8");
+  return text.replace(/^\uFEFF/, "").split(/\r?\n/).map((s) => s.replace(/\0/g, "").trim()).filter(Boolean);
+}
