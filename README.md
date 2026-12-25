@@ -10,6 +10,8 @@
 
 ![管理界面](docs/screenshots/kagura-admin.jpg)
 
+![演示：网页发消息，设备端语音回复](docs/screenshots/kagura-demo.gif)
+
 一个中文 AI 伙伴：电脑上的服务端负责思考、记事、按时提醒；你可以在网页、手机、飞书 / QQ 上和她聊天、说话。
 有 M5Stack CoreS3 的话，她还能住在桌上的小设备里听、说、看、被摸——硬件是可选的，没有也能用。
 

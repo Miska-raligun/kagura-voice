@@ -6,6 +6,8 @@
 
 ![Admin UI](docs/screenshots/kagura-admin.jpg)
 
+![Demo: send a message on the web, hear the reply on the device](docs/screenshots/kagura-demo.gif)
+
 A Chinese AI companion that runs on your own computer: the server thinks, remembers, and reminds; you chat with her on the web, your phone, Feishu, or QQ. With an M5Stack CoreS3, she can also live in a desktop device that listens, speaks, sees, and reacts to touch — hardware is optional.
 
 - **Install and go**: Windows / Linux installer, one program with everything included (no Python, Node, or MQTT broker to set up)
