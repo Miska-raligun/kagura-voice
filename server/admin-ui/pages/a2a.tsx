@@ -92,16 +92,17 @@ interface Node { id: string; agent: string; session: string; label: string; sub:
 /** 回放的一步：一次调用的发出（go）或回来（back） */
 interface Step { call: any; dir: "go" | "back"; t: number; from: string; to: string }
 
-/** 节点：每个 agent 一个；子任务的会话单独一个（「小澪 · 子任务」） */
-const nodeOf = (agent: string, session: string) => (session.includes(":sub:") ? `${agent}|${session}` : agent);
+/** 节点：每个 agent 一个；子任务 / 外部任务的会话单独一个（「小澪 · 子任务」），点了进那个会话而不是 main */
+const subKind = (session: string) => (session.includes(":sub:") ? "子任务" : session.includes(":work:") ? "外部任务" : "");
+const nodeOf = (agent: string, session: string) => (subKind(session) ? `${agent}|${session}` : agent);
 
 function buildGraph(calls: any[], name: (id: string) => string, W: number, H: number) {
   const order: Node[] = [];
   const add = (agent: string, session: string) => {
     const id = nodeOf(agent, session);
     if (!order.some((n) => n.id === id)) {
-      const sub = session.includes(":sub:");
-      order.push({ id, agent, session, sub, label: sub ? `${name(agent)} · 子任务` : name(agent), x: 0, y: 0 });
+      const kind = subKind(session);
+      order.push({ id, agent, session, sub: !!kind, label: kind ? `${name(agent)} · ${kind}` : name(agent), x: 0, y: 0 });
     }
     return id;
   };
