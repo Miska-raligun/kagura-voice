@@ -30,7 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { isWsl, toLinuxPath } from "./util/platform.ts";
-import { applyProxy, proxiedFetch, proxyFor, onProxyEvent } from "./util/proxy.ts";
+import { applyProxy, otherRoute, proxiedFetch, proxyFor, onProxyEvent } from "./util/proxy.ts";
 import { makeNodeFetch } from "./util/nodefetch.ts";
 import { UpdateChecker } from "./util/update.ts";
 import { SelfUpdater, installKind } from "./util/selfupdate.ts";
@@ -121,7 +121,7 @@ async function main() {
   ctx.loadTrust();
   if (cfg.updateCheck) {
     // KAGURA_RELEASES_API：CI 的在线更新冒烟用本地假发布源
-    ctx.updates = new UpdateChecker(VERSION, proxiedFetch, process.env.KAGURA_RELEASES_API || undefined);
+    ctx.updates = new UpdateChecker(VERSION, proxiedFetch, process.env.KAGURA_RELEASES_API || undefined, { other: otherRoute });
     ctx.updates.start();
     const kind = installKind();
     // 下载走 Node 自带的 http（undici 在对方断开 + 背压时会抛未捕获异常，见 util/nodefetch.ts）

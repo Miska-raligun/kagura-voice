@@ -38,6 +38,7 @@ describe("版本记录", () => {
 
   it("还没记底就先改了文件：先记底，老文件不会算成后来新建的", async () => {
     put("a.md", "1"); put("b.md", "1");
+    while (Date.now() % 1000 < 990) await new Promise((r) => setTimeout(r, 2));      // 故意跨秒：记底的时间比改动晚
     history.write(path.join(ws, "a.md"), "2", "改文件", "main");
     await history.settle(); await history.sweepAll();
     const v = await log();

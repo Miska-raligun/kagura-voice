@@ -310,6 +310,8 @@ jobs:
         with: { path: out, merge-multiple: true }
       - name: 校验和
         run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: 发布说明只放这一版的（带上全部历史的话每个版本 70KB，查更新要拉好几份，慢的网就超时）
+        run: python server/scripts/release-notes.py server/packaging/RELEASE_NOTES.md "${{ needs.meta.outputs.ver }}" > notes.md && cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
           # tag 不存在时（release-version.txt 方式）在本次提交上创建
@@ -317,5 +319,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Kagura ${{ needs.meta.outputs.ver }}
           files: out/*
-          body_path: server/packaging/RELEASE_NOTES.md
+          body_path: notes.md
           prerelease: ${{ contains(needs.meta.outputs.ver, '-') }}

@@ -567,8 +567,8 @@ export function Update() {
   const kindText: Record<string, string> = { windows: "静默安装后自动重启（需管理员确认一次）", appimage: "替换 AppImage 后自动重启", deb: "下载后给出安装命令（需管理员权限）", unsupported: "当前运行方式不支持在线更新，请从发布页下载" };
   return (
     <Card title="更新" actions={<Btn small disabled={!d.enabled || busy} onClick={async () => { try { await api("/update/check", { body: {} }); reload(); } catch (e) { toastErr(e); } }}>检查更新</Btn>}>
-      <p>当前版本 <b>{d.current}</b>{info ? (info.newer ? <> · 最新 <b>{info.latest}</b></> : <> · 已是最新</>) : null}
-        {info?.error ? <span class="muted"> · 检查失败：{info.error}</span> : null}</p>
+      <p>当前版本 <b>{d.current}</b>{info?.newer ? <> · 最新 <b>{info.latest}</b></> : info && !info.error ? <> · 已是最新</> : null}</p>
+      {info?.error && <p class="errbox">检查更新失败：{info.error}。过 15 分钟会自动再试，也可以点「检查更新」。</p>}
       {!d.enabled && <p class="muted">更新检查已关闭（update_check: false）。</p>}
       {d.fallback && <p class="errbox">更新到 {d.fallback.version} 没起来，已退回 {d.current}（{d.fallback.why}）。</p>}
       <p class="muted">{d.size?.small ? `只下载有变化的代码（${fmtMB(d.size.bytes)}），下完自动重启，不用重新安装。` : `${kindText[d.kind] ?? ""}${d.size ? ` · 要下载完整安装包（${fmtMB(d.size.bytes)}）` : ""}`}</p>

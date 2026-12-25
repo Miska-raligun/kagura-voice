@@ -208,6 +208,16 @@ export class NetRouter extends Dispatcher {
     return p;
   }
 
+  /**
+   * 刚才那条路没走通，换另一条试（查新版本用）：握手通了、实际慢得传不动的，decide 看不出来。
+   * 主人指定过怎么走的（全部走代理、两个名单）不换；代理挂着也不换。
+   */
+  other(u: URL): { name: string; dispatcher: Dispatcher } | null {
+    const host = u.hostname.toLowerCase();
+    if (this.down || this.mode === "all" || this.local(host) || hostIn(host, this.directHosts) || hostIn(host, this.proxyHosts)) return null;
+    return this.decide(u) === "proxy" ? { name: "直连", dispatcher: this.direct } : { name: "代理", dispatcher: this.proxied };
+  }
+
   status(): ProxyStatus {
     return { proxy: this.proxy, mode: this.mode, down: this.down ? { ...this.down } : null,
       routes: [...this.routes.values()].filter((r) => this.now() - r.at < ROUTE_TTL_MS).sort((a, b) => b.at - a.at).slice(0, 50) };
@@ -311,3 +321,9 @@ export function applyProxy(c: ProxyConfig | string, env: NodeJS.ProcessEnv = pro
 
 /** 联网工具用的 fetch：undici 自己的实现，一定跟着上面设的全局 dispatcher 走 */
 export const proxiedFetch = undiciFetch as unknown as typeof fetch;
+
+/** 换另一条路（直连 ↔ 代理）的 fetch；没配代理、或主人指定过怎么走时是 null */
+export function otherRoute(url: string): { name: string; fetch: typeof fetch } | null {
+  const o = router?.other(new URL(url));
+  return o ? { name: o.name, fetch: ((i: any, init: any) => undiciFetch(i, { ...init, dispatcher: o.dispatcher })) as unknown as typeof fetch } : null;
+}

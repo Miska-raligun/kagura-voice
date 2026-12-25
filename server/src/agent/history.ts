@@ -361,11 +361,13 @@ export class FileHistory {
     await Promise.all((q.root ? [q.root] : this.roots().map((r) => r.id)).filter((r) => this.exists(r)).map(async (root) => {
       if (!(await this.hasHead(root))) return;
       const raw = (await this.git(root, ["log", REF, `-n${limit}`, "--no-renames", "--name-status", "-z", "--format=%x01%H%x00%at%x00%an%x00%s%x00%b%x00", ...(q.path ? ["--", q.path] : [])])).toString("utf8");
+      let newer = Infinity;      // 同一个范围里以 git 的先后为准：记底的时间可能比紧接着那次改动晚 1 秒，照时间排会颠倒
       for (const rec of raw.split("\x01").slice(1)) {
         const [commit, at, who, why, body, ...rest] = rec.split("\0");
         const t = rest.map((x) => x.replace(/^\n+/, "")).filter(Boolean), files: Version["files"] = [];
         for (let i = 0; i + 1 < t.length; i += 2) files.push({ status: t[i][0] as any, path: t[i + 1] });
-        out.push({ root, commit, ts: Number(at), who: who === "-" ? "" : who, why, session: /^session: (.+)$/m.exec(body)?.[1] ?? "", files });
+        newer = Math.min(newer, Number(at));
+        out.push({ root, commit, ts: newer, who: who === "-" ? "" : who, why, session: /^session: (.+)$/m.exec(body)?.[1] ?? "", files });
       }
     }));
     return out.sort((a, b) => b.ts - a.ts).slice(0, limit);

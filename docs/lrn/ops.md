@@ -82,6 +82,11 @@
   - 只有起服务端才计次数，`--version`、`mcp` 这类子命令不计。`app/` 不进导出包（能重新下）。
   - 发版 CI 在 Windows 上真跑一遍小更新 + 坏版本退回。
 - **下载源先测速再挑**（`SelfUpdater.rank`）：同时向直连和各镜像要开头 256KB，从快到慢用；以前固定先直连，几 KB/s 也要干等 15 秒才换，换到的镜像也未必快。中途太慢仍会换，但只在下一个源测出来确实更快时才换。
+- **检查更新要拉得少、按没收到数据算超时**（`util/update.ts`，LRN 2026-12-25，症状「检查更新老是 The operation was aborted due to timeout」）：
+  以前拉 30 个版本，每个版本的发布说明又带着全部历史（70KB 一份），压缩后 776KB、限 15 秒收完，低于 50KB/s 必然失败。现在：
+  - 预览版拉 5 个，正式版只问 `/releases/latest`；20 秒没收到数据才放弃，换另一条路（直连 ↔ 代理，`proxy.ts` 的 `otherRoute`），再不行 15 分钟后自己重试。
+  - 发布说明只放这一版的（`scripts/release-notes.py`）；`RELEASE_NOTES.md` 照旧留全部历史。**别把整份当 `body_path`。**
+  - 不走加速镜像：安装包的校验和就是从这个接口拿的。
 - **托盘版不弹 cmd / wsl 窗口**（`util/hidewindows.ts`，LRN 2026-12-25，症状「执行一些命令总弹 cmd.exe、wsl.exe 窗口」）：托盘版没有控制台，起控制台程序不带 `windowsHide` 就会开新窗口。
   我们自己的调用和 pi-mcp 都带了，漏的是扩展 / 扩展包里直接用的 `child_process`（`exec` / `execSync` 在 Windows 上就是起 `cmd.exe`；扩展多半是 agent 自己写的，不会记得加）。所以托盘版里把 `child_process` 的入口统一包了一层，没写的当隐藏。
   - 必须是 `main.ts` 的第一个 import：有的库加载时就 `promisify(execFile)` 存下来了。`promisify` 走单独的实现，也要包。
