@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { stripRecall, stripImages, mergeContinued, truncatedMsg, plainOf, RECALL_TAG, TURN_NOTE_TAG, IMAGE_REF_RE } from "../src/agent/messages.ts";
-import { OVERFLOW_RE, repairHistory, pruneToolResults, TOOL_RESULT_MAX_CHARS } from "../src/agent/context.ts";
+import { isOverflow, repairHistory, pruneToolResults, TOOL_RESULT_MAX_CHARS } from "../src/agent/context.ts";
 import { tmpdir } from "./helpers.ts";
 
 const t = (text: string) => ({ type: "text", text });
@@ -65,8 +65,8 @@ describe("上下文修整", () => {
   });
   it("各家「上下文超长」都认得；额度、密钥、网络这类错误不能误判（会白白压掉历史）", () => {
     for (const s of ["This model's maximum context length is 8192 tokens", "prompt is too long: 210000 tokens > 200000 maximum", "context_length_exceeded",
-      "Range of input length should be [1, 30720]", "输入内容超长"]) expect(OVERFLOW_RE.test(s), s).toBe(true);
+      "Range of input length should be [1, 30720]", "输入内容超长"]) expect(isOverflow(s), s).toBe(true);
     for (const s of ["invalid api key", "429 rate limit exceeded", "余额不足", "fetch failed", "exceeded your current quota, please check your plan", "Internal server error"])
-      expect(OVERFLOW_RE.test(s), s).toBe(false);
+      expect(isOverflow(s), s).toBe(false);
   });
 });

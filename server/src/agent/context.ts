@@ -97,4 +97,7 @@ export function pruneToolResults<T extends { role: string }>(msgs: T[], budget =
 }
 
 /** 服务商报的「上下文超长」 */
-export const OVERFLOW_RE = /context[_ ]?(length|window)|maximum context|prompt is too long|too many tokens|input (length|tokens?)|token limit|exceed(s|ed)? .*(context|token)|上下文.*(超|长)|超长|超出.*(长度|限制)/i;
+const OVERFLOW_RE = /context[_ ]?(length|window)|maximum context|prompt is too long|too many tokens|input (length|tokens?)|token limit|exceed(s|ed)? .*(context|token)|上下文.*(超|长)|超长|超出.*(长度|限制)/i;
+/** 限流的报错也常带「tokens」（每分钟多少 token），压历史没用 */
+const RATE_RE = /\b429\b|rate.?limit|per min(ute)?\b|\bTPM\b|please wait|限流|请求过于频繁/i;
+export const isOverflow = (msg: string) => OVERFLOW_RE.test(msg) && !RATE_RE.test(msg);

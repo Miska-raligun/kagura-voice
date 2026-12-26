@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeRuntime } from "./helpers.ts";
 import { pruneToolResults, msgTokens, OLD_TOOL_CHARS, TOOL_RESULT_MAX_CHARS } from "../src/agent/runtime.ts";
+import { isOverflow } from "../src/agent/context.ts";
 
 const dev = { kind: "main" as const, channel: "device", trusted: true };
 const tr = (text: string) => ({ role: "toolResult", toolCallId: "x", toolName: "web_fetch", content: [{ type: "text", text }], isError: false, timestamp: 0 });
@@ -101,4 +102,10 @@ describe("上下文预算", () => {
     for (let i = 0; i < 50 && !rt.store("main").getSession(key)?.summary; i++) await new Promise((r) => setTimeout(r, 20));
     expect(rt.store("main").getSession(key)?.summary).toBe("后台摘要");
   });
+});
+
+it("限流的报错里带着 token 字样：不当成上下文超长（否则历史会被压到只剩一轮再重试，白丢细节还照样限流）", () => {
+  for (const s of ["429 This request would exceed your organization's rate limit of 30,000 input tokens per minute", "Too many tokens, please wait before trying again.", "Rate limit reached: input tokens per min (TPM)"])
+    expect(isOverflow(s), s).toBe(false);
+  for (const s of ["context_length_exceeded", "This model's maximum context length is 128000 tokens", "prompt is too long: 210000 tokens > 200000 maximum", "输入超长"]) expect(isOverflow(s), s).toBe(true);
 });

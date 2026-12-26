@@ -20,7 +20,7 @@ import { runScope, withScope, type RunScope } from "./scope.ts";
 import { health, errorClass } from "./health.ts";
 import { history as fileHistory } from "./history.ts";
 import { LazyTools, LOADED_TTL_MS } from "./toolgroups.ts";
-import { estimateTokens, toolTokens, msgTokens, pruneToolResults, repairHistory, DEFAULT_CONTEXT_WINDOW, OVERFLOW_RE } from "./context.ts";
+import { estimateTokens, toolTokens, msgTokens, pruneToolResults, repairHistory, DEFAULT_CONTEXT_WINDOW, isOverflow } from "./context.ts";
 import { TurnGuard, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TURN_TOKENS, GUARD_STOP } from "./turnguard.ts";
 import { plainOf, stripRecall, stripImages, flattenUser, silentMsg, RECALL_TAG, RECALL_WAIT_MS, TURN_NOTE_TAG, NUDGE_TEXT, EMPTY_RE, CONTINUE_MAX, truncatedMsg, continueText, mergeContinued } from "./messages.ts";
 import { VoiceTap, voicePrompt, unvoice, stripVoice } from "./voicetap.ts";
@@ -360,7 +360,7 @@ export class Runtime {
             // 服务商说上下文超长：狠狠压一次（只留最近一轮）再试一次。这一轮出错时什么都没落盘，重试不会重复
             const msg = String(e?.message ?? "");
             const empty = EMPTY_RE.test(msg);
-            if (req.persist === false || !(empty || OVERFLOW_RE.test(msg))) throw e;
+            if (req.persist === false || !(empty || isOverflow(msg))) throw e;
             const agent = this.agents.get(req.agentId);
             if (!agent) throw e;
             if (empty) {
@@ -739,7 +739,7 @@ export class Runtime {
       store.append(req.sessionKey, out);
     }
     return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined };
-    } catch (e: any) { liveError = OVERFLOW_RE.test(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e; }
+    } catch (e: any) { liveError = isOverflow(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e; }
     finally {
       if (!nestedRun) this.running.delete(lockKey);
       req.signal?.removeEventListener("abort", onOuter);
