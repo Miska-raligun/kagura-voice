@@ -186,3 +186,8 @@ it.skipIf(isWin)("命令里有脱离进程组、还拿着输出管道的子进�
   expect(Date.now() - t0).toBeLessThan(4000);
   expect(r).toMatchObject({ timedOut: true, output: "ok\n" });
 }, 15_000);
+
+it.skipIf(isWin)("输出分几次到、正好断在汉字中间：不出乱码", async () => {
+  const r = await runShell(shellFor(`printf '\\xe4\\xbd'; sleep 0.2; printf '\\xa0好'`, "bash"), { cwd: tmpdir(), timeoutSecs: 5 });
+  expect(r.output).toBe("你好");
+});

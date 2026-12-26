@@ -69,14 +69,13 @@ export function runShell(sc: ShellCmd, opts: { cwd: string; timeoutSecs: number;
         windowsVerbatimArguments: sc.verbatim, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (e: any) { resolve({ code: null, output: "", timedOut: false, ms: 0, error: e.message }); return; }
-    const onData = (b: Buffer) => {
+    const onData = (s: string) => {
       if (size >= CAPTURE_LIMIT) return;
-      size += b.length;
-      out += b.toString("utf8");
+      size += s.length;
+      out += s;
       opts.onOutput?.(out);
     };
-    child.stdout!.on("data", onData);
-    child.stderr!.on("data", onData);
+    for (const st of [child.stdout!, child.stderr!]) st.setEncoding("utf8").on("data", onData);     // setEncoding：断在汉字中间的字节留到下一块
     const finish = (r: Partial<ExecResult>) => {
       if (done) return;
       done = true;
