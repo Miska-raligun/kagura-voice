@@ -231,6 +231,7 @@ export class Scheduler {
       if (!j.enabled || j.next_run === null) continue;
       if (j.next_run < t - MISS_WINDOW) {
         j.next_run = j.schedule.kind === "at" ? null : computeNext(j.schedule, t);
+        j.retry_at = null; j.fail_count = 0;            // 失败后等着重试的也一样错过了，不然开机就把半天前的补播出来
         if (j.schedule.kind === "at") { j.enabled = false; j.last_status = "missed"; }
         this.save(j);
         console.log(`[scheduler] ${j.name}：服务端没运行期间错过了，${j.next_run ? "排到下一次" : "不再补跑"}`);

@@ -214,3 +214,14 @@ it("agent.json 坏了重启：任务留着、先不跑；修好再重启照旧�
   s2.syncHeartbeats();
   expect(s2.get(j.id)).toBeUndefined();
 });
+
+it("失败待重试时关机，半天后开机：同样按错过处理，排到下一次", async () => {
+  const env = makeRuntime(), t = Date.now() / 1000, db = path.join(env.root, "system.sqlite"), host = { deliver: async () => "", busy: () => false };
+  const s = new Scheduler(db, env.rt, env.reg, host);
+  const j = s.add({ agent: "main", name: "早报", schedule: { kind: "cron", expr: "0 8 * * *" }, message: "早报" });
+  s.db.prepare("UPDATE jobs SET data = ? WHERE id = ?").run(JSON.stringify({ ...j, next_run: t - 43200, retry_at: t - 43170, fail_count: 1 }), j.id);
+  const s2 = new Scheduler(db, env.rt, env.reg, host);
+  s2.start(3600); s2.stop();
+  expect(await s2.tick(t + 1)).toEqual([]);
+  expect(s2.get(j.id)!.next_run).toBeGreaterThan(t);
+});
