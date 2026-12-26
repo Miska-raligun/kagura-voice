@@ -317,3 +317,11 @@ describe("不带密钥：藏在请求头和网址里的也算", () => {
     expect(JSON.parse(fs.readFileSync(path.join(d, "config.json"), "utf8"))).toEqual(conf);
   });
 });
+
+it("mcp.json 少个逗号、去不掉密钥：不带密钥导出要报错，不能原样打进包里", () => {
+  const d = tmpdir();
+  fs.writeFileSync(path.join(d, "config.json"), "{}");
+  fs.writeFileSync(path.join(d, "mcp.json"), '{"mcpServers":{"a":{"command":"x","env":{"TOKEN":"SECRET"}}},}');
+  expect(() => exportBackup(d, ["extensions"], { secrets: false, version: "1" })).toThrow(/mcp\.json.*(密钥|语法)/);
+  expect(exportBackup(d, ["extensions"], { secrets: true, version: "1" }).buf.length).toBeGreaterThan(0);
+});

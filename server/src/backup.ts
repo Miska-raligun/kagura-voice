@@ -155,9 +155,11 @@ function stripSecrets(v: any, key = "", box = false): any {
 }
 /** 导出时去掉了口令的网址：本机现在的还是同一个地址，就用本机那份带口令的 */
 const sameUrl = (inc: any, loc: any) => typeof inc === "string" && typeof loc === "string" && URL_AUTH.test(loc) && loc.replace(URL_AUTH, "$1") === inc;
+/** 解析不了就抛错：原样返回等于把密钥带出去。版本历史扫描时遇到错误会跳过这个文件，修好再记 */
 export function stripFile(rel: string, data: Buffer): Buffer {
-  try {
-    const j = JSON.parse(data.toString("utf8"));
+    let j: any;
+    try { j = JSON.parse(data.toString("utf8").replace(/^\uFEFF/, "")); }
+    catch (e: any) { throw new Error(`${rel} 有语法错误，去不掉里面的密钥：先修好它，或者勾「包含密钥」导出（${e.message}）`); }
     if (/^agents\/[^/]+\/agent\.json$/.test(rel)) {
       if (!j.external?.env) return data;
       j.external.env = Object.fromEntries(Object.entries(j.external.env).map(([k, x]) => [k, /^\$\{.+\}$/.test(String(x)) ? x : ""]));
@@ -174,7 +176,6 @@ export function stripFile(rel: string, data: Buffer): Buffer {
       }
       return Buffer.from(JSON.stringify(j, null, 2));
     }
-  } catch { /* 不是 JSON 就原样 */ }
   return data;
 }
 
