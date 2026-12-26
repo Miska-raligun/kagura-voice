@@ -172,3 +172,13 @@ it("监控页拍完让她说一句：可信度跟着请求来源走，本机打�
   await vi.waitFor(() => expect(asked).toHaveLength(2));
   expect(asked.map((a) => a.trusted)).toEqual([false, true]);
 });
+
+it("配对过的手机上点「让她说说看到了什么」：是主人，照片是哪台设备拍的都一样", async () => {
+  const r = new Router(); registerMonitor(r, ctx);
+  const img = path.join(ctx.dirs.visionTmp, "oc_vision_y.jpg"); fs.writeFileSync(img, "x");
+  ctx.state.photoResults.set("p1", { status: "done", image_path: img, _ts: Date.now() / 1000 });
+  const { token } = ctx.clients!.create("手机");
+  await r.dispatch(new Req({ url: "/api/monitor/describe", method: "POST", headers: { host: "192.168.1.2:5000", origin: "http://192.168.1.2:5000", "x-client-token": token }, socket: { remoteAddress: "192.168.1.70" } } as any, Buffer.from(JSON.stringify({ request_id: "p1", device_id: "cores3" }))));
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0].trusted).toBe(true);
+});
