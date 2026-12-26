@@ -431,7 +431,8 @@ export class Ctx {
     if (req.hasHeader("Origin") || req.hasHeader("Sec-Fetch-Site")) return false;   // 设备不会带这两个头，浏览器才会
     const ip = Ctx.normIp(req.remoteAddr);
     // 本机来的算受信——经本机反向代理转进来的不算（来源也是 127.0.0.1，人却在外面）
-    if ((ip === "127.0.0.1" || ip === "::1") && !viaProxy(req)) return true;
+    if (viaProxy(req)) return false;
+    if (ip === "127.0.0.1" || ip === "::1") return true;
     const rec = this.trust[dev];
     return !!rec?.trusted && rec.ip === ip;
   }

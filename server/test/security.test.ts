@@ -122,3 +122,10 @@ it("重启后：受信设备的地址照样要等十分钟没动静才换，不�
   c.noteDevice("cores3", "192.168.1.20");
   expect(c.deviceTrusted(req({}, "192.168.1.20"), "cores3")).toBe(true);
 });
+
+it("设备的地址绑定只认直连：经本机反向代理来的，来源都是 127.0.0.1，分不出是谁", () => {
+  const c: any = Object.create(Ctx.prototype); c.cfg = { dataDir: tmpdir("trust"), deviceTrust: "approve" }; c.trust = {};
+  c.noteDevice("cores3", "127.0.0.1");
+  expect(c.deviceTrusted(req({}, "127.0.0.1"), "cores3")).toBe(true);
+  expect(c.deviceTrusted(req({ "X-Forwarded-For": "100.64.0.9" }, "127.0.0.1"), "cores3")).toBe(false);
+});
