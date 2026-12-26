@@ -6,6 +6,7 @@ import { makeRuntime } from "./helpers.ts";
 import { MemoryIndex, chunkMarkdown, ftsQuery, type Embedder } from "../src/agent/memory.ts";
 import { Memories } from "../src/agent/tools/memory.ts";
 import { resolveInside } from "../src/agent/paths.ts";
+import { DatabaseSync } from "node:sqlite";
 
 function setup(embedder: Embedder | null = null) {
   const env = makeRuntime();
@@ -293,4 +294,19 @@ describe("自动回忆：按词切、借前文、名次合并、使用反馈、�
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ q: "上次说的那家餐厅叫什么", searched: ["餐厅"], attached: [] });
   });
+});
+
+it("等查询向量的时候记忆文件变了、索引重建过：跳过没了的那段，不抛错", async () => {
+  const { reg } = makeRuntime();
+  const a = reg.get("main")!;
+  fs.writeFileSync(path.join(a.workspace, "MEMORY.md"), "- 家里的猫叫团子\n");
+  let asked!: () => void, answer!: () => void;
+  const waiting = new Promise<void>((r) => (asked = r)), gate = new Promise<void>((r) => (answer = r));
+  const idx = new MemoryIndex(a, new DatabaseSync(":memory:"), { embed: async (t: string[]) => { if (t[0] === "团子在哪") { asked(); await gate; } return t.map(() => Float32Array.from([1, 0])); } } as any);
+  await idx.sync();
+  const p = idx.search("团子在哪");
+  await waiting;
+  idx.write("long", "主人买了新车"); await idx.sync();
+  answer();
+  expect(Array.isArray(await p)).toBe(true);
 });

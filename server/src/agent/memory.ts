@@ -314,8 +314,9 @@ export class MemoryIndex {
       // 没用向量时照旧按关键词分；用了就按名次合并，归一到「两路都是第一名 = 1」
       .map(([id, s]) => ({ id, s, score: usedVec ? (rrf(s.kwRank) + rrf(s.vecRank)) / (2 * top) : s.kw, via: s.kwRank && s.vecRank ? "both" : s.kwRank ? "keyword" : "vector" }))
       .sort((a, b) => b.score - a.score).slice(0, k)
-      .map(({ id, s, score, via }) => {
+      .flatMap(({ id, s, score, via }) => {
         const c = get.get(id) as any;
+        if (!c) return [];                                   // 等嵌入那会儿文件改了、索引重建过，这段没了
         return { path: c.path, start: c.start_line, end: c.end_line, text: c.text, score: Math.round(score * 1000) / 1000, via,
           ...(s.vecRank ? { vec: Math.round(s.vec * 1000) / 1000, vecZ: Math.round(s.vecZ * 100) / 100 } : {}) };
       });
