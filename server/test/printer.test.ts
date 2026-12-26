@@ -811,3 +811,10 @@ it("启动代码检查：解压后超过 256MB 的 G-code 也查得出不加热�
   const big = Buffer.alloc(257 * 1048576, "\n"); big.write("G28\nG1 X5 E2\n");
   expect(startProblem(sliced3mf("big.gcode.3mf", { gcode: big }), 1)).toContain("没有给喷嘴加热");
 }, 60_000);
+
+it("3mf 里谎报大小的条目：不会解出超过上限的内容", () => {
+  const f = path.join(tmpdir("bomb"), "b.3mf"), z = zip([{ name: "Metadata/slice_info.config", data: Buffer.alloc(64 * 1048576) }]);
+  z.writeUInt32LE(10, z.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 24); fs.writeFileSync(f, z);
+  let n = 0; try { n = readZipEntry(f, "Metadata/slice_info.config")?.length ?? 0; } catch { /* 报错也行 */ }
+  expect(n).toBeLessThanOrEqual(16 * 1048576);
+});

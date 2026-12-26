@@ -45,7 +45,7 @@ export function readZipEntry(file: string, name: string, maxBytes = 16 * 1024 * 
     const start = it.local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
     const data = Buffer.alloc(it.csize);
     fs.readSync(fd, data, 0, it.csize, start);
-    return it.method === 0 ? data : it.method === 8 ? zlib.inflateRawSync(data) : null;
+    return it.method === 0 ? data : it.method === 8 ? zlib.inflateRawSync(data, { maxOutputLength: maxBytes }) : null;
   } finally { fs.closeSync(fd); }
 }
 
