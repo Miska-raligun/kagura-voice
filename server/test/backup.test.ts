@@ -325,3 +325,22 @@ it("mcp.json 少个逗号、去不掉密钥：不带密钥导出要报错，不�
   expect(() => exportBackup(d, ["extensions"], { secrets: false, version: "1" })).toThrow(/mcp\.json.*(密钥|语法)/);
   expect(exportBackup(d, ["extensions"], { secrets: true, version: "1" }).buf.length).toBeGreaterThan(0);
 });
+
+it("镜像给了半截坏数据就断了，GitHub 接着续传校验不过：丢掉从头再下一次", async () => {
+  const good = crypto.randomBytes(1000), url = "https://github.com/o/r/k_amd64.deb", bad = Buffer.from(good); bad[0] ^= 1;
+  const f = (async (u: string, init: any) => {
+    const range = /bytes=(\d+)-(\d*)/.exec(init?.headers?.range ?? ""), from = range ? Number(range[1]) : 0;
+    if (!u.startsWith("https://bad")) {
+      if (range?.[2]) throw new Error("测速没回");                              // 测速：直连不通，排在镜像后面
+      return new Response(new Uint8Array(good.subarray(from)), { status: from ? 206 : 200 });
+    }
+    if (range?.[2]) return new Response(new Uint8Array(bad.subarray(0, 900)), { status: 206 });
+    if (from) throw new Error("reset");
+    let n = 0;
+    return new Response(new ReadableStream({ pull(c) { if (n++) c.error(new Error("reset")); else c.enqueue(new Uint8Array(bad.subarray(0, 400))); } }));
+  }) as any;
+  const st = await new SelfUpdater(tmpdir("upd"), f, "deb", undefined, { mirrors: ["https://bad.com"], probeMin: 100 })
+    .install({ newer: true, latest: "1.0.1", assets: [{ name: "k_amd64.deb", url, size: 1000, digest: `sha256:${crypto.createHash("sha256").update(good).digest("hex")}` }] } as any);
+  expect(st.message).not.toContain("校验失败");
+  expect(st.phase).toBe("manual");
+});

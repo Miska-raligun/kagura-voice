@@ -222,6 +222,8 @@ export class SelfUpdater {
           const got = await sha256File(dest);
           if (want && got !== want) {                       // 这个源给的东西不对：丢掉，换下一个源从头下
             fs.rmSync(dest, { force: true });
+            // 接着前一个源的半截下的：坏的可能是那半截，不是这个源，从头再来一次（之后 before = 0，不会没完没了）
+            if (before > 0 && attempt < 4) { this.state.done = 0; continue; }
             if (src.url === asset.url) throw new Error("校验失败：下载的文件和发布的不一致，已丢弃");
             this.state.done = 0;
             tried.push(`${src.name}（校验不符）`);
