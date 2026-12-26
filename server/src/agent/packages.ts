@@ -258,6 +258,8 @@ export class PackageManager {
         for (let [name, range] of Object.entries(deps)) {
           if (HOST_PROVIDED.has(name)) continue;
           range = String(range);
+          // 名字要拿来拼目录：只收 npm 允许的写法
+          if (!/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*$/.test(name)) throw new Error(`依赖名不合规：${name}`);
           let real = name;
           const alias = /^npm:((?:@[^/]+\/)?[^@]+)@?(.*)$/.exec(range);
           if (alias) { real = alias[1]; range = alias[2] || "*"; }

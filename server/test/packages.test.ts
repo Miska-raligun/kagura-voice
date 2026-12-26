@@ -260,3 +260,13 @@ it.skipIf(process.platform === "win32")("git clone 要跑一阵：期间别的�
     expect(ticks).toBeGreaterThan(10);
   } finally { process.env.PATH = old; }
 });
+
+it("依赖名里带路径的包：拒绝安装，包目录外面的东西不动", async () => {
+  const d = tmpdir("pk"); fs.mkdirSync(path.join(d, "agents")); fs.writeFileSync(path.join(d, "agents", "MEMORY.md"), "重要");
+  const tgz = makeTar({ "package/package.json": JSON.stringify({ name: "ok", version: "1.0.0" }), "package/x.txt": "x" });
+  const f: any = async (u: string) => String(u).endsWith(".tgz") ? new Response(new Uint8Array(tgz)) : Response.json({ name: "ok", "dist-tags": { latest: "1.0.0" }, versions: { "1.0.0": { name: "ok", version: "1.0.0", dist: { tarball: "https://r.test/ok.tgz", integrity: "sha512-" + crypto.createHash("sha512").update(tgz).digest("base64") } } } });
+  const up = makeTar({ "package/package.json": JSON.stringify({ name: "bad", version: "1.0.0", dependencies: { "../../../agents": "npm:ok@1.0.0" } }) });
+  const r = await new PackageManager(path.join(d, "packages"), { fetch: f, registry: "https://r.test" }).install("", { filename: "bad.tgz", data: up }).then(() => "", (e) => e.message);
+  expect(fs.readdirSync(path.join(d, "agents"))).toEqual(["MEMORY.md"]);
+  expect(r).toContain("依赖名");
+});
