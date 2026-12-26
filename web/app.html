@@ -1134,7 +1134,8 @@ $("pushBtn").onclick = async () => {
       await navigator.serviceWorker.ready;
       const { key } = await apiJson("/client/push-key");
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)) });
-      await api("/client/push-subscribe", { method: "POST", json: { subscription: sub.toJSON() } });
+      try { await apiJson("/client/push-subscribe", { method: "POST", json: { subscription: sub.toJSON() } }); }
+      catch (e) { await sub.unsubscribe().catch(() => {}); throw e; }
     }
     await renderPush();
   } catch (e) { $("pushHint").textContent = "没开成：" + (e.message || e); }

@@ -99,3 +99,15 @@ it("手机页：推送的音频已经被取走 / 清掉（404）：文字照样�
   p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"; S.pending.push({ url: "/push-audio/a.wav", text: "该吃药了" }); drainPushes()'); await tick();
   expect(p.el("log").textContent).toContain("该吃药了");
 });
+
+it("手机页：开启通知时服务端没收下：说没开成，浏览器那边的订阅也退掉", async () => {
+  let sub: any = null;
+  const reg = { pushManager: { subscribe: async () => (sub = { toJSON: () => ({}), endpoint: "e", unsubscribe: async () => { sub = null; } }), getSubscription: async () => sub } };
+  const sw = { register: async () => reg, ready: Promise.resolve(reg), getRegistration: async () => reg, addEventListener() {} };
+  const p = openPage("app.html", async (u: string) => (u.endsWith("push-subscribe") ? json({ error: "订阅不对" }, 400) : json({ key: "AAAA" })),
+    { Notification: { requestPermission: async () => "granted", permission: "granted" }, PushManager: class {}, isSecureContext: true, navigator: { userAgent: "", serviceWorker: sw } });
+  p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"');
+  p.el("pushBtn").click(); await tick(100);
+  expect(p.el("pushHint").textContent).toContain("没开成：订阅不对");
+  expect(sub).toBe(null);
+});
