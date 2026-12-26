@@ -49,6 +49,26 @@ export function readZipEntry(file: string, name: string, maxBytes = 16 * 1024 * 
   } finally { fs.closeSync(fd); }
 }
 
+/** 只解开头一段（大文件看开头用）。压缩数据截断也能解；解出来太大就少读一点再来 */
+export function readZipHead(file: string, name: string): Buffer | null {
+  const it = zipIndex(file).find((e) => e.name === name);
+  if (!it || (it.method !== 0 && it.method !== 8)) return null;
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(30);
+    fs.readSync(fd, head, 0, 30, it.local);
+    if (head.readUInt32LE(0) !== 0x04034b50) return null;
+    const data = Buffer.alloc(Math.min(it.csize, 4 * 1024 * 1024));
+    fs.readSync(fd, data, 0, data.length, it.local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28));
+    if (it.method === 0) return data;
+    for (let n = data.length; n > 1024; n >>= 2) {
+      try { return zlib.inflateRawSync(data.subarray(0, n), { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: 64 * 1024 * 1024 }); }
+      catch (e: any) { if (e?.code !== "ERR_BUFFER_TOO_LARGE") return null; }
+    }
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+
 /** 切好片的盘号（Metadata/plate_N.gcode） */
 export const platesOf = (names: string[]) => names.map((n) => /^Metadata\/plate_(\d+)\.gcode$/.exec(n)?.[1]).filter(Boolean).map(Number).sort((a, b) => a - b);
 
@@ -160,7 +180,8 @@ export function tempProblems(file: string, plate: number): string[] {
 /** 切好的文件第 N 盘能不能拿去打：启动代码（先加热再挤料）+ 温度。不对返回给人看的原因，对 / 读不出返回空 */
 export function startProblem(file: string, plate: number): string {
   const probs: string[] = [];
-  const g = readZipEntry(file, `Metadata/plate_${plate}.gcode`, 256 * 1024 * 1024);
+  const entry = `Metadata/plate_${plate}.gcode`;
+  const g = readZipEntry(file, entry, 256 * 1024 * 1024) ?? readZipHead(file, entry);      // 太大的只看开头：第一次挤料就在最前面
   if (g) {
     const c = startCheck(g.toString("latin1"));
     const miss = [!c.nozzleHeat && "给喷嘴加热", !c.bedHeat && "给热床加热"].filter(Boolean);

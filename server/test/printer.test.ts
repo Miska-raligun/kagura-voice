@@ -14,6 +14,7 @@ import { Ftps, parseList, type FtpDial } from "../src/printer/ftps.ts";
 import { zipNames, platesOf } from "../src/printer/control.ts";
 import { zip } from "../src/util/zip.ts";
 import { findFfmpeg, cameraUrl, redact, takeSnapshot, KEEP } from "../src/printer/camera.ts";
+import { startProblem, readZipEntry } from "../src/printer/threemf.ts";
 
 const SERIAL = "22E8AJ5C1234567", CODE = "12345678";
 const until = async (fn: () => boolean, ms = 3000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error("等不到"); await new Promise((r) => setTimeout(r, 10)); } };
@@ -796,3 +797,17 @@ fs.copyFileSync(process.env.FAKE_OUT, at("--outputdir") + at("--export-3mf"));
     expect(s.notes.find((n: any) => /烘干好了/.test(n.params.data)).params).toMatchObject({ level: "notice", data: "P2S 的 1 号料盒烘干好了，现在湿度 12%。" });
   });
 });
+
+/** 一份切好的文件（两盘）；gcode = 第 1 盘的内容 */
+function sliced3mf(name: string, o: { model?: string; gcode?: Buffer; types?: string[] } = {}): string {
+  const f = path.join(tmpdir("3mf"), name), ok = Buffer.from("M140 S60\nM109 S220\nG1 X1 E1\n");
+  fs.writeFileSync(f, zip([{ name: "Metadata/plate_1.gcode", data: o.gcode ?? ok }, { name: "Metadata/plate_2.gcode", data: ok },
+    { name: "Metadata/project_settings.config", data: Buffer.from(JSON.stringify({ printer_model: o.model ?? "Bambu Lab P2S", filament_type: o.types ?? ["PLA"], filament_colour: ["#FFFFFF"] })) }]));
+  return f;
+}
+const codeOf = (t: string) => /confirm="(\d{4})"/.exec(t)![1];
+
+it("启动代码检查：解压后超过 256MB 的 G-code 也查得出不加热就挤料", () => {
+  const big = Buffer.alloc(257 * 1048576, "\n"); big.write("G28\nG1 X5 E2\n");
+  expect(startProblem(sliced3mf("big.gcode.3mf", { gcode: big }), 1)).toContain("没有给喷嘴加热");
+}, 60_000);
