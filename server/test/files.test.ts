@@ -112,3 +112,16 @@ describe("文件工具", () => {
     expect(b.content[0].text).toContain("不支持看图");
   });
 });
+
+{
+  const kit = () => { const { reg } = makeRuntime(), a = reg.get("main")!, ts = fileTools(parseToolsConfig({}))(scopeOf(), a);
+    return { f: (n: string) => path.join(a.workspace, n), run: (n: string, p: any) => ts.find((x) => x.name === n)!.execute("1", p) as any }; };
+  it("GBK 的文件：edit_file 不改，说清楚原因，内容一字节不动", async () => {
+    const k = kit(), gbk = Buffer.concat([Buffer.from("rem "), Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), Buffer.from("\r\nset PORT=1\r\n")]);
+    fs.writeFileSync(k.f("x.bat"), gbk);
+    await k.run("read_file", { path: "x.bat" });
+    const r = await k.run("edit_file", { path: "x.bat", old: "PORT=1", new: "PORT=2" });
+    expect(fs.readFileSync(k.f("x.bat"))).toEqual(gbk);
+    expect(text(r)).toContain("UTF-8");
+  });
+}

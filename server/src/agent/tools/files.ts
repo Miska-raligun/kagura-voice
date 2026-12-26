@@ -177,6 +177,8 @@ export function fileTools(cfg: ToolsConfig, canSee: (agent: AgentInfo) => boolea
           if (not) return fail(not);
           const raw = fs.readFileSync(abs);
           let text = raw.toString("utf8");
+          // 按 UTF-8 读不回原样（GBK 的 .bat / .txt）：写回去，没改到的中文也全成了乱码
+          if (!Buffer.from(text, "utf8").equals(raw)) return fail(`${show(abs)} 不是 UTF-8 编码（多半是 GBK），直接改会把里面的中文写坏。用 exec 跑一段脚本按原来的编码读写，或者先跟主人确认能不能转成 UTF-8`);
           // 文件是 Windows 换行（\r\n）、她写的是 \n：按文件的换行来
           if (!text.includes(oldS) && text.includes("\r\n") && oldS.includes("\n")) { oldS = oldS.replace(/\r?\n/g, "\r\n"); newS = newS.replace(/\r?\n/g, "\r\n"); }
           const count = text.split(oldS).length - 1;
