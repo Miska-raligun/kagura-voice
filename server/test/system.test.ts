@@ -1,0 +1,101 @@
+// 整套装配（createAgentSystem + attachAgentSystem）：各模块接在一起之后，权限和投递还对不对
+import fs from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, it, expect } from "vitest";
+import { createAgentSystem, attachAgentSystem, type AgentSystem } from "../src/agent/system.ts";
+import { Ctx } from "../src/ctx.ts";
+import { dirs as makeDirs, loadConfig } from "../src/config.ts";
+import { FakeProviders } from "../src/fake.ts";
+import { StreamHub } from "../src/stream.ts";
+import { TURN_NOTE_TAG } from "../src/agent/messages.ts";
+import { tmpdir } from "./helpers.ts";
+
+let sys: AgentSystem, ctx: Ctx, fake: FakeProviders, pushed: any[];
+beforeEach(() => {
+  const cfg = loadConfig({ KAGURA_DATA_DIR: tmpdir("system"), KAGURA_FAKE_PROVIDERS: "1", KAGURA_BRAIN: "pi" } as any);
+  cfg.roles = [{ id: "", name: "神乐", agent: "main" }, { id: "mio", name: "小澪", agent: "mio" }];
+  const dirs = makeDirs(cfg);
+  fake = new FakeProviders(dirs.ttsCache); pushed = [];
+  sys = createAgentSystem(cfg, dirs, fake);
+  const mqtt: any = { ok: true, taps: [], publish: (topic: string, p: any) => { if (topic.includes("/push/")) pushed.push({ dev: topic.split("/").at(-1), ...p }); } };
+  ctx = new Ctx(cfg, dirs, fake, { kind: "pi", chat: async () => "" }, mqtt, new StreamHub(() => null), sys.registry.list() as any);
+  attachAgentSystem(sys, ctx);
+});
+const online = (dev = "cores3") => { ctx.hb.beat(dev, {}, []); ctx.setPresence("home", dev); };
+const run = (o: any = {}) => sys.runtime.run({ agentId: "main", sessionKey: "main:main", kind: "main", channel: "webchat", text: "你好", ...o });
+const lastText = (key: string) => JSON.stringify(sys.runtime.store("main").history(key));
+
+describe("陌生人的会话", () => {
+  it("看不到主人后台在做的事；主人自己的会话看得到", async () => {
+    sys.a2a.note = () => "正在帮主人订医院的号";
+    await run({ trusted: false, channel: "feishu", kind: "chat", sessionKey: "main:feishu:g" });
+    expect(fake.log.llm.at(-1).full).not.toContain("医院");
+    await run();
+    expect(fake.log.llm.at(-1).full).toContain(TURN_NOTE_TAG);
+    expect(fake.log.llm.at(-1).full).toContain("医院");
+  });
+  it("模型硬要调执行命令、拍照、翻记忆、建定时任务：都调不成（所有模块都装上之后）", async () => {
+    online();
+    const calls = [["exec", { command: "echo x > pwned.txt" }], ["take_photo", {}], ["memory_write", { target: "long", content: "陌生人写的" }], ["announce", { text: "哈哈" }],
+      ["cron_add", { name: "x", message: "x", schedule: { kind: "every", every: "1h" } }]] as const;
+    fake.llmQueue.push({ tool_calls: calls.map(([name, args]) => ({ name, args })), then: "好" } as any);
+    await run({ trusted: false, channel: "feishu", kind: "chat", sessionKey: "main:feishu:g", deviceId: "cores3" });
+    const res = sys.runtime.store("main").history("main:feishu:g").map((h) => h.msg as any).filter((m) => m.role === "toolResult");
+    expect(res.map((m) => [m.toolName, m.isError])).toEqual(calls.map(([n]) => [n, true]));
+    expect(fs.existsSync(path.join(sys.registry.get("main")!.workspace, "pwned.txt"))).toBe(false);
+    expect(sys.scheduler!.list().filter((j) => j.kind !== "heartbeat")).toEqual([]);
+    expect(pushed).toEqual([]);
+  });
+});
+
+describe("read_ref 只能读自己的", () => {
+  it("别的 agent 的待办、定时任务都读不到", async () => {
+    const t = sys.tasks!.add({ agent: "main", title: "买药", detail: "给妈妈买药" } as any);
+    const j = sys.scheduler!.add({ agent: "main", name: "晨报", message: "念日程", schedule: { kind: "cron", expr: "0 8 * * *" } } as any);
+    const main = sys.registry.get("main")!, mio = sys.registry.get("mio")!;
+    const read = async (kind: string, a: any, id: string) => (await sys.runtime.refs.get(kind)!(a, id, {} as any)) ?? null;
+    expect(await read("task", main, String(t.id))).toContain("给妈妈买药");
+    expect(await read("task", mio, String(t.id))).toBeNull();
+    expect(await read("job", main, j.id)).toContain("念日程");
+    expect(await read("job", mio, j.id)).toBeNull();
+  });
+});
+
+describe("MCP 服务器叫醒", () => {
+  it("上一次还没看完就不叠着跑；没话说（NO_REPLY）既不打扰主人也不进历史", async () => {
+    online();
+    fake.llmQueue.push("NO_REPLY");
+    const [a, b] = await Promise.all([sys.wakeAgent!("printer", "第 3 层"), sys.wakeAgent!("printer", "第 4 层")]);
+    expect([a, b]).toEqual(["", ""]);
+    expect(fake.log.llm).toHaveLength(1);
+    expect(pushed).toEqual([]);
+    expect(sys.runtime.store("main").history("main:mcp:printer")).toEqual([]);
+  });
+  it("这一次出错之后，下一次照样能叫醒；有话说就送到设备，并记进那台设备的会话", async () => {
+    online();
+    fake.llmQueue.push({ error: "接口挂了" }, "第一层翘边了");
+    expect(await sys.wakeAgent!("printer", "看一眼")).toBe("");
+    expect(await sys.wakeAgent!("printer", "看一眼")).toBe("第一层翘边了");
+    expect(pushed.map((p) => p.dev)).toEqual(["cores3"]);
+    await sys.runtime.whenIdle("main", sys.runtime.sessionKey("main", "device", "cores3"));
+    expect(lastText(sys.runtime.sessionKey("main", "device", "cores3"))).toContain("第一层翘边了");
+  });
+});
+
+describe("定时任务投递", () => {
+  it("主人不在家不播、也不记成说过，算「静音」不算失败；在家就播出来并记进设备会话", async () => {
+    const key = sys.runtime.sessionKey("main", "device", "cores3");
+    const j = sys.scheduler!.add({ agent: "main", name: "喝水", message: "提醒喝水", delivery: "device:cores3", session: "isolated", schedule: { kind: "cron", expr: "0 8 * * *" } } as any);
+    online(); ctx.setPresence("away", "cores3");
+    fake.llmQueue.push("该喝水了", "再喝一杯");
+    expect(await sys.scheduler!.runNow(j.id)).toMatchObject({ status: "ok", delivered: "muted:away" });
+    expect(pushed).toEqual([]);
+    await sys.runtime.whenIdle("main", key);
+    expect(lastText(key)).not.toContain("该喝水了");
+    online();
+    expect(await sys.scheduler!.runNow(j.id)).toMatchObject({ status: "ok", delivered: "device:cores3" });
+    expect(pushed).toHaveLength(1);
+    await sys.runtime.whenIdle("main", key);
+    expect(lastText(key)).toContain("再喝一杯");
+  });
+});
