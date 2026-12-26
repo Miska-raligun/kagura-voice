@@ -364,6 +364,7 @@ export class MemoryTidy {
   async tick(now = Date.now()): Promise<string[]> {
     const days = this.host.everyDays();
     const inWindow = inActiveHours(this.host.window(), now);
+    this.expire(now);                  // 放在这里：卡满次数的不会再走到 run，只在 run 里清就永远清不掉，每周整理也跟着停了
     const done: string[] = [];
     for (const a of this.reg.native()) {
       if (this.host.busy(a.id) || this.running.size) continue;
@@ -396,6 +397,11 @@ export class MemoryTidy {
     return done;
   }
 
+  /** 放太久的没做完的整理作废（文件早变了，重新来） */
+  private expire(now: number) {
+    for (const [k, j] of Object.entries(this.jobs)) if (now / 1000 - j.started > JOB_TTL_DAYS * 86400) delete this.jobs[k];
+  }
+
   async run(agentId: string, trigger: string, now = Date.now(), scope: TidyScope = "all"): Promise<TidyResult> {
     const agent = this.reg.get(agentId);
     const base = { agent: agentId, at: now / 1000, trigger };
@@ -412,8 +418,7 @@ export class MemoryTidy {
     this.stage(agentId, "开始");
     // 主人手动点的：上次卡住的重新开始计数
     if (trigger !== "auto" && trigger !== "resume") for (const j of Object.values(this.jobs)) if (j.agent === agentId) j.fails = 0;
-    // 放太久的没做完的整理作废（文件早变了，重新来）
-    for (const [k, j] of Object.entries(this.jobs)) if (now / 1000 - j.started > JOB_TTL_DAYS * 86400) delete this.jobs[k];
+    this.expire(now);
     let r: TidyResult = { ...base, status: "nochange" };
     try {
       if (scope !== "docs") {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { makeRuntime } from "./helpers.ts";
-import { MemoryTidy, tidyTools, describe as describeTidy, ARCHIVE_FILE, DOC_ARCHIVE, parseTidy, parseDocOps, RESUME_MAX } from "../src/agent/tidy.ts";
+import { MemoryTidy, tidyTools, describe as describeTidy, ARCHIVE_FILE, DOC_ARCHIVE, parseTidy, parseDocOps, RESUME_MAX, JOB_TTL_DAYS } from "../src/agent/tidy.ts";
 import { setSharedDir } from "../src/agent/persona.ts";
 import { USER_AUTO_HEAD } from "../src/agent/memory.ts";
 
@@ -235,3 +235,15 @@ describe("守则文件整理（AGENTS / TOOLS / HEARTBEAT）", () => {
   });
 });
 
+it("整理卡满次数停下来等主人；放了两周还没人管就作废，每周整理照常恢复", async () => {
+  const e = makeRuntime({ roles: [{ id: "", name: "神乐", agent: "main" }] });
+  const ws = e.reg.get("main")!.workspace;
+  fs.writeFileSync(path.join(ws, "USER.md"), "# 主人\n"); fs.writeFileSync(path.join(ws, "MEMORY.md"), "- 猫叫团子\n- 狗叫旺财\n");
+  const t = new MemoryTidy(e.reg, e.models, { everyDays: () => 7, window: () => "00:00-23:59", busy: () => false, report: async () => {} } as any);
+  for (let i = 0; i < 60; i++) e.fake.queue.push("乱写");
+  let now = Date.now();
+  for (let i = 0; i < RESUME_MAX + 1; i++) { await t.tick(now); now += 21 * 60_000; }
+  expect(await t.tick(now)).toEqual([]);
+  now += (JOB_TTL_DAYS + 7) * 86400_000;
+  expect(await t.tick(now)).toEqual(["main"]);
+});
