@@ -22,7 +22,12 @@ export function Toasts() {
 export function useLoad<T>(fn: () => Promise<T>, deps: any[] = []): [T | undefined, () => Promise<void>, string] {
   const [data, setData] = useState<T>();
   const [err, setErr] = useState("");
-  const load = useCallback(() => fn().then((d) => { setData(d); setErr(""); }).catch((e) => setErr(String(e.message ?? e))), deps);
+  // 只收最后一次的结果：切换条件时前一个请求可能更慢，后到的旧数据不能盖上来
+  const seq = useRef(0);
+  const load = useCallback(() => {
+    const n = ++seq.current;
+    return fn().then((d) => { if (n === seq.current) { setData(d); setErr(""); } }).catch((e) => { if (n === seq.current) setErr(String(e.message ?? e)); });
+  }, deps);
   useEffect(() => { load(); }, [load]);
   return [data, load, err];
 }
