@@ -245,3 +245,15 @@ describe("她说「时间 / 额度不够、下一轮再做」就收工（2026-11
     expect(runs2).toHaveLength(1);
   });
 });
+
+it("撤销后那一轮还没停稳就点重新排队：先挡一下，停稳了才能排；不会排上又被标成失败", async () => {
+  const env = makeRuntime();
+  let stopped!: () => void;
+  const q = new TaskQueue(path.join(env.root, "s.sqlite"), env.reg, { report: async () => "", run: () => new Promise((_, rej) => { stopped = () => rej(new Error("已取消")); }) } as any);
+  const a = q.add({ agent: "main", title: "A", detail: "a" } as any);
+  q.runNow(a.id);
+  q.cancel(a.id);
+  expect(() => q.requeue(a.id)).toThrow(/还没停/);
+  stopped(); await q.idle();
+  expect(q.requeue(a.id).status).toBe("queued");
+});

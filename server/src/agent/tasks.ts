@@ -240,6 +240,7 @@ export class TaskQueue {
   requeue(id: string, opts: { resume?: boolean } = {}): Task {
     const t = this.need(id);
     if (t.status === "queued" || t.status === "running") throw new Error("还在排队或正在做");
+    if (this.ctl.has(id)) throw new Error("刚撤销，那一轮还没停下来，过几秒再试");
     const resume = opts.resume ?? t.status === "partial";
     // 重新开始：外部任务开一个新的副本（旧的留着，主人自己决定丢不丢）
     if (!resume && !t.work) this.host.reset?.(t.worker ?? t.agent, sessionKeyOf(t));
