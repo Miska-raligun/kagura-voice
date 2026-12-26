@@ -223,11 +223,14 @@ export function startBambuMcp(o: BambuMcpOpts): { close(): void; printer: BambuP
   const watchTimer = watchMin && !missing.length ? setInterval(() => watchTick(), 30_000) : null;
   watchTimer?.unref?.();
 
+  /** 正在「传文件 → 开打」的请求：主人叫停时要停得下来 */
+  const printing = new Map<unknown, AbortController>();
   const rl = readline.createInterface({ input: o.input });
   rl.on("line", (line) => {
     let m: any;
     try { m = JSON.parse(line); } catch { return; }
-    if (!m || m.id === undefined) return;                       // 通知（initialized 之类）不用回
+    if (m?.method === "notifications/cancelled") { printing.get(m.params?.requestId)?.abort(); return; }
+    if (!m || m.id === undefined) return;                       // 别的通知（initialized 之类）不用回
     const ok = (result: unknown) => send({ jsonrpc: "2.0", id: m.id, result });
     const text = (t: string, isError = false) => ok({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
     switch (m.method) {
@@ -273,8 +276,10 @@ export function startBambuMcp(o: BambuMcpOpts): { close(): void; printer: BambuP
         if (controlOn && tool === "printer_slice") { control.slice(args).then((r) => text(r.text, r.isError === true)).catch((e) => text(`出错了：${e?.message ?? e}`, true)); return; }
         if (controlOn && (tool === "printer_control" || tool === "printer_files" || tool === "printer_print" || tool === "printer_ams_dry")) {
           if (missing.length) return text(statusText(false), true);
-          const run = tool === "printer_control" ? control.control(args) : tool === "printer_files" ? control.files() : tool === "printer_ams_dry" ? control.dry(args) : control.print(args);
-          run.then((r) => text(r.text, r.isError === true)).catch((e) => text(`出错了：${e?.message ?? e}`, true));
+          const ac = new AbortController();
+          if (tool === "printer_print") printing.set(m.id, ac);
+          const run = tool === "printer_control" ? control.control(args) : tool === "printer_files" ? control.files() : tool === "printer_ams_dry" ? control.dry(args) : control.print(args, ac.signal);
+          run.finally(() => printing.delete(m.id)).then((r) => text(r.text, r.isError === true)).catch((e) => text(`出错了：${e?.message ?? e}`, true));
           return;
         }
         return text(`没有工具 ${tool}`, true);

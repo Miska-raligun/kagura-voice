@@ -248,7 +248,8 @@ export class PrinterControl {
     } catch (e: any) { return { text: String(e?.message ?? e), isError: true }; }
   }
 
-  async print(args: any): Promise<{ text: string; isError?: boolean }> {
+  /** signal = 主人叫停了：传文件要好几分钟，传完也不能再开打 */
+  async print(args: any, signal?: AbortSignal): Promise<{ text: string; isError?: boolean }> {
     const r = this.ready();
     if (typeof r === "string") return { text: r, isError: true };
     const { p, s } = r;
@@ -340,11 +341,16 @@ export class PrinterControl {
     if (local) {
       let ftp: Ftps;
       try { ftp = await this.ftp(); } catch (e: any) { return { text: `连不上打印机的文件服务，没传上去：${e.message}`, isError: true }; }
+      if (signal?.aborted) { ftp.close(); return { text: "已经叫停了，没有开始打印。", isError: true }; }
+      const halt = () => ftp.close();
+      signal?.addEventListener("abort", halt, { once: true });
       try {
         this.o.log(`[${this.o.name}] ⬆️  上传 ${remote}（${mb(local.size)}）`);
         await ftp.upload(`/${remote}`, fs.createReadStream(local.path));
-      } catch (e: any) { return { text: `文件没传上去：${e.message}`, isError: true }; } finally { ftp.close(); }
+      } catch (e: any) { return { text: `文件没传上去：${e.message}`, isError: true }; } finally { signal?.removeEventListener("abort", halt); ftp.close(); }
     }
+    if (signal?.aborted) return { text: "已经叫停了，没有开始打印。", isError: true };
+    if (ACTIVE.has(p.status.state)) return { text: `传文件的时候 ${this.o.name} 已经在忙别的了，没有开始打印。`, isError: true };
     const res = await p.command("print", {
       command: "project_file", param: `Metadata/plate_${plate}.gcode`, url: `${this.o.fileUrl || "ftp:///"}${remote}`, file: "", md5: "", subtask_name: title,
       bed_type: "auto", timelapse: args?.timelapse === true, bed_leveling: args?.bed_leveling !== false, flow_cali: true, vibration_cali: true, layer_inspect: false,

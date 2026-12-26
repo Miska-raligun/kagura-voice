@@ -613,6 +613,35 @@ describe("控制（BAMBU_CONTROL=1）", () => {
     expect(s.ftp.log.filter((l) => l.startsWith("NOOP") || l.startsWith("RETR"))).toEqual([]);
   });
 
+  it("传文件途中主人叫停（notifications/cancelled）：不开打；传完时打印机已经在忙也不开打", async () => {
+    const f = sliced3mf("c.gcode.3mf"), fp = await fakePrinter(), ftp = await fakeFtp();
+    let release!: () => void, gate: Promise<void> | null = null; const base = plainFtp();
+    const dial: FtpDial = async (h, p, x) => { if (!x) await gate; return base(h, p, x); };
+    const input = new PassThrough(), output = new PassThrough(), got = new Map<number, any>(); let buf = "";
+    output.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); if (m.id !== undefined) got.set(m.id, m.result); } });
+    const srv = startBambuMcp({ input, output, stateDir: tmpdir("st"), dial: plainDial(), ftpDial: dial, settleMs: 10, ackMs: 300, log: () => {},
+      env: { BAMBU_HOST: "127.0.0.1", BAMBU_PORT: String(fp.port), BAMBU_FTP_PORT: String(ftp.port), BAMBU_SERIAL: SERIAL, BAMBU_ACCESS_CODE: CODE, BAMBU_CONTROL: "1" } });
+    closers.push(() => { srv.close(); input.end(); }, fp.close, ftp.close);
+    await until(() => srv.printer?.conn === "online"); await fp.push({ ...FULL, gcode_state: "IDLE", fun: DEV }); await until(() => !!srv.printer?.ready);
+    const w = (m: any) => input.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+    const print = (id: number, args = {}) => w({ id, method: "tools/call", params: { name: "printer_print", arguments: { file: f, ...args } } });
+    const hold = () => { gate = new Promise<void>((r) => { release = r; }); };
+    const started = () => fp.requests.filter((r) => r.print?.command === "project_file").length;
+    const textOf = (id: number) => got.get(id).content[0].text as string;
+    print(1); await until(() => got.has(1));
+    hold(); print(2, { confirm: codeOf(textOf(1)) });
+    w({ method: "notifications/cancelled", params: { requestId: 2, reason: "主人叫停" } });
+    w({ id: 90, method: "ping" }); await until(() => got.has(90));
+    release(); await until(() => got.has(2));
+    expect(textOf(2)).toContain("没有开始打印");
+    print(3); await until(() => got.has(3));
+    hold(); print(4, { confirm: codeOf(textOf(3)) });
+    await fp.push({ command: "push_status", gcode_state: "RUNNING" }); await until(() => srv.printer!.status.state === "printing");
+    release(); await until(() => got.has(4));
+    expect(textOf(4)).toContain("没有开始打印");
+    expect(started()).toBe(0);
+  });
+
   it("多出三个控制工具；没开开发者模式时不发指令、说清楚怎么开", async () => {
     const s = await setup({ ...FULL, fun: NODEV });
     expect((await s.rpc("tools/list")).result.tools.map((t: any) => t.name)).toEqual(["printer_status", "printer_snapshot", "printer_check", "printer_retrust", "printer_pause", "printer_control", "printer_files", "printer_print", "printer_ams_dry", "printer_slice"]);
