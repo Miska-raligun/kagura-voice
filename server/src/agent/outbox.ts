@@ -140,13 +140,18 @@ export class Outbox {
     const go = async () => {
       if (!this.allowed()) return;
       const agent = this.d.roleAgent(dev);
+      this.held = this.held.filter((h) => Date.now() / 1000 - h.at < HOLD_SECS);
       const due = this.held.filter((h) => h.dev === dev && h.agentId === agent);
-      if (!due.length) return;
+      if (!due.length) { this.save(); return; }
       this.held = this.held.filter((h) => !due.includes(h));
       this.save();
       const intro = due.length > 1 ? `有${due.length}条留言。` : "";
       console.log(`[outbox] ▶️  ${dev} 播放 ${due.length} 条留言`);
-      await this.d.push(intro + due.map((h) => h.text).join("。"), dev, agent);
+      const ok = await this.d.push(intro + due.map((h) => h.text).join("。"), dev, agent).catch((e) => { console.log(`[outbox] ⚠️  留言播放出错: ${e.message}`); return false; });
+      if (ok) return;
+      console.log(`[outbox] ⚠️  ${due.length} 条留言没播出去，留着下次再播`);
+      this.held = [...due, ...this.held];
+      this.save();
     };
     const start = Date.now();
     const tick = () => {

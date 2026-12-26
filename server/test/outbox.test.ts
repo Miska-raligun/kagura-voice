@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import path from "node:path";
 import { Outbox, type PushPolicy, type RolePush } from "../src/agent/outbox.ts";
 import { Roles } from "../src/roles.ts";
 import { tmpdir } from "./helpers.ts";
+import fs from "node:fs";
 
 function setup(o: { presence?: "home" | "away" | null; online?: string[]; role?: Record<string, string>; policy?: PushPolicy; rolePush?: RolePush; file?: string; phones?: string[] } = {}) {
   const st = { presence: o.presence === undefined ? "home" : o.presence, online: o.online ?? ["cores3"], role: o.role ?? { cores3: "main" } as Record<string, string>,
@@ -141,5 +142,29 @@ describe("出口：没处播时发手机通知", () => {
     st.policy = "never";
     await box.say({ text: "b", agentId: "main", source: "job" });
     expect(notes).toEqual([]);
+  });
+});
+
+describe("留言播放", () => {
+  const box = (held: any[], push: (t: string) => Promise<boolean>) => {
+    const f = path.join(tmpdir("held"), "held.json");
+    fs.writeFileSync(f, JSON.stringify(held));
+    return { f, o: new Outbox({ policy: () => "always", rolePush: () => "hold", presence: () => "home", onlineDevices: () => ["d"], knownDevices: () => ["d"], roleAgent: () => "mio", hasRole: () => true, busy: () => false, push }, f) };
+  };
+  const h = (text: string, ageSecs: number) => ({ dev: "d", agentId: "mio", text, at: Date.now() / 1000 - ageSecs, source: "job" });
+  it.each([["返回失败", async () => false], ["抛错", async () => { throw new Error("合成失败"); }]])("推送%s：留着下次再播（磁盘上也在）", async (_n, push) => {
+    let tried!: () => void; const p = new Promise<void>((r) => (tried = r));
+    const { o, f } = box([h("记得关火", 60)], async () => { tried(); return push(); });
+    o.flush("d", 0);
+    await p;
+    await vi.waitFor(() => expect(o.heldFor("d").map((x) => x.text)).toEqual(["记得关火"]));
+    expect(fs.readFileSync(f, "utf8")).toContain("记得关火");
+  });
+  it("超过一天的不播，没过期的照播", async () => {
+    const pushed: string[] = [];
+    const { o } = box([h("今晚八点开会", 5 * 86400), h("快递到了", 60)], async (t) => { pushed.push(t); return true; });
+    o.flush("d", 0);
+    await vi.waitFor(() => expect(pushed).toEqual(["快递到了"]));
+    expect(o.heldFor("d")).toEqual([]);
   });
 });
