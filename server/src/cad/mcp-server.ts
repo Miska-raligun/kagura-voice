@@ -39,13 +39,17 @@ const PROBE = "import sys\ntry:\n import build123d\n from importlib.metadata imp
 /** 找一个装了 build123d 的 Python；找不到就说清楚缺什么 */
 export function findPython(env: Record<string, string | undefined>, platform = process.platform): { py?: Py; version?: string; error?: string } {
   const seen: string[] = [];
+  let userSite = "";
   for (const c of pythonCandidates(env, platform)) {
-    const r = spawnSync(c.cmd, [...c.pre, "-c", PROBE], { encoding: "utf8", timeout: 60_000, windowsHide: true });
-    if (r.error) continue;
-    const out = String(r.stdout ?? "").trim();
+    const probe = (...a: string[]) => { const r = spawnSync(c.cmd, [...c.pre, ...a, "-c", PROBE], { encoding: "utf8", timeout: 60_000, windowsHide: true }); return r.error ? null : String(r.stdout ?? "").trim(); };
+    // 和真正跑的时候一样带 -I（不看用户目录）：不然探测说有、一跑就说没有
+    const out = probe("-I");
+    if (out === null) continue;
     if (out.startsWith("OK")) return { py: c, version: out.split(/\s+/)[1] };
+    if (probe()?.startsWith("OK")) { userSite ||= [c.cmd, ...c.pre].join(" "); continue; }
     if (out.startsWith("NO")) seen.push(`${[c.cmd, ...c.pre].join(" ")}（Python ${out.split(/\s+/)[1]}）`);
   }
+  if (userSite) return { error: `build123d 装在了用户目录里（没权限写系统目录时 pip 会自动这样装），建模时用不到。让主人建一个单独的环境装：${userSite} -m venv kagura-cad，再用里面的 python 运行 -m pip install build123d，然后在 MCP 配置的 env 里把 PYTHON 填成那个 python 的完整路径。` };
   if (seen.length) return { error: `${seen.join("、")} 里没装 build123d。让主人在命令行运行：${pythonCandidates(env, platform)[0].cmd === "py" ? "py -3 -m pip install build123d" : "python3 -m pip install build123d"}（需要 Python 3.10~3.13）` };
   return { error: "这台电脑上没找到 Python。让主人装 Python 3.12（python.org），再运行 pip install build123d；装在别处的话在 MCP 配置的 env 里填 PYTHON（python.exe 的完整路径）。" };
 }

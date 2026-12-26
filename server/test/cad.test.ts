@@ -139,3 +139,10 @@ it("二进制 STL 末尾多几个字节：照样读得出三角面", () => {
   const m = readStl(f);
   expect([m.count, m.tris[0]]).toEqual([2, 7]);
 });
+
+it.skipIf(process.platform === "win32")("build123d 只装在用户目录（建模时用不到）：说清楚原因和办法，不当成装好了", () => {
+  const f = path.join(tmpdir("py"), "python"); fs.writeFileSync(f, '#!/bin/sh\ncase "$*" in *-I*) echo "NO 3.12.1 No module named build123d";; *) echo "OK 0.9.0";; esac\n'); fs.chmodSync(f, 0o755);
+  const r = findPython({ PYTHON: f });
+  expect(r.py).toBeUndefined();
+  expect(r.error).toMatch(/用户目录[\s\S]*venv/);
+});
