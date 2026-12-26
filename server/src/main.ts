@@ -68,10 +68,11 @@ if (process.platform === "win32" && process.argv.includes("--tray") && !GUI) {
 if (GUI) { process.env.KAGURA_NO_PROMPT = "1"; process.env.KAGURA_TRAY_CHILD = "1"; }
 
 async function main() {
+  // IM 里 /restart 拉起的新进程：等旧进程退干净。要在读设置之前——旧进程退出前还会存东西，先读的话会拿着旧设置跑
+  await waitForOldProcess();
   let cfg = loadConfig();
   // 上次在管理界面导入的备份：在打开任何数据库之前换进去（设置也可能变了，重新读一遍）
   if (applyPending(cfg.dataDir)) cfg = loadConfig();
-  await waitForOldProcess();      // IM 里 /restart 拉起的新进程：等旧进程把端口放出来
 
   // 端口体检：被占了就说清楚是谁、问用户怎么处理（以前是报一行错就退出，Windows 窗口一闪就关）
   const needs: PortNeed[] = [
