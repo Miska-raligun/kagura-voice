@@ -118,3 +118,17 @@ it("手机页：她要的照片读不出来：下一张是主人自己选的，�
   expect(p.doc.querySelector(".toast").textContent).toContain("照片读不出来");
   expect(p.run("S.autoSendPhoto")).toBe(false);
 });
+
+it("手机页：等拍照结果时点开一张旧照片：照样等到新拍的", async () => {
+  const asked: string[] = []; let ready = false;
+  const p = openPage("app.html", async (u: string) => {
+    if (u.startsWith("/api/monitor/capture")) return json({ request_id: "abc", status: "pending" });
+    if (u.startsWith("/capture-result/")) { asked.push(u); return new Response(ready ? "{}" : null, { status: ready ? 200 : 202 }); }
+    return json({});
+  });
+  p.run('S.me={id:"phone-1",name:"p",devices:[]}; S.token="kc_x"'); p.el("devSel").value = "cores3";
+  p.run("refreshHome = async () => {}; capture(false)"); await tick(1500);
+  p.run('showPhoto("/old.jpg", "")'); await tick(1000); ready = true; await tick(2000);
+  expect(new Set(asked)).toEqual(new Set(["/capture-result/abc"]));
+  expect(p.el("photoImg").src).toContain("/photo/abc");
+});

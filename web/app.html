@@ -971,18 +971,18 @@ async function capture(hires) {
   $("snapBtn").disabled = $("hiresBtn").disabled = true;
   try {
     const d = await apiJson("/api/monitor/capture", { method: "POST", json: { device_id: dev, hires } });
-    H.rid = d.request_id;
+    const rid = d.request_id;           // 别用 H.rid：等的时候点开旧照片会改掉它
     if (d.status !== "done") {
       toast("正在拍…");
       for (let i = 0; i < 50; i++) {
         await new Promise((r) => setTimeout(r, 1000));
-        const r = await api("/capture-result/" + H.rid);
+        const r = await api("/capture-result/" + rid);
         if (r.status === 200) break;
         if (r.status !== 202) throw new Error("拍照失败");
         if (i === 49) throw new Error("等太久了，设备可能离线");
       }
     }
-    showPhoto(`/photo/${H.rid}?ct=${encodeURIComponent(S.token)}`, H.rid);
+    showPhoto(`/photo/${rid}?ct=${encodeURIComponent(S.token)}`, rid);
     refreshHome();
   } catch (e) { toast(e.message, true); }
   finally { $("snapBtn").disabled = $("hiresBtn").disabled = false; }
