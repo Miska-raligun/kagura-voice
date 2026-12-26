@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "./helpers.ts";
 import { zip, unzip } from "../src/util/zip.ts";
-import { catalog, exportBackup, inspectBackup, stageImport, applyPending, itemOf } from "../src/backup.ts";
+import { catalog, exportBackup, inspectBackup, stageImport, applyPending, itemOf, stripFile, fillSecrets } from "../src/backup.ts";
 import { SelfUpdater, installKind, assetFor, downloadSources, netReason, windowsUpdateScript } from "../src/util/selfupdate.ts";
 
 const w = (root: string, rel: string, c: string | Buffer) => { const p = path.join(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); };
@@ -297,4 +297,23 @@ it("记忆存档（MEMORY.archive.md）跟着记忆走：只勾人设分享给�
   expect(names("profile")).toEqual(["SOUL.md"]);
   expect(names("memory").sort()).toEqual(["MEMORY.archive.md", "MEMORY.md"]);
   expect(itemOf("agents/main/workspace/MEMORY.archive.md")).toBe("agent:main:memory");
+});
+
+describe("不带密钥：藏在请求头和网址里的也算", () => {
+  const conf = { models: { providers: [{ id: "x", api_key: "sk-SECRET", headers: { Authorization: "Bearer SECRET", "X-Env": "${TOKEN}" } }] }, tools: { web: { proxy: "http://u:SECRET@10.0.0.1:7890" } } };
+  it("导出里没有，网址还认得出是哪台", () => {
+    const out = stripFile("config.json", Buffer.from(JSON.stringify(conf))).toString();
+    expect(out).not.toContain("SECRET");
+    expect(JSON.parse(out).tools.web.proxy).toBe("http://10.0.0.1:7890");
+    expect(JSON.parse(out).models.providers[0].headers["X-Env"]).toBe("${TOKEN}");
+  });
+  it("导回本机、从版本记录恢复：用本机现在的补上", () => {
+    const out = JSON.parse(stripFile("config.json", Buffer.from(JSON.stringify(conf))).toString());
+    expect(fillSecrets(out, conf)).toEqual(conf);
+    const d = tmpdir();
+    fs.writeFileSync(path.join(d, "config.json"), JSON.stringify(conf));
+    stageImport(d, exportBackup(d, ["settings"], { secrets: false, version: "1" }).buf, ["settings"]);
+    applyPending(d, () => {});
+    expect(JSON.parse(fs.readFileSync(path.join(d, "config.json"), "utf8"))).toEqual(conf);
+  });
 });

@@ -144,12 +144,17 @@ export function catalog(dataDir: string): CatalogItem[] {
 
 // ── 密钥 ──
 
-/** 把对象里像密钥的字符串清空（${环境变量} 引用保留） */
-function stripSecrets(v: any, key = ""): any {
+/** 网址里的 user:pass@ */
+const URL_AUTH = /^(\w+:\/\/)[^/@\s]+@/;
+/** 把对象里像密钥的字符串清空（${环境变量} 引用保留）；请求头不管叫什么名字都清，网址去掉里面的账号口令 */
+function stripSecrets(v: any, key = "", box = false): any {
   if (Array.isArray(v)) return v.map((x) => stripSecrets(x));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripSecrets(x, k)]));
-  return typeof v === "string" && v && SECRET_KEY.test(key) && !/^\$\{.+\}$/.test(v) ? "" : v;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripSecrets(x, k, key === "headers")]));
+  if (typeof v !== "string" || /^\$\{.+\}$/.test(v)) return v;
+  return box || SECRET_KEY.test(key) ? "" : v.replace(URL_AUTH, "$1");
 }
+/** 导出时去掉了口令的网址：本机现在的还是同一个地址，就用本机那份带口令的 */
+const sameUrl = (inc: any, loc: any) => typeof inc === "string" && typeof loc === "string" && URL_AUTH.test(loc) && loc.replace(URL_AUTH, "$1") === inc;
 export function stripFile(rel: string, data: Buffer): Buffer {
   try {
     const j = JSON.parse(data.toString("utf8"));
@@ -177,6 +182,7 @@ export function stripFile(rel: string, data: Buffer): Buffer {
 export function fillSecrets(inc: any, loc: any, key = "", box = false): any {
   if (Array.isArray(inc)) return inc.map((v, i) => fillSecrets(v, Array.isArray(loc) ? (loc.find((x: any) => x?.id && x.id === v?.id) ?? loc[i]) : undefined, "", box));
   if (inc && typeof inc === "object") return Object.fromEntries(Object.entries(inc).map(([k, v]) => [k, fillSecrets(v, loc?.[k], k, box || ["env", "headers", "credentials"].includes(k))]));
+  if (sameUrl(inc, loc)) return loc;
   return inc === "" && (box || SECRET_KEY.test(key)) && typeof loc === "string" ? loc : inc;
 }
 
@@ -288,12 +294,13 @@ export function stageImport(dataDir: string, buf: Buffer, ids: string[]): { item
 function mergeSettings(local: any, incoming: any): any {
   const out = { ...incoming };
   for (const k of HOST_KEYS) if (k in local) out[k] = local[k]; else delete out[k];
-  const keep = (inc: any, loc: any, key = ""): any => {
+  const keep = (inc: any, loc: any, key = "", box = false): any => {
     if (inc && typeof inc === "object" && !Array.isArray(inc)) {
-      return Object.fromEntries(Object.entries(inc).map(([k, v]) => [k, keep(v, loc?.[k], k)]));
+      return Object.fromEntries(Object.entries(inc).map(([k, v]) => [k, keep(v, loc?.[k], k, key === "headers")]));
     }
     if (Array.isArray(inc)) return inc.map((v, i) => keep(v, Array.isArray(loc) ? (loc.find((x: any) => x?.id && x.id === v?.id) ?? loc[i]) : undefined));
-    if (inc === "" && SECRET_KEY.test(key) && typeof loc === "string" && loc) return loc;
+    if (sameUrl(inc, loc)) return loc;
+    if (inc === "" && (box || SECRET_KEY.test(key)) && typeof loc === "string" && loc) return loc;
     return inc;
   };
   return keep(out, local);
