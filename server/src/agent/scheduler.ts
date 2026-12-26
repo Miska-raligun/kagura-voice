@@ -97,6 +97,9 @@ export function validateSchedule(s: any): Schedule {
 
 const DELIVERY_RE = /^(none|webchat|auto|device:[A-Za-z0-9_-]{1,32}|(feishu|qq|onebot):.+)$/;
 
+/** 跑的时候被改了期（她自己用 cron_update，或者主人在界面上改）：新的排期已经算好了，收尾别再动它 */
+const rescheduled = (cur: Job, before: Job) => JSON.stringify(cur.schedule) !== JSON.stringify(before.schedule);
+
 export class Scheduler {
   db: DatabaseSync;
   private timer: NodeJS.Timeout | null = null;
@@ -305,6 +308,7 @@ export class Scheduler {
       if (trigger === "schedule") {
         const cur = this.get(id);
         if (cur) {
+          if (rescheduled(cur, j)) { this.save({ ...cur, last_run: t, last_status: "error" }); return finish("error", { error: msg }); }
           cur.fail_count++;
           cur.last_run = t; cur.last_status = "error";
           if (cur.fail_count <= cur.max_retries) cur.retry_at = t + Math.min(3600, 30 * 2 ** (cur.fail_count - 1));
@@ -326,6 +330,7 @@ export class Scheduler {
   private reschedule(j: Job, t: number, status: string) {
     const cur = this.get(j.id);
     if (!cur) return;
+    if (rescheduled(cur, j)) { this.save({ ...cur, last_run: t, last_status: status }); return; }
     cur.last_run = t; cur.last_status = status; cur.retry_at = null;
     if (status !== "skipped") cur.fail_count = 0;
     cur.next_run = computeNext(cur.schedule, t);

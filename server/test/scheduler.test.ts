@@ -238,3 +238,13 @@ it("拨快一小时那天只有 23 小时：次日 00:30 的任务照样找得�
   const n = nextCron(parseCron("30 0 * * 1", "America/New_York"), Date.parse("2026-03-07T12:00:00-05:00"));
   expect(new Date(n!).toISOString()).toBe("2026-03-09T04:30:00.000Z");
 });
+
+it.each([["做成了", false], ["这次失败了", true]])("任务跑的时候把自己改到半小时后（%s）：按新时间来", async (_n, fail) => {
+  const env = makeRuntime(), t = Date.now() / 1000;
+  const s = new Scheduler(path.join(env.root, "system.sqlite"), env.rt, env.reg, { deliver: async () => "", busy: () => false });
+  const j = s.add({ agent: "main", name: "吃药", schedule: { kind: "at", at: t + 60 }, message: "提醒吃药", max_retries: 0 } as any);
+  const run = env.rt.run.bind(env.rt);
+  env.rt.run = async (r: any) => { s.update(j.id, { schedule: { kind: "at", at: t + 1800 } }); if (fail) throw new Error("网络断了"); return run(r); };
+  await s.tick(t + 61); await s.idle();
+  expect(s.get(j.id)).toMatchObject({ enabled: true, next_run: t + 1800, retry_at: null });
+});
