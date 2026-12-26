@@ -81,7 +81,8 @@ export class FeishuAdapter implements ChannelAdapter {
       error: (e) => this.set("error", e.message),
     });
     try {
-      const info: any = await this.deps.client.request({ method: "GET", url: "/open-apis/bot/v3/info" });
+      const info: any = await Promise.race([this.deps.client.request({ method: "GET", url: "/open-apis/bot/v3/info" }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("15 秒没回音")), 15_000).unref?.())]);
       this.botOpenId = info?.bot?.open_id ?? info?.data?.bot?.open_id ?? "";
     } catch (e: any) { console.log(`[feishu] ⚠️  取机器人信息失败（群里 @ 判断会放宽）: ${e.message}`); }
     if (this.stopped) return;              // 等机器人信息的时候被停掉了

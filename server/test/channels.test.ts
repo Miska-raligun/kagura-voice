@@ -569,3 +569,14 @@ describe("启动途中被停掉", () => {
     expect(a.status().state).toBe("stopped");
   });
 });
+
+it("飞书取机器人信息一直没回音：别的渠道照样起来", async () => {
+  const env = makeRuntime(), store = new ChannelStore(path.join(env.root, "c.json"));
+  store.upsertAccount({ id: "fs", kind: "feishu" }); store.upsertAccount({ id: "qq", kind: "qq" });
+  let up!: () => void; const started = new Promise<void>((r) => (up = r));
+  const m = new ChannelManager(store, env.rt, env.reg, (a) => a.kind === "feishu"
+    ? new FeishuAdapter("fs", { app_id: "c", app_secret: "x" }, { client: { request: () => new Promise(() => {}) }, ws: { start: async () => {}, close: () => {} }, dispatcher: () => ({}) } as any)
+    : Object.assign(new FakeAdapter(a.id, a.kind), { start: async () => { up(); } }) as any);
+  void m.startAll();
+  await started;
+});

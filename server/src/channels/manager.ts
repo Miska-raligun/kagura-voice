@@ -94,7 +94,8 @@ export class ChannelManager {
   }
 
   async startAll() {
-    for (const a of this.store.accounts()) if (a.enabled) await this.start(a.id);
+    // 一起起：一个连不上（代理挂了、对方没回音）别拖着后面的
+    await Promise.all(this.store.accounts().filter((a) => a.enabled).map((a) => this.start(a.id)));
   }
 
   async start(id: string) {
