@@ -392,8 +392,11 @@ export class McpManager {
             // 按需加载：一个服务器一组（Runtime 的 LazyTools 认这个）
             lazyGroup: { id: `mcp_${s.name}`, label: `MCP 服务器 ${s.name}`, hint: describe(s), lazy: lazyOf(s.cfg) } satisfies LazyGroupMeta,
             execute: async (_id: string, params: any, signal?: AbortSignal) => {
-              if (!s.client) { await this.connect(s); if (!s.client) throw new Error(`MCP 服务器 ${s.name} 连不上：${s.error.split("\n")[0]}`); }
-              const r = await s.client.callTool(t.name, (params ?? {}) as Record<string, unknown>, { signal, timeoutMs: Math.max(5, Number(s.cfg.timeout) || 60) * 1000 });
+              // 按名字取现在的：这一轮中间改过配置的话，手里的 s 已经作废，再连它会留下一个没人管的进程
+              const cur = this.servers.get(s.name);
+              if (!cur || cur.cfg.enabled === false) throw new Error(`MCP 服务器 ${s.name} 已经被删掉或停用了`);
+              if (!cur.client) { await this.connect(cur); if (!cur.client) throw new Error(`MCP 服务器 ${s.name} 连不上：${cur.error.split("\n")[0]}`); }
+              const r = await cur.client.callTool(t.name, (params ?? {}) as Record<string, unknown>, { signal, timeoutMs: Math.max(5, Number(cur.cfg.timeout) || 60) * 1000 });
               let content: any[] = toLlmContent(r) as any[];
               // 文字结果太长（>20KB）就掐掉中间，跟 pi 一样
               content = content.map((c) => (c.type === "text" && c.text.length > 20000 ? { ...c, text: `${c.text.slice(0, 8000)}\n…（中间省略 ${c.text.length - 16000} 字）…\n${c.text.slice(-8000)}` } : c));

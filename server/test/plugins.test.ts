@@ -250,3 +250,19 @@ describe("模型表", () => {
     expect(() => r.resolve("sf/nope")).toThrow(/已配置的有：minimax\/MiniMax-M2、sf\/deepseek-ai\/DeepSeek-V3/);
   });
 });
+
+describe("MCP 配置在一轮中间改了", () => {
+  const cfg = (p: string) => ({ command: process.execPath, args: [FIXTURE], env: { ECHO_PREFIX: p } });
+  const save = (m: McpManager, s: any) => m.writeConfigText(JSON.stringify({ mcpServers: s }));
+  it("手里的旧工具用新配置的服务器；删掉的说清楚，不再连起来", async () => {
+    const dir = tmpdir("mcp"), m = new McpManager(path.join(dir, "mcp.json"), { cwd: dir });
+    try {
+      await save(m, { e: cfg("旧") });
+      const old = m.tools()(scopeOf(true), { id: "main" } as any)[0];
+      await save(m, { e: cfg("新") });
+      expect(text(await old.execute("1", { text: "x" }))).toBe("新x");
+      await save(m, {});
+      await expect(old.execute("1", { text: "x" })).rejects.toThrow(/删掉|停用/);
+    } finally { await m.closeAll(); }
+  });
+});
