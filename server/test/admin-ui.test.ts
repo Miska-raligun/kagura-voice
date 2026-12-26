@@ -85,3 +85,14 @@ it("编辑文件：接口出错时显示原因", async () => {
   const root = mount(FileEditor, { id: "main", path: "SOUL.md" });
   await until(() => root.textContent).toContain("磁盘坏了");
 });
+
+it("设置：「大脑」从 OpenClaw 改回自动，保存时把空值也发过去", async () => {
+  const { Settings } = await load("../admin-ui/pages/settings.tsx");
+  const calls = serve({ "GET /config": () => ({ config: { brain: "openclaw", models: { providers: [], default: "", cheap: "" } } }), "GET /setup": () => ({ left: 0, steps: { model: {} } }), "PUT /config": () => ({ restart_needed: [] }) });
+  const root = mount(Settings, { arg: "models" });
+  await until(() => all(root, "button", "保存").length).toBeGreaterThan(0);
+  const sel = all(root, "select").find((s) => s.textContent.includes("OpenClaw CLI"))!;
+  sel.value = ""; sel.fire("change"); await sleep(20);
+  all(root, "button", "保存").at(-1)!.click();
+  await until(() => calls.find((c) => c.method === "PUT")?.body.brain).toBe("");
+});

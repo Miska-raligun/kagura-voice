@@ -200,7 +200,7 @@ function Models({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
           <Field label="模型名"><Input value={emb.model} onInput={(v) => setEmb({ ...emb, model: v })} /></Field>
         </div>
       </Card>
-      <Btn kind="primary" onClick={() => save({ models: clean(m), embedding: emb.base_url && emb.model ? emb : null, ...(brain ? { brain } : {}) })}>保存</Btn>
+      <Btn kind="primary" onClick={() => save({ models: clean(m), embedding: emb.base_url && emb.model ? emb : null, brain })}>保存</Btn>
     </>
   );
 }
