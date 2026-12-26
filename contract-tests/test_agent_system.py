@@ -1141,3 +1141,9 @@ def test_admin_uploads_over_8mb(a, path, body):
     """本机管理界面传文件（编成 base64 后超过普通请求上限）：不因为大小被拒"""
     r = a.post(path, json=body(b64(os.urandom(7 * 1024 * 1024))))
     assert r.status_code != 413, r.text
+
+
+def test_channel_with_unknown_agent_is_not_saved(a):
+    r = a.post("/api/admin/channels", json={"id": "bad1", "kind": "onebot", "name": "错的", "enabled": False, "agent": "没有这个", "credentials": {"url": "ws://127.0.0.1:9"}})
+    assert r.status_code == 400
+    assert "bad1" not in [x["id"] for x in a.get("/api/admin/channels").json()["accounts"]]

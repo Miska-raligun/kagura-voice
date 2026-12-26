@@ -848,8 +848,9 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     });
   });
   post("/api/admin/channels", async (req) => {
-    const a = ch.store.upsertAccount(req.json() ?? {});
-    if (a.agent && !registry.get(a.agent)) return json({ error: `没有 agent ${a.agent}` }, 400);
+    const d = req.json() ?? {};
+    if (d.agent && !registry.get(String(d.agent))) return json({ error: `没有 agent ${d.agent}` }, 400);      // 先查再存，不然报了错、账号却已经加上了
+    const a = ch.store.upsertAccount(d);
     await ch.start(a.id);
     return json(ch.store.masked(a), 201);
   });
