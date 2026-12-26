@@ -70,7 +70,12 @@ export function nextCron(c: Cron, afterMs: number): number | null {
   const limit = afterMs + 2 * 366 * 86400_000;
   while (t < limit) {
     const z = zoned(t, c.tz);
-    if (!dayMatches(c, z)) { t += ((23 - z.hour) * 60 + (60 - z.minute)) * MIN; continue; }   // 跳到当地次日 0 点
+    if (!dayMatches(c, z)) {                                                                    // 跳到当地次日 0 点
+      t += ((23 - z.hour) * 60 + (60 - z.minute)) * MIN;
+      const n = zoned(t, c.tz);
+      if (n.hour < 3) t -= (n.hour * 60 + n.minute) * MIN;                                      // 跳过的那天只有 23 小时（夏令时）：多跳了一小时，退回来
+      continue;
+    }
     if (!c.hour.set.has(z.hour)) { t += (60 - z.minute) * MIN; continue; }                     // 跳到下一个整点
     if (!c.minute.set.has(z.minute)) { t += MIN; continue; }
     return t;

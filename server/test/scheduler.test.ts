@@ -232,3 +232,9 @@ it("一次性任务的时间已经过了：当场报错，不建一条永远不�
   expect(() => s.add({ agent: "main", name: "x", schedule: { kind: "at", at: Date.now() / 1000 - 600 }, message: "x" })).toThrow(/已经过去/);
   expect(s.list()).toEqual([]);
 });
+
+it("拨快一小时那天只有 23 小时：次日 00:30 的任务照样找得到", () => {
+  // 纽约 2026-03-08（周日）拨快
+  const n = nextCron(parseCron("30 0 * * 1", "America/New_York"), Date.parse("2026-03-07T12:00:00-05:00"));
+  expect(new Date(n!).toISOString()).toBe("2026-03-09T04:30:00.000Z");
+});
