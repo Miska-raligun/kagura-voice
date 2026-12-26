@@ -41,6 +41,19 @@ export class Req {
 const PROXY_HEADERS = ["X-Forwarded-For", "Forwarded", "X-Real-IP", "Tailscale-User-Login", "CF-Connecting-IP"];
 export const viaProxy = (req: Req) => PROXY_HEADERS.some((h) => req.hasHeader(h));
 
+/**
+ * 是不是别的网站的网页发来的（跨站请求伪造）。脚本、设备不带这些头，算不是。
+ * 浏览器自己给了 Sec-Fetch-Site 就信它（只在 https / localhost 下才给）；没给就比 Origin 和 Host，
+ * 反向代理可能把 Host 改成内部地址，所以 X-Forwarded-Host 对得上也行（网页伪造不了这两个头）。
+ */
+export const foreignSite = (req: Req) => {
+  const site = req.header("Sec-Fetch-Site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const o = req.header("Origin");
+  if (!o) return false;
+  try { return ![req.header("Host"), req.header("X-Forwarded-Host")].includes(new URL(o).host); } catch { return true; }
+};
+
 export interface Res {
   status: number;
   headers: Record<string, string | number>;

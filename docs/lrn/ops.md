@@ -17,6 +17,9 @@
 - **代理一挂「管理界面也打不开」多半是浏览器自己走了系统代理**（2026-12-06）：管理界面是本机直出的，打开时一个外部请求都不发（各个读接口都是同步读本地），Kagura 的代理设置管不到它。
   Clash 开着「系统代理」、绕过列表里没有 `127.*` / `localhost` 时，浏览器连 `http://127.0.0.1:5000` 也先交给 Clash；Clash 卡住 / 退出，页面就打不开，关掉系统代理就好了——跟主人说在 Clash 的「代理绕过」里加上 `localhost;127.*;<local>`。
   托盘「重启服务端」走 `/api/admin/restart`、会正常退出；日志里一串「上次运行没有正常退出」多半是任务管理器结束的，`logs/` 里没有 `report.*.json` 就不是内存耗尽。
+- **没设口令时，写接口也拒绝跨站请求（`ctx.denyWrite`，LRN 2026-12-26）**：监控页的写操作、`/push`、`/role`、`/role/cycle`、`/capture-request` 不要求本机，
+  主人打开的任何网页都能盲发。新加这类接口用 `denyWrite`，只读的用 `tokenOk`。别改坏的点：不带 Origin 的（脚本、设备、openclaw 技能）照常；
+  先信 `Sec-Fetch-Site`，再比 Origin 和 Host / `X-Forwarded-Host`——反向代理会改 Host，只比 Host 会把主人自己的监控页拦掉。
 - **管理接口与设备信任（`routes/admin.ts` 的 `isLocal`、`ctx.deviceTrusted`，LRN 2026-10-23 安全检查）**：
   ① 管理接口光看「来源是 127.0.0.1」不够——你电脑上任何网页都能让浏览器往 127.0.0.1 发请求（跨站请求伪造），
   DNS 重绑定还能绕过同源。`isLocal` 同时要求 Host 是本机地址、跨站的 Origin / `Sec-Fetch-Site: cross-site` 一律拒绝

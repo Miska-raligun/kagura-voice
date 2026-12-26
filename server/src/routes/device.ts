@@ -15,7 +15,8 @@ const RESET_CAUSES: Record<number, string> = { 1: "上电/复位键", 2: "硬复
 export function registerDevice(r: Router, ctx: Ctx) {
   // ── 推送 ──
   r.post("/push", async (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json();
     if (!data || !data.text) return json({ error: "text is required" }, 400);
     const dev = validateDeviceId(data.device_id ?? "cores3");
@@ -47,7 +48,8 @@ export function registerDevice(r: Router, ctx: Ctx) {
 
   // ── 远程拍照 ──
   r.post("/capture-request", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const dev = validateDeviceId((req.json() ?? {}).device_id ?? "cores3");
     if (!ctx.state.checkRate(dev, "capture", CAPTURE_RATE_MAX)) return json({ error: "拍照过于频繁，请稍后再试" }, 429);
     if (!ctx.mqtt.ok) return json({ error: "MQTT 不可用" }, 503);

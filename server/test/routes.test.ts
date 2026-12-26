@@ -201,16 +201,18 @@ describe("定时拍照的提示词：谁写的就按谁的权限跑", () => {
     ctx.schedules.start((s) => ctx.runScheduledCapture(s));
   });
 
-  it("本机建的可信；局域网陌生人、别的网站建的不可信，重启后也一样", async () => {
-    const mine = await add(LOCAL), his = await add(STRANGER), web = await add(EVIL);
+  it("本机建的可信；局域网陌生人建的不可信，重启后也一样；别的网站建不了", async () => {
+    const mine = await add(LOCAL), his = await add(STRANGER); await add(EVIL);
     ctx.schedules.load();
-    expect([await trustedWhenRun(mine.id), await trustedWhenRun(his.id), await trustedWhenRun(web.id)]).toEqual([[true], [false], [false]]);
+    expect([await trustedWhenRun(mine.id), await trustedWhenRun(his.id)]).toEqual([[true], [false]]);
+    expect(ctx.schedules.list()).toHaveLength(2);
     expect("untrusted" in mine).toBe(false);          // 主人自己的计划，文件里还是原来的样子
   });
-  it("设成全部设备受信时，别的网站建的仍然不可信", async () => {
+  it("设成全部设备受信时，局域网建的算可信，别的网站还是建不了", async () => {
     ctx.cfg.deviceTrust = "all";
     expect(await trustedWhenRun((await add(STRANGER)).id)).toEqual([true]);
-    expect(await trustedWhenRun((await add(EVIL)).id)).toEqual([false]);
+    await add(EVIL);
+    expect(ctx.schedules.list()).toHaveLength(1);
   });
   it("陌生人改了主人计划的提示词或设备就不可信；只改时间、开关不影响；自己带标记没用", async () => {
     const { id } = await add(LOCAL);
@@ -224,5 +226,41 @@ describe("定时拍照的提示词：谁写的就按谁的权限跑", () => {
     expect(await trustedWhenRun(id)).toEqual([true]);
     await call("PATCH", id, STRANGER, { device_id: "dev2" });
     expect(await trustedWhenRun(id)).toEqual([false]);
+  });
+});
+
+describe("没设口令时，别的网站的网页不能替人操作（浏览器会照发，只是读不到回应）", () => {
+  const HOST = { host: "192.168.1.2:5000" }, EVIL = { ...HOST, origin: "https://evil.example", "content-type": "text/plain" };
+  const writes: [string, string, any][] = [
+    ["POST", "/api/monitor/schedules", { time: "08:00" }], ["PATCH", "/api/monitor/schedules/SID", { enabled: false }], ["POST", "/api/monitor/schedules/SID/run", {}],
+    ["DELETE", "/api/monitor/schedules/SID", {}], ["POST", "/api/monitor/stream", { action: "start" }], ["POST", "/api/monitor/capture", {}],
+    ["POST", "/api/monitor/describe", { request_id: "x" }], ["POST", "/push", { text: "你好" }], ["POST", "/role", { role: "x" }], ["POST", "/role/cycle", {}], ["POST", "/capture-request", {}]];
+  const call = async (method: string, url: string, headers: any, body: any = {}) => {
+    const r = new Router(); registerMonitor(r, ctx); registerDevice(r, ctx); registerChat(r, ctx);
+    const res: any = await r.dispatch(new Req({ url, method, headers, socket: { remoteAddress: "192.168.1.70" } } as any, Buffer.from(JSON.stringify(body))));
+    return res.status;
+  };
+  it.each(writes)("%s %s", async (method, url, body) => {
+    const sid = ctx.schedules.add("09:00").id, u = url.replace("SID", sid), before = JSON.stringify(ctx.schedules.list());
+    expect(await call(method, u, EVIL, body)).toBe(403);
+    expect(published).toEqual([]);
+    expect(JSON.stringify(ctx.schedules.list())).toBe(before);
+    for (const ok of [HOST, { ...HOST, origin: "http://192.168.1.2:5000" }]) expect(await call(method, u, ok, body)).not.toBe(403);      // 脚本、自己的监控页照常
+  });
+  it("怎么算别的网站", async () => {
+    const start = (h: any) => call("POST", "/api/monitor/stream", h, { action: "stop" });
+    expect(await start({ ...HOST, "sec-fetch-site": "cross-site" })).toBe(403);
+    expect(await start({ ...HOST, origin: "null" })).toBe(403);
+    expect(await start({ host: "localhost:5000", origin: "http://localhost:3000", "sec-fetch-site": "same-site" })).toBe(403);      // 本机另一个端口上的网页也不是我们的
+    // 反向代理把 Host 改成了内部地址：看浏览器自己的判断，或者代理留下的原主机名
+    expect(await start({ host: "127.0.0.1:5000", origin: "https://k.ts.net", "sec-fetch-site": "same-origin" })).toBe(200);
+    expect(await start({ host: "127.0.0.1:5000", origin: "http://k.lan", "x-forwarded-host": "k.lan" })).toBe(200);
+  });
+  it("带着口令或配对令牌的不拦：别的网站拿不到", async () => {
+    const { token } = ctx.clients!.create("手机");
+    expect(await call("POST", "/api/monitor/stream", { ...EVIL, "x-client-token": token }, { action: "stop" })).toBe(200);
+    ctx.cfg.apiToken = "k";
+    expect(await call("POST", "/api/monitor/stream", { ...EVIL, "x-api-token": "k" }, { action: "stop" })).toBe(200);
+    expect(await call("POST", "/api/monitor/stream", EVIL, { action: "stop" })).toBe(401);
   });
 });

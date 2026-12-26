@@ -279,6 +279,7 @@ export function registerChat(r: Router, ctx: Ctx) {
 
   /** 设备顶栏 ROLE 键：切到下一个角色，直接回新角色的问候语音 */
   r.post("/role/cycle", async (req) => {
+    if (ctx.crossSite(req)) return json({ error: "不接受别的网站发来的请求" }, 403);
     const dev = validateDeviceId(req.header("X-Device-Id"));
     if (!ctx.state.checkRate(dev) || !ctx.ipRateOk(req)) return tooMany();
     ctx.deviceHere(dev);

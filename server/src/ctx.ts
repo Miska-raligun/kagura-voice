@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Config, Dirs, RoleDef } from "./config.ts";
-import { viaProxy, type Req } from "./http/router.ts";
+import { foreignSite, json, viaProxy, type Req, type Res } from "./http/router.ts";
 import type { Voice, VoiceRef } from "./voice/types.ts";
 import type { Brain } from "./brain/types.ts";
 import type { MqttHub } from "./mqtt.ts";
@@ -98,6 +98,16 @@ export class Ctx {
   tokenOk(req: Req) {
     return !this.cfg.apiToken || req.header("X-Api-Token") === this.cfg.apiToken || !!this.clients?.fromReq(req);
   }
+
+  /**
+   * 会改东西 / 让设备动起来的接口用它（只读的用 tokenOk）：口令不对 401；没设口令时，别的网站的网页发来的 403。
+   * 带着口令或配对令牌的不看来源——别的网站拿不到。返回 null = 放行。
+   */
+  denyWrite(req: Req): Res | null {
+    if (!this.tokenOk(req)) return json({ error: "invalid or missing X-Api-Token" }, 401);
+    return this.crossSite(req) ? json({ error: "不接受别的网站发来的请求" }, 403) : null;
+  }
+  crossSite(req: Req) { return !this.cfg.apiToken && !this.clients?.fromReq(req) && foreignSite(req); }
 
   /** 来源 IP 兜底桶：防 device_id 换名刷请求 */
   ipRateOk(req: Req) { return this.state.checkRate(req.remoteAddr, "ip", IP_RATE_MAX); }

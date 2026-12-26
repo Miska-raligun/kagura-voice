@@ -13,17 +13,9 @@ import MONITOR_HTML from "../../../web/monitor.html";
 
 const unauthorized = () => json({ error: "invalid or missing X-Api-Token" }, 401);
 
-/** 别的网站的网页发来的（设成「全部设备受信」时也不能算主人） */
-const foreignSite = (req: Req) => {
-  if (req.header("Sec-Fetch-Site") === "cross-site") return true;
-  const o = req.header("Origin");
-  if (!o) return false;
-  try { return new URL(o).host !== req.header("Host"); } catch { return true; }
-};
-
 export function registerMonitor(r: Router, ctx: Ctx) {
-  /** 提示词是请求里带来的：本机、带对了口令（先过 tokenOk）、配对过的手机、受信设备发的才算主人的，能动高风险工具 */
-  const fromOwner = (req: Req, dev: string) => isLocal(req) || !!ctx.cfg.apiToken || !!ctx.clients?.fromReq(req) || (!foreignSite(req) && ctx.deviceTrusted(req, dev));
+  /** 提示词是请求里带来的：别的网站发来的先被 denyWrite 挡掉；本机、带对了口令、配对过的手机、受信设备发的才算主人的，能动高风险工具 */
+  const fromOwner = (req: Req, dev: string) => isLocal(req) || !!ctx.cfg.apiToken || !!ctx.clients?.fromReq(req) || ctx.deviceTrusted(req, dev);
   /** 页面本身不校验 token，数据接口才校验（否则没地方填 token） */
   r.get("/monitor", () => bytes(Buffer.from(MONITOR_HTML, "utf8"), "text/html; charset=utf-8"));
 
@@ -67,7 +59,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
 
   /** 网页/agent 切换角色：落盘后先 MQTT 发换图命令再推问候（问候播出时已是新图） */
   r.post("/role", async (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json() ?? {};
     const dev = validateDeviceId(data.device_id);
     const target = ctx.roles.set(dev, String(data.role ?? ""));
@@ -83,7 +76,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
   // ── 直播 ──
   /** 开/续/停直播。网页按续期周期的一半反复调 start；页面关掉后设备会自己超时收摊 */
   r.post("/api/monitor/stream", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json() ?? {};
     const dev = validateDeviceId(data.device_id ?? "cores3");
     const action = data.action ?? "start";
@@ -112,7 +106,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
   // ── 拍照 / 识别 ──
   /** 网页「拍完让它说一句」：对已拍到的照片做识别 + 播报，后台跑 */
   r.post("/api/monitor/describe", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json() ?? {};
     const rec = ctx.state.photoResults.get(String(data.request_id ?? ""));
     if (!rec || rec.status !== "done") return json({ error: "没有这张照片，或它还没拍好" }, 404);
@@ -125,7 +120,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
 
   /** 网页「拍一张」：直播中默认抓当前帧；hires=true 才让设备切回 QVGA 拍一张 */
   r.post("/api/monitor/capture", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json() ?? {};
     const dev = validateDeviceId(data.device_id ?? "cores3");
     if (!ctx.state.checkRate(dev, "capture", CAPTURE_RATE_MAX)) return json({ error: "拍照过于频繁，请稍后再试" }, 429);
@@ -139,7 +135,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
 
   // ── 定时拍照计划 ──
   r.post("/api/monitor/schedules", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const data = req.json() ?? {};
     try {
       const dev = validateDeviceId(data.device_id ?? "cores3");
@@ -150,7 +147,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
   });
 
   const editSchedule = (method: "PATCH" | "DELETE") => (req: any) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const sid = req.params.sid;
     if (method === "DELETE") return ctx.schedules.remove(sid) ? json({ status: "ok" }) : json({ error: "unknown schedule id" }, 404);
     const data = req.json() ?? {};
@@ -168,7 +166,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
 
   /** 立即试跑：后台执行（拍照 + 识别可能几十秒），结果去 state 里看 */
   r.post("/api/monitor/schedules/<sid>/run", (req) => {
-    if (!ctx.tokenOk(req)) return unauthorized();
+    const no = ctx.denyWrite(req);
+    if (no) return no;
     const sid = req.params.sid;
     if (!ctx.schedules.get(sid)) return json({ error: "unknown schedule id" }, 404);
     ctx.schedules.runNow(sid).catch((e) => console.log(`[snapshot] ⚠️  ${e.message}`));
