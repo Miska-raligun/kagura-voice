@@ -61,7 +61,7 @@ export function killTree(pid: number | undefined) {
 export function runShell(sc: ShellCmd, opts: { cwd: string; timeoutSecs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; onOutput?: (s: string) => void }): Promise<ExecResult> {
   const t0 = Date.now();
   return new Promise((resolve) => {
-    let out = "", size = 0, timedOut = false, done = false;
+    let out = "", timedOut = false, done = false;
     let child;
     try {
       child = spawn(sc.bin, sc.args, {
@@ -70,9 +70,9 @@ export function runShell(sc: ShellCmd, opts: { cwd: string; timeoutSecs: number;
       });
     } catch (e: any) { resolve({ code: null, output: "", timedOut: false, ms: 0, error: e.message }); return; }
     const onData = (s: string) => {
-      if (size >= CAPTURE_LIMIT) return;
-      size += s.length;
       out += s;
+      // 太多就丢中间，留开头和最近的
+      if (out.length > CAPTURE_LIMIT) out = `${out.slice(0, CAPTURE_LIMIT / 4)}\n…（中间省略）…\n${out.slice(-CAPTURE_LIMIT / 4)}`;
       opts.onOutput?.(out);
     };
     for (const st of [child.stdout!, child.stderr!]) st.setEncoding("utf8").on("data", onData);     // setEncoding：断在汉字中间的字节留到下一块

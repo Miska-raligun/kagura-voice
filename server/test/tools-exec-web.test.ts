@@ -191,3 +191,10 @@ it.skipIf(isWin)("输出分几次到、正好断在汉字中间：不出乱码",
   const r = await runShell(shellFor(`printf '\\xe4\\xbd'; sleep 0.2; printf '\\xa0好'`, "bash"), { cwd: tmpdir(), timeoutSecs: 5 });
   expect(r.output).toBe("你好");
 });
+
+it.skipIf(isWin)("输出超过上限：开头和结尾都在（报错一般在结尾），总量有上限", async () => {
+  const r = await runShell(shellFor(`echo BEGIN; head -c 5000000 /dev/zero | tr '\\0' a; echo; echo FINAL_ERROR; exit 1`, "bash"), { cwd: tmpdir(), timeoutSecs: 20 });
+  expect(r.output.startsWith("BEGIN")).toBe(true);
+  expect(clipOutput(r.output)).toContain("FINAL_ERROR");
+  expect(r.output.length).toBeLessThan(3_000_000);
+}, 30_000);
