@@ -349,3 +349,38 @@ it("编号撞上以前留下的副本（换了数据目录、导入旧备份）�
   expect((await again.create({ task: "write b.txt=1", agents: ["cc"], source: "admin" })).id).toBe(2);
   await again.wait(2);
 });
+
+describe("副本里它自己又建了一个 git 仓库（git 只记一个指针，删掉副本内容就没了）", () => {
+  const work = async (commit: boolean) => {
+    const k = setup();
+    await k.works.create({ task: "write a.txt=two", agents: ["cc"], source: "admin" });
+    const r = (await k.works.wait(1)).runs[0], app = path.join(r.dir, "app 目录");
+    fs.mkdirSync(app); fs.writeFileSync(path.join(app, "x.txt"), "x"); sh(app, "init", "-q");
+    if (commit) { sh(app, "add", "-A"); sh(app, "commit", "-qm", "i"); }
+    return { ...k, r, app };
+  };
+  it.each([["提交过", true], ["还没提交过", false]])("%s：看得到、不给合并并说清楚；去掉里面的 .git 就能合", async (_n, commit) => {
+    const k = await work(commit);
+    expect((await k.works.measure(1, "cc")).files.map((f) => f.path.replace(/\/$/, "")).sort()).toEqual(["a.txt", "app 目录"]);
+    await expect(k.works.merge(1, "cc", "main")).rejects.toThrow(/app 目录.*git 仓库/);
+    expect(read(k.repo, "a.txt")).toBe("one\n");
+    expect(read(k.app, "x.txt")).toBe("x");
+    fs.rmSync(path.join(k.app, ".git"), { recursive: true });
+    await k.works.merge(1, "cc", "main");
+    expect(read(k.repo, "app 目录", "x.txt")).toBe("x");
+  });
+  it("它自己 git add 过也一样；项目本来就有的子模块不拦", async () => {
+    const k = await work(true);
+    sh(k.r.dir, "add", "-A"); sh(k.r.dir, "commit", "-qm", "w");
+    await expect(k.works.merge(1, "cc", "main")).rejects.toThrow(/git 仓库/);
+    fs.writeFileSync(path.join(k.r.dir, ".gitmodules"), '[submodule "x"]\n\tpath = app 目录\n\turl = https://example.com/x\n');
+    expect((await k.works.merge(1, "cc", "main")).text).toContain("合并进 main 了");
+  });
+  it.each([["提交过", true], ["还没提交过", false]])("%s：丢弃时存不下来，副本就留着并告诉主人在哪；记录能清掉", async (_n, commit) => {
+    const k = await work(commit);
+    expect((await k.works.drop(1, "cc")).text).toContain(k.r.dir);
+    expect(read(k.app, "x.txt")).toBe("x");
+    expect(k.works.holds("cc")).toBe(false);
+    k.works.remove(1);
+  });
+});

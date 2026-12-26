@@ -13,7 +13,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentInfo, AgentRegistry } from "../registry.ts";
 import type { RunRequest, RunResult } from "../runtime.ts";
-import { ConflictError, addWorktree, relativeGitLink, commitAll, currentBranch, git, gitRaw, merge, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
+import { ConflictError, addWorktree, relativeGitLink, commitAll, currentBranch, git, gitRaw, merge, nested, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
 import { validateCwd, type Place } from "./host.ts";
 import { distroOf, toHost, wslHome } from "./wsl.ts";
 
@@ -237,6 +237,8 @@ export class Works {
       return { tree: r.commit, files: await stat(w.repo, from, r.commit) };
     }
     const tree = await snapshot(r.dir), files = await stat(r.dir, w.base, tree);
+    // 刚 git init、还没提交的目录进不了 tree，也列出来，免得看着像没改
+    for (const n of await nested(r.dir)) if (n.unborn) files.push({ path: `${n.path}/`, add: 0, del: 0, binary: false });
     this.patchRun(id, agent, { files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0) });
     return { tree, files };
   }
@@ -261,6 +263,8 @@ export class Works {
       if (!cur) throw bad("主目录现在不在任何分支上，先切到要合并进去的分支", 409);
       if (cur !== (into ?? w.branch)) throw bad(`主目录现在在 ${cur} 分支，不是 ${into ?? w.branch}。确认要合到哪里再来`, 409);
       const who = this.agents.get(agent)?.name ?? agent;
+      const inner = await nested(r.dir);
+      if (inner.length) throw bad(`副本里的 ${inner.map((n) => n.path).join("、")} 自己是一个 git 仓库，直接合并会丢掉里面的内容，先没合。可以让它把那里面的 .git 删掉（内容留着）再来`, 409);
       const commit = await commitAll(r.dir, `${w.title}（${who}）`);
       if (!(await stat(w.repo, w.base, commit)).length) throw bad("它没有改任何文件，没什么可合并的");
       let done: string;
@@ -277,6 +281,15 @@ export class Works {
   drop(id: number, agent: string): Promise<{ text: string }> {
     return this.exclusive(id, agent, async (w, r) => {
       let commit = "";
+      /** 存不下来的不删：记录清掉，副本留在原处 */
+      const keep = (why: string) => {
+        const text = `${why}，存不下来，副本没删，还在 ${r.dir}，不要的话自己删掉`;
+        this.patchRun(id, agent, { status: "dropped", commit: "", error: text });
+        console.log(`[works] 🗑️  #${id} ${agent} 丢弃了，${text}`);
+        return { text: `丢弃了。${text}` };
+      };
+      const inner = fs.existsSync(r.dir) ? await nested(r.dir) : [];
+      if (inner.length) return keep(`里面的 ${inner.map((n) => n.path).join("、")} 自己是一个 git 仓库`);
       if (fs.existsSync(r.dir)) {
         const c = await commitAll(r.dir, `${w.title}（丢弃前的样子）`);
         if (c !== w.base) commit = c;

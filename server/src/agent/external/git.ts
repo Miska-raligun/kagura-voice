@@ -65,6 +65,23 @@ async function identity(repo: string): Promise<string[]> {
   return r.out.trim() ? [] : ["-c", "user.name=Kagura", "-c", "user.email=kagura@localhost"];
 }
 
+/**
+ * 副本里不属于这个项目的 git 仓库（外部 agent 自己 git init / clone 的）。git 只会记一个指向它的指针，内容带不走；
+ * 还没提交过的（unborn）连指针都记不了，git add 会直接失败。写在 .gitmodules 里的是正经子模块，不算
+ */
+export async function nested(wt: string): Promise<{ path: string; unborn: boolean }[]> {
+  const own = new Set((await gitRaw(wt, ["config", "-z", "-f", ".gitmodules", "--get-regexp", "\\.path$"])).out.split("\0").filter(Boolean).map((l) => l.slice(l.indexOf("\n") + 1)));
+  // 没跟踪的里面，以 / 结尾的就是另一个仓库；已经 add 过的是 160000 那种条目
+  const loose = (await git(wt, ["ls-files", "-o", "--exclude-standard", "-z"])).split("\0").filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+  const added = (await git(wt, ["ls-files", "-s", "-z"])).split("\0").filter((l) => l.startsWith("160000 ")).map((l) => l.slice(l.indexOf("\t") + 1));
+  const out = [];
+  for (const p of new Set([...loose, ...added])) {
+    const dir = path.join(wt, p);
+    if (!own.has(p) && fs.existsSync(path.join(dir, ".git"))) out.push({ path: p, unborn: !!(await gitRaw(dir, ["rev-parse", "-q", "--verify", "HEAD"])).code });
+  }
+  return out;
+}
+
 /** 工作目录现在的样子（含没提交的、新建的，不含 .gitignore 掉的）存成一个 tree。用临时索引，不动它自己的暂存区 */
 export async function snapshot(wt: string): Promise<string> {
   const idx = path.join(os.tmpdir(), `kagura-idx-${crypto.randomUUID()}`);
@@ -76,7 +93,8 @@ export async function snapshot(wt: string): Promise<string> {
       const t = Math.floor(fs.statSync(own).mtimeMs / 1000);
       fs.utimesSync(idx, t, t);
     }
-    await git(wt, ["add", "-A"], { GIT_INDEX_FILE: idx });
+    const skip = (await nested(wt)).filter((n) => n.unborn).map((n) => `:(exclude,top,literal)${n.path}`);
+    await git(wt, ["add", "-A", ...(skip.length ? ["--", ".", ...skip] : [])], { GIT_INDEX_FILE: idx });
     return await git(wt, ["write-tree"], { GIT_INDEX_FILE: idx });
   } finally { fs.rmSync(idx, { force: true }); fs.rmSync(`${idx}.lock`, { force: true }); }
 }
