@@ -41,24 +41,63 @@ export function decodeEntities(s: string): string {
   });
 }
 
-export const stripTags = (s: string) => decodeEntities(s.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+// 下面这几个都是从头扫到尾一遍过，不用「<x[\s\S]*?</x>」这类正则：遇到一大串没收尾的标签会从每个起点重新扫到结尾，
+// 几百 KB 的网页就能把整个进程卡住几十秒（同一个进程还在给设备送音频）
+const lower = (s: string) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase());      // 只转 ASCII：长度不变，下标对得上原文
+
+/** 从左到右把标签换成 tag() 给的文字；tag 返回数字 = 直接跳到那个位置 */
+function replaceTags(s: string, tag: (at: number, end: number) => string | number): string {
+  let out = "", p = 0;
+  for (;;) {
+    const lt = s.indexOf("<", p), gt = lt < 0 ? -1 : s.indexOf(">", lt + 1);
+    if (gt < 0) return out + s.slice(p);
+    out += s.slice(p, lt);
+    if (gt === lt + 1) { out += "<>"; p = gt + 1; continue; }
+    const r = tag(lt, gt + 1);
+    if (typeof r === "number") p = r; else { out += r; p = gt + 1; }
+  }
+}
+
+/** 第一个 <name …> 的内容（last = 到最后一个收尾标签）；没有或没收尾 = null */
+function inner(s: string, low: string, name: string, last = false): { at: number; text: string } | null {
+  for (let i = low.indexOf(`<${name}`); i >= 0; i = low.indexOf(`<${name}`, i + 1)) {
+    if (/[\w-]/.test(low[i + name.length + 1] ?? "")) continue;
+    const from = low.indexOf(">", i) + 1, to = from ? (last ? low.lastIndexOf(`</${name}>`) : low.indexOf(`</${name}>`, from)) : -1;
+    return to >= from && from ? { at: i, text: s.slice(from, to) } : null;
+  }
+  return null;
+}
+
+export const stripTags = (s: string) => decodeEntities(replaceTags(s, () => "")).replace(/\s+/g, " ").trim();
+
+const DROP = new Set(["script", "style", "noscript", "svg", "template", "iframe", "head", "nav", "footer", "form"]);
+const BLOCK = new Set(["p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "table", "ul", "ol", "blockquote", "pre", "header", "dd", "dt"]);
 
 /** 网页正文：去掉脚本 / 样式 / 导航，块级元素换行，压掉多余空白 */
 export function htmlToText(html: string): { title: string; text: string } {
-  const title = stripTags(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "");
-  let body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
+  const all = lower(html);
+  const title = stripTags(inner(html, all, "title")?.text ?? "");
+  let body = inner(html, all, "body", true)?.text ?? html, low = lower(body);
   // 有 <article> / <main> 就只要它（少吃导航栏和页脚）
-  const main = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/i.exec(body);
-  if (main && main[2].length > 500) body = main[2];
-  body = body
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|form)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<li\b[^>]*>/gi, "\n· ")
-    .replace(/<\/(p|div|section|article|h[1-6]|li|tr|table|ul|ol|blockquote|pre|header|dd|dt)>/gi, "\n")
-    .replace(/<(h[1-6])\b[^>]*>/gi, "\n## ")
-    .replace(/<td\b[^>]*>/gi, " | ")
-    .replace(/<[^>]+>/g, "");
+  const main = [inner(body, low, "article"), inner(body, low, "main")].filter((x) => x !== null).sort((a, b) => a.at - b.at)[0];
+  if (main && main.text.length > 500) { body = main.text; low = lower(body); }
+  const open = new Set<string>();                    // 找过、后面没有收尾的，不再从头找
+  const skipTo = (end: string, from: number) => {
+    if (open.has(end)) return 0;
+    const i = low.indexOf(end, from);
+    if (i < 0) open.add(end);
+    return i < 0 ? 0 : i + end.length;
+  };
+  const name = /<(\/?)([a-z][a-z0-9-]*)/y;
+  body = replaceTags(body, (at) => {
+    if (low.startsWith("<!--", at)) return skipTo("-->", at + 4) || "";
+    name.lastIndex = at;
+    const m = name.exec(low);
+    if (!m) return "";
+    if (m[1]) return BLOCK.has(m[2]) ? "\n" : "";
+    if (DROP.has(m[2])) return skipTo(`</${m[2]}>`, at) || "";
+    return m[2] === "br" ? "\n" : m[2] === "li" ? "\n· " : /^h[1-6]$/.test(m[2]) ? "\n## " : m[2] === "td" ? " | " : "";
+  });
   const text = decodeEntities(body)
     .replace(/[ \t 　]+/g, " ")
     .split("\n").map((l) => l.trim()).filter((l, i, a) => l || (a[i - 1] ?? "") !== "")

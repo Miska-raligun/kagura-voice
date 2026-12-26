@@ -208,3 +208,17 @@ it.skipIf(isWin)("服务端退出：后台命令一起停（以前留在那儿�
   expect(j.status).toBe("running");
   try { await runShutdownHooks(); expect(j.status).toBe("stopped"); } finally { j.stop(); }
 });
+
+describe("网页转文字", () => {
+  it.each([["注释", "<!--"], ["脚本", "<script "], ["标题", "<title "], ["正文", "<body "], ["主栏", "<main>"], ["尖括号", "<"], ["标题里的尖括号", "<title>" + "<".repeat(99)]])("一大串没收尾的%s：很快就转完（以前几百 KB 就卡住几十秒，设备的音频也跟着停）", (_n, u) => {
+    const t0 = performance.now();
+    htmlToText(u.repeat(Math.ceil(300_000 / u.length)));
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+  it("正常网页照旧：去掉脚本 / 导航 / 注释，块级换行，标题、列表、表格", () => {
+    const r = htmlToText(`<html><head><title>天气 &amp; 新闻</title><style>a{}</style></head><BODY class="x"><!-- <p>藏起来的</p> --><nav>导航</nav><header>页头</header>
+      <h2 id="a">今天</h2><p>晴<br/>25&deg; <b>不热</b></p><ul><li>一</li><li>二</li></ul><table><tr><td>甲</td><td>乙</td></tr></table><SCRIPT>if (a < b) { x("</p>") }</SCRIPT><my-nav>留着</my-nav>1 < 2</BODY></html>`);
+    expect(r.title).toBe("天气 & 新闻");
+    expect(r.text).toBe("页头\n\n## 今天\n晴\n25&deg; 不热\n\n· 一\n\n· 二\n\n| 甲 | 乙\n\n留着1 < 2");
+  });
+});

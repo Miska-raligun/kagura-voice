@@ -75,3 +75,5 @@
   服务器发 `notifications/message`、`logger: "kagura.wake"`、`data` 是给她的指示 → 配了 `wake` 才理（**没配就整个丢掉，也不能当 notify 念出来**——那是给 agent 的话，不是给主人的）→ 跑一轮：
   会话 `<agent>:mcp:<服务器>`（只留最近 `HEARTBEAT_KEEP` 条）、`purpose: "cron"`（后台场景：**没有 `ownerOnly` 的工具**，别改成会落到 owner 场景的 purpose）、可信；回 `NO_REPLY` 不发也不进历史，有话说走 `notifyOwner`（按这个服务器 notify 的投递目标）。
   每次是一轮模型调用：同一服务器两次之间至少 `WAKE_MIN_MS`（2 分钟），上一次没看完不叠着跑；开了 wake 的服务器和 notify 一样要一直连着（`retryLater`）。管理界面「叫她看一眼」= `POST /api/admin/mcp/<名>/test-wake`。日志 `👀`，health `mcp_wake`，用量场景「MCP 叫醒」。
+- **处理网页别用会回溯的正则（LRN 2026-12-26）**：`htmlToText` 以前用 `<script[\s\S]*?</script>` 这类正则，页面里有一长串没收尾的标签时从每个起点都要扫到结尾，几百 KB 就能把事件循环卡住几十秒——那段时间给设备的音频、MQTT、管理界面全停。
+  现在是从头到尾扫一遍（`replaceTags` / `inner` / `skipTo`，找过没有的收尾标签记下来不再找）。对外来的内容新写正则，先拿几百 KB 的重复输入试一下。
