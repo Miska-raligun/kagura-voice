@@ -103,9 +103,11 @@ export function isPrivateIp(ip: string): boolean {
       || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
   }
   if (v === 6) {
-    const x = ip.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
-    if (mapped) return isPrivateIp(mapped[1]);
+    let x = ip.toLowerCase();
+    try { x = new URL(`http://[${ip}]/`).hostname.slice(1, -1); } catch { /* 带网卡名的（fe80::1%eth0）：按原样判 */ }
+    // 里面包着 IPv4 的（::ffff:127.0.0.1，标准写法是 ::ffff:7f00:1）按那个 IPv4 判
+    const v4 = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(x);
+    if (v4) { const [a, b] = [parseInt(v4[1], 16), parseInt(v4[2], 16)]; return isPrivateIp(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`); }
     return x === "::" || x === "::1" || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || /^ff/.test(x);
   }
   return false;

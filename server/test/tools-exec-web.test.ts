@@ -175,3 +175,8 @@ describe("联网", () => {
     expect(webTools(cfg)(scopeOf(false), reg.get("main")!)).toEqual([]);
   });
 });
+
+it("写成 IPv6 的内网 IPv4 地址也不去；公网的照常", () => {
+  for (const h of ["::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:c0a8:0101", "::7f00:1", "64:ff9b::7f00:1"]) expect(isPrivateIp(h), h).toBe(true);
+  for (const h of ["::ffff:93.184.216.34", "2606:4700::1111"]) expect(isPrivateIp(h), h).toBe(false);
+});
