@@ -21,6 +21,7 @@ export function parseTar(buf: Buffer): TarEntry[] {
     const h = buf.subarray(off, off + 512);
     if (h.every((x) => x === 0)) break;
     const size = oct(h, 124, 12);
+    if (!(size >= 0)) throw new Error("tar 包损坏（文件大小不对）");       // 负数会让 off 倒退，永远走不完
     const type = String.fromCharCode(h[156] || 48);
     const data = buf.subarray(off + 512, off + 512 + size);
     off += 512 + Math.ceil(size / 512) * 512;

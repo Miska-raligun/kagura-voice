@@ -7,6 +7,7 @@ import { tmpdir, makeRuntime } from "./helpers.ts";
 import { parseTar, extractTar } from "../src/util/tar.ts";
 import { PackageManager, parseSource, discoverResources, pkgId } from "../src/agent/packages.ts";
 import { Extensions, resolveBare } from "../src/agent/extensions.ts";
+import { spawnSync } from "node:child_process";
 
 /** 造一个 tar（ustar），可选 gzip */
 export function makeTar(files: Record<string, string | Buffer>, gz = true): Buffer {
@@ -270,3 +271,14 @@ it("依赖名里带路径的包：拒绝安装，包目录外面的东西不动"
   expect(fs.readdirSync(path.join(d, "agents"))).toEqual(["MEMORY.md"]);
   expect(r).toContain("依赖名");
 });
+
+it("tar 头里的大小写坏了（负数、不是数字）：报错，不死循环", () => {
+  for (const size of ["-1000", "zzz"]) {
+    const t = makeTar({ "package/a.txt": "x" }, false); t.write(size.padEnd(12, "\0"), 124, "latin1"); t.write("x", 156, "latin1");
+    const f = path.join(tmpdir("badtar"), "a.tar"); fs.writeFileSync(f, t);
+    // 坏的时候是死循环，得放到另一个进程里跑
+    const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e",
+      `import fs from "node:fs"; import { parseTar } from ${JSON.stringify(new URL("../src/util/tar.ts", import.meta.url).href)}; parseTar(fs.readFileSync(${JSON.stringify(f)}))`], { encoding: "utf8", timeout: 5000 });
+    expect(r.stderr, size).toContain("损坏");
+  }
+}, 20_000);
