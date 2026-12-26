@@ -82,3 +82,5 @@ describe("提醒：宁可交给大脑，也不设错时间", () => {
     "%s：听不懂的日期和重复都交给大脑", (t) => expect(matchReminder(t, LT)).toBeNull());
   it("报出来的日子对得上", () => expect(matchReminder("明天晚上十二点提醒我", LT)![2]).toContain("后天0点00分"));
 });
+
+it.each(["明天星期几", "后天周几", "昨天是星期几", "下个月三号星期几"])("%s：问的不是今天，交给大脑", (t) => expect(match(t, LT)).toBeNull());

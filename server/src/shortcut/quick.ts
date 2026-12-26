@@ -29,7 +29,8 @@ const RULES: [RegExp, (d: Date) => string][] = [
 export function match(text: string, localTime = ""): string | null {
   if (!text) return null;
   const d = parseLocalTime(localTime);
-  for (const [re, fn] of RULES) if (re.test(text)) return fn(d);
+  const otherDay = /[明后昨前]天|[号月]|[上下]个?[周週星礼]/.test(text);
+  for (const [re, fn] of RULES) if (re.test(text) && !(fn === sayWeekday && otherDay && !text.includes("今天"))) return fn(d);
   return null;
 }
 
