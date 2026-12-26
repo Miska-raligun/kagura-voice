@@ -167,3 +167,15 @@ describe("版本记录", () => {
     expect(absToRel("c:\\x", true)).toBe("C/x");
   });
 });
+
+it("git 用不了：排队的改动记不成也要放掉，不能越攒越多", async () => {
+  const e = makeRuntime();
+  const h = new FileHistory();
+  h.open(e.root, e.reg);
+  (h as any).git = async () => { throw new Error("这台电脑上没装 git"); };
+  for (let i = 0; i < 5; i++) h.write(path.join(e.reg.get("main")!.workspace, "a.md"), `${i}`, "t", "main");
+  await h.settle();
+  const left = (h as any).states.get("agent-main").edits.length;
+  h.close();
+  expect(left).toBe(0);
+});

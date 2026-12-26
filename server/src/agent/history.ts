@@ -163,6 +163,13 @@ export class FileHistory {
     const s = this.state(root);
     return this.locked(root, async () => {
       if (!s.edits.length) return;
+      const n = s.edits.length;
+      try { await this.record(root, s); }
+      // 写失败也不留着重试：文件本身已经写好了，下次扫描会按最后的样子补一版
+      finally { s.edits.splice(0, n); }
+    });
+  }
+  private async record(root: string, s: State) {
       // 还没记过底就先记：不然后面那次扫描会把所有老文件算成「新建」，撤销它就把人设删了
       if (!(await this.tree(root)).size && root !== "files") await this.scan(root, "", "开始记录", "");
       const tree = await this.tree(root), now = new Map<string, string | undefined>(), commits: Commit[] = [], batch = [...s.edits];
@@ -178,9 +185,7 @@ export class FileHistory {
         if (e.before && blobSha(e.before) !== head(e.rel)) put(e, e.before, { who: "", why: head(e.rel) ? "直接改的文件" : "开始记录", session: "" });
         if ((e.after ? blobSha(e.after) : undefined) !== head(e.rel)) put(e, e.after, e);
       }
-      // 写失败也不留着重试：文件本身已经写好了，下次扫描会按最后的样子补一版
-      try { await this.commit(root, commits); } finally { s.edits.splice(0, batch.length); }
-    });
+      await this.commit(root, commits);
   }
 
   /** 过一会儿扫这些范围（连着来的合成一次） */
