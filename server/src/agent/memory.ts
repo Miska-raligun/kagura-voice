@@ -167,8 +167,15 @@ const cosine = (a: Float32Array, b: Float32Array) => {
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 };
 
-/** USER.md 里系统自动追加的那一节（标题之后都算） */
+/** USER.md 里系统自动追加的那一节（到下一个标题为止；后面的小节是主人自己写的） */
 export const USER_AUTO_HEAD = "## 自动记录（她从对话里记下的，可以挪到上面、改、删）";
+/** USER.md 拆成：前面手写的 / 自动记录 / 后面手写的（从下一个标题起）。没有自动记录就全算手写 */
+export function splitUser(text: string): { hand: string; auto: string; tail: string } {
+  const at = text.indexOf(USER_AUTO_HEAD);
+  if (at < 0) return { hand: text, auto: "", tail: "" };
+  const rest = text.slice(at + USER_AUTO_HEAD.length), next = /^#{1,6}\s/m.exec(rest)?.index ?? rest.length;
+  return { hand: text.slice(0, at), auto: rest.slice(0, next), tail: rest.slice(next) };
+}
 /**
  * 一条要记的事像不像「当天的流水」：开头是时刻 / 日期（「22:14 heartbeat…」「10-31 …」），或「今天 / 刚才 / 今晚…」起头。
  * 这种写进 MEMORY.md 会被当成长期事实、每轮自动回忆出来，过几天就成了误导
@@ -469,15 +476,14 @@ export class MemoryIndex {
       // 有共享人设就记进共享的 USER.md：谁记的全家 agent 都知道
       const p = sharedPath("USER.md") || path.join(ws, "USER.md");
       const cur = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "";
-      const at = cur.indexOf(USER_AUTO_HEAD);
-      const auto = at >= 0 ? cur.slice(at + USER_AUTO_HEAD.length) : "";
+      const { hand, auto, tail } = splitUser(cur), has = cur.includes(USER_AUTO_HEAD);
       if (auto.includes(t) || personaText(ws, "USER.md").includes(t)) return "USER.md";
       if (Array.from(auto).length + Array.from(t).length > USER_AUTO_MAX) {
         console.log(`[memory] ⚠️  ${this.agent.id} USER.md 的「自动记录」满了（${USER_AUTO_MAX} 字），这条改记进 MEMORY.md——到管理界面整理一下 USER.md`);
         return `${this.write("long", t, now, tag, prov)}（没记进 USER.md：USER.md 的「自动记录」已满 ${USER_AUTO_MAX} 字，先记进了长期记忆；告诉主人到管理界面整理一下 USER.md，别自己去改文件）`;
       }
-      const base = at >= 0 ? cur.replace(/\n*$/, "\n") : cur.replace(/\n*$/, cur.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n";
-      history.write(p, base + `- ${t}\n`, "记关于主人的事", this.agent.id);
+      const base = has ? (hand + USER_AUTO_HEAD + auto).replace(/\n*$/, "\n") : cur.replace(/\n*$/, cur.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n";
+      history.write(p, base + `- ${t}\n` + (tail && `\n${tail}`), "记关于主人的事", this.agent.id);
       return "USER.md";
     }
     if (target === "long") {

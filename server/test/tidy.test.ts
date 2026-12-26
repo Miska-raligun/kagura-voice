@@ -5,7 +5,8 @@ import { describe, it, expect } from "vitest";
 import { makeRuntime } from "./helpers.ts";
 import { MemoryTidy, tidyTools, describe as describeTidy, ARCHIVE_FILE, DOC_ARCHIVE, parseTidy, parseDocOps, RESUME_MAX, JOB_TTL_DAYS } from "../src/agent/tidy.ts";
 import { setSharedDir } from "../src/agent/persona.ts";
-import { USER_AUTO_HEAD } from "../src/agent/memory.ts";
+import { USER_AUTO_HEAD, MemoryIndex } from "../src/agent/memory.ts";
+import { DatabaseSync } from "node:sqlite";
 
 function setup(host: any = {}) {
   const env = makeRuntime();
@@ -246,4 +247,36 @@ it("整理卡满次数停下来等主人；放了两周还没人管就作废，�
   expect(await t.tick(now)).toEqual([]);
   now += (JOB_TTL_DAYS + 7) * 86400_000;
   expect(await t.tick(now)).toEqual(["main"]);
+});
+
+describe("主人自己写的、不是清单条目的文字", () => {
+  const files = (ws: string) => [path.join(ws, "USER.md"), path.join(ws, "MEMORY.md")];
+  it("写在 USER.md「自动记录」后面的小节、夹在里面的段落：整理后都还在，没拿去整理", async () => {
+    const { ws, t, fake } = setup(), [u] = files(ws);
+    fs.writeFileSync(u, `# 主人\n\n${USER_AUTO_HEAD}\n- 女儿叫朵朵\n- 女儿叫朵朵，今年五岁\n家里有老人，晚上小声点\n\n## 过敏\n青霉素过敏，千万别忘\n- 花生也不行\n`);
+    fake.queue.push(json({ user: ["女儿叫朵朵，今年五岁"], ops: [], summary: "x" }));
+    expect((await t.run("main", "manual")).status).toBe("done");
+    expect(fs.readFileSync(u, "utf8")).toBe(`# 主人\n\n${USER_AUTO_HEAD}\n- 女儿叫朵朵，今年五岁\n家里有老人，晚上小声点\n\n## 过敏\n青霉素过敏，千万别忘\n- 花生也不行\n`);
+    expect(fake.calls.at(-1).full).not.toContain("花生");
+  });
+  it("后面还有主人的小节时，新记的关于主人的事仍然进「自动记录」", () => {
+    const { ws, reg } = setup(), [u] = files(ws);
+    fs.writeFileSync(u, `${USER_AUTO_HEAD}\n- 女儿叫朵朵\n\n## 过敏\n青霉素\n`);
+    new MemoryIndex(reg.get("main")!, new DatabaseSync(":memory:"), null).write("user", "喜欢喝茶");
+    expect(fs.readFileSync(u, "utf8")).toBe(`${USER_AUTO_HEAD}\n- 女儿叫朵朵\n- 喜欢喝茶\n\n## 过敏\n青霉素\n`);
+  });
+  it.each([["MEMORY.md 的段落", 1, "住在三楼", "搬到了八楼"], ["USER.md 后面的小节", 0, "青霉素", "头孢"]])("整理的时候主人改了%s：不写，改的还在；下次照常整理", async (_n, i, from, to) => {
+    const { ws, t, fake, models } = setup(), fsx = files(ws);
+    fs.writeFileSync(fsx[0], `# 主人\n\n${USER_AUTO_HEAD}\n- 女儿叫朵朵\n\n## 过敏\n青霉素\n`);
+    fs.writeFileSync(fsx[1], "# 长期记忆\n家庭情况：住在三楼\n- 猫叫团子\n- 狗叫旺财\n- 旧安排\n");
+    const quick = (models as any).quick.bind(models);
+    (models as any).quick = async (...a: any[]) => { fs.writeFileSync(fsx[i], fs.readFileSync(fsx[i], "utf8").replace(from, to)); return quick(...a); };
+    const reply = json({ user: ["女儿叫朵朵"], ops: [{ op: "delete", n: 3 }], summary: "x" });
+    fake.queue.push(reply, reply);
+    expect(await t.run("main", "manual")).toMatchObject({ status: "skipped" });
+    expect(fs.readFileSync(fsx[i], "utf8")).toContain(to);
+    expect((await t.run("main", "manual")).status).toBe("done");
+    expect(fs.readFileSync(fsx[i], "utf8")).toContain(to);
+    expect(fs.readFileSync(fsx[1], "utf8")).not.toContain("旧安排");
+  });
 });

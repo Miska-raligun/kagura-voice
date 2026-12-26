@@ -15,7 +15,7 @@ import path from "node:path";
 import type { AgentInfo, AgentRegistry } from "./registry.ts";
 import type { ModelRegistry } from "./models.ts";
 import { stripThinkText } from "./models.ts";
-import { USER_AUTO_HEAD, USER_AUTO_MAX, USER_ITEM_MAX, STALE_RECALLS } from "./memory.ts";
+import { splitUser, USER_AUTO_HEAD, USER_AUTO_MAX, USER_ITEM_MAX, STALE_RECALLS } from "./memory.ts";
 import { stripProv, stripAlias, provOf, pinnedOf, PINNED_HEAD, PINNED_MAX, TOPICS_DIR, topicName } from "./memfmt.ts";
 import { history } from "./history.ts";
 import { parseFiles, numbered, cleanOps, applyOps, batches, parseDocUnits, numberedDoc, cleanDocOps, applyDocOps, docBatches, halves } from "./tidy-ops.ts";
@@ -143,6 +143,8 @@ export interface TidyResult {
 }
 
 const items = (s: string) => s.split("\n").map((l) => l.trim()).filter((l) => /^[-*•]\s+/.test(l)).map((l) => l.replace(/^[-*•]\s+/, "").trim()).filter(Boolean);
+/** 不是清单条目的那些行（段落、标题） */
+const prose = (s: string) => s.split("\n").filter((l) => l.trim() && !/^\s*[-*•]\s+/.test(l)).join("\n");
 const chars = (a: string[]) => a.reduce((n, x) => n + Array.from(x).length, 0);
 const stampOf = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
 
@@ -505,9 +507,8 @@ export class MemoryTidy {
     const memText = read(memFile);
     const topicFiles = (() => { try { return fs.readdirSync(topicDir).filter((f) => f.endsWith(".md")).sort(); } catch { return []; } })();
     const topicText = new Map(topicFiles.map((f) => [f.slice(0, -3), read(path.join(topicDir, f))]));
-    const at = userText.indexOf(USER_AUTO_HEAD);
-    const hand = at >= 0 ? userText.slice(0, at) : userText;
-    const autoItems = at >= 0 ? items(userText.slice(at + USER_AUTO_HEAD.length)) : [];
+    const { hand, auto, tail } = splitUser(userText);
+    const autoItems = items(auto);
     const parsed = parseFiles([{ file: "MEMORY.md", text: memText || "# 长期记忆\n" }, ...[...topicText].map(([n, t]) => ({ file: `topics/${n}.md`, text: t }))]);
     const all = parsed.items;
     const plainText = (x: string) => stripAlias(stripProv(x));
@@ -622,14 +623,15 @@ export class MemoryTidy {
     // 写回之前再读一遍：原来的条目都还在、只是多了新的 → 把新的接到整理结果后面；原来的被删 / 改了 → 不写。
     // 进度留着：下次只看被改过 / 新加的那几条，看过的不用再问模型
     const userNow = read(userFile), memNow = read(memFile);
-    const autoNow = (() => { const i = userNow.indexOf(USER_AUTO_HEAD); return i >= 0 ? items(userNow.slice(i + USER_AUTO_HEAD.length)) : []; })();
+    const uNow = splitUser(userNow), autoNow = items(uNow.auto);
     const memItemsNow = items(memNow);
     const memItems = items(memText);
-    const handNow = (() => { const i = userNow.indexOf(USER_AUTO_HEAD); return i >= 0 ? userNow.slice(0, i) : userNow; })();
+    // 手写的部分（条目之外的段落、标题也算）改过就不写：条目能一条条对上，段落没法合
+    const handMoved = uNow.hand !== hand || uNow.tail !== tail || prose(uNow.auto) !== prose(auto);
     const lost = (a: string[], b: string[]) => a.some((x) => !b.includes(x));
     const topicsMoved = topicFiles.some((f) => read(path.join(topicDir, f)) !== topicText.get(f.slice(0, -3)));
-    if (lost(autoItems, autoNow) || lost(memItems, memItemsNow) || handNow !== hand || topicsMoved) {
-      if (lost(autoItems, autoNow) || handNow !== hand) job.userDone = false;
+    if (lost(autoItems, autoNow) || lost(memItems, memItemsNow) || prose(memNow) !== prose(memText) || handMoved || topicsMoved) {
+      if (lost(autoItems, autoNow) || handMoved) job.userDone = false;
       this.save();
       return { ...result, status: "skipped", why: "整理期间记忆被改过（管理界面或者别的 agent），没写入；看过的记着，下次只看改过的那几条" };
     }
@@ -640,7 +642,8 @@ export class MemoryTidy {
     const stamp = stampOf(new Date(now));
     const WHY = "整理记忆";
     const backups = [backup(userFile, stamp), backup(memFile, stamp), ...changedTopics.map(([n]) => backup(path.join(topicDir, `${n}.md`), stamp))].filter(Boolean);
-    history.write(userFile, hand.replace(/\n*$/, hand.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n" + userFinal.map((x) => `- ${x}`).join("\n") + (userFinal.length ? "\n" : ""), WHY, agent.id);
+    const autoOut = [...userFinal.map((x) => `- ${x}`), prose(auto)].filter(Boolean).join("\n");
+    history.write(userFile, hand.replace(/\n*$/, hand.trim() ? "\n\n" : "") + USER_AUTO_HEAD + "\n" + (autoOut && `${autoOut}\n`) + (tail && `\n${tail}`), WHY, agent.id);
     history.write(memFile, memOut + "\n", WHY, agent.id);
     if (changedTopics.length) fs.mkdirSync(topicDir, { recursive: true });
     for (const [n, t] of changedTopics) history.write(path.join(topicDir, `${n}.md`), t.trim() + "\n", WHY, agent.id);
