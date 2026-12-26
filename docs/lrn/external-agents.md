@@ -64,3 +64,5 @@
 - **单独的账号** = 换 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 到 `<数据目录>/external_accounts/`。里面有登录凭据，不进备份。
 
 - **测试**：`test/fixtures/fake-acp.mjs` 是假的 agent（真进程），单测和契约测试共用。
+- **合并前先看主目录是不是正合到一半（LRN 2026-12-26）**：主人自己在解冲突时点了外部任务的「合并」，`git merge` 失败、`--diff-filter=U` 又列得出文件，以前就当成是这次的冲突去 `merge --abort`——撤掉的是主人的合并，解好的内容全没了。
+  `merge()` 开头查 `ls-files -u` 和 `MERGE_HEAD`，有就拒绝。新写会 `abort` / `reset` 主目录的代码，先确认那个状态是自己造成的。

@@ -106,6 +106,10 @@ export class ConflictError extends Error { constructor(readonly files: string[])
 
 /** 合并进主目录现在检出的分支。有冲突就不动主目录，抛 ConflictError */
 export async function merge(repo: string, commit: string, message: string): Promise<string> {
+  // 主人自己的合并 / 变基 / 摘取做到一半：后面的 git merge 会失败，再按「冲突了」去 merge --abort，撤掉的就是主人的
+  if ((await gitRaw(repo, ["ls-files", "-u"])).out.trim() || !(await gitRaw(repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code) {
+    throw new Error("主目录里有一次合并（或变基）还没做完，先弄完或者撤掉再来");
+  }
   const id = await identity(repo);
   const t = await gitRaw(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit]);
   if (t.code === 1) throw new ConflictError([...new Set(t.out.split("\n").slice(1).map((l) => l.trim()).filter(Boolean))]);

@@ -302,3 +302,18 @@ describe("终端", () => {
     await expect(k.works.create({ task: "x", agents: ["cc"], source: "admin" })).rejects.toThrow("终端方式");
   });
 });
+
+it("主人正在解冲突时点了合并：拒绝，主人解了一半的内容和合并状态都还在", async () => {
+  const k = setup();
+  await k.works.create({ task: "write new.txt=x", agents: ["cc"], source: "admin" });
+  await k.works.wait(1);
+  sh(k.repo, "checkout", "-qb", "feature"); fs.writeFileSync(path.join(k.repo, "a.txt"), "feature\n"); sh(k.repo, "commit", "-qam", "f");
+  sh(k.repo, "checkout", "-q", "main"); fs.writeFileSync(path.join(k.repo, "a.txt"), "main\n"); sh(k.repo, "commit", "-qam", "m");
+  expect(() => sh(k.repo, "merge", "feature")).toThrow();
+  fs.writeFileSync(path.join(k.repo, "a.txt"), "主人手工解好的内容\n");
+  await expect(k.works.merge(1, "cc", "main")).rejects.toThrow(/主目录.*没做完/);
+  expect(read(k.repo, "a.txt")).toBe("主人手工解好的内容\n");
+  expect(fs.existsSync(path.join(k.repo, ".git/MERGE_HEAD"))).toBe(true);
+  sh(k.repo, "commit", "-qam", "解完了");
+  expect((await k.works.merge(1, "cc", "main")).text).toContain("合并进 main 了");
+});
