@@ -11,6 +11,8 @@ import { ChannelStore } from "../src/channels/store.ts";
 import { ChannelManager } from "../src/channels/manager.ts";
 import { messageText } from "../src/agent/runtime.ts";
 import type { ChannelAdapter, InboundMessage } from "../src/channels/types.ts";
+import { runCommand } from "../src/channels/commands.ts";
+import { Approvals } from "../src/agent/external/approvals.ts";
 
 const waitFor = async (cond: () => any, ms = 3000) => {
   const t = Date.now();
@@ -533,4 +535,14 @@ it("「/home/…」这样的路径不是命令：照常交给 agent，不会改�
   expect(fake.calls).toHaveLength(1);
   await mgr.handle(msg({ text: "/home", messageId: "om2" }));
   expect(set).toHaveLength(1);
+});
+
+it("/ok 带的编号对不上或看不懂：不批准唯一等着的那条；不带编号才默认是它", async () => {
+  const env = makeRuntime(), ap = new Approvals();
+  let got = "";
+  const asked = ap.ask({ agent: "cc", agentName: "CC", session: "s", action: "执行命令", detail: "rm -rf x", cwd: "/", options: [{ id: "y", name: "Allow", kind: "allow_once" }], origin: "" } as any, new AbortController().signal).then((v) => { got = JSON.stringify(v); });
+  const ok = (t: string) => runCommand(t, { m: msg(), owner: true, agentId: "main", sessionKey: "main:main" } as any, { rt: env.rt, agents: env.reg, approvals: ap } as any);
+  for (const t of ["/ok ＃77", "/ok 七", "/ok 上一条"]) { await ok(t); expect(ap.list(), t).toHaveLength(1); }
+  await ok("/ok"); await asked;
+  expect(got).not.toBe("");
 });

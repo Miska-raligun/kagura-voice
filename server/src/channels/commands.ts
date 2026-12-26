@@ -156,8 +156,9 @@ export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): P
       if (!c.owner) return ownerOnly();
       const list = d.approvals?.list() ?? [];
       if (!list.length) return "现在没有等着批准的请求。";
-      const id = Number(arg.replace(/^#/, "")) || (list.length === 1 ? list[0].id : 0);
-      if (!id) return `有 ${list.length} 个在等，带上编号：\n${list.map((a) => `#${a.id} ${a.agentName} ${a.action}：${a.detail.split("\n")[0].slice(0, 60)}`).join("\n")}`;
+      // 带了编号就只认编号：看不懂也不能当没带，不然批准的是别的那条
+      const id = arg ? Number(/^[#＃]?(\d+)$/.exec(arg)?.[1] ?? 0) : list.length === 1 ? list[0].id : 0;
+      if (!id) return `${arg ? "没看懂编号。" : ""}有 ${list.length} 个在等，带上编号：\n${list.map((a) => `#${a.id} ${a.agentName} ${a.action}：${a.detail.split("\n")[0].slice(0, 60)}`).join("\n")}`;
       return d.approvals!.answer(id, ({ ok: "once", no: "reject", always: "always" } as Record<string, Decision>)[cmd]).text;
     }
 
