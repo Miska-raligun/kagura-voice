@@ -180,3 +180,9 @@ it("写成 IPv6 的内网 IPv4 地址也不去；公网的照常", () => {
   for (const h of ["::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:c0a8:0101", "::7f00:1", "64:ff9b::7f00:1"]) expect(isPrivateIp(h), h).toBe(true);
   for (const h of ["::ffff:93.184.216.34", "2606:4700::1111"]) expect(isPrivateIp(h), h).toBe(false);
 });
+
+it.skipIf(isWin)("命令里有脱离进程组、还拿着输出管道的子进程：到点就返回，不等它退", async () => {
+  const t0 = Date.now(), r = await runShell(shellFor("setsid sleep 6 & echo ok; wait", "bash"), { cwd: tmpdir(), timeoutSecs: 1 });
+  expect(Date.now() - t0).toBeLessThan(4000);
+  expect(r).toMatchObject({ timedOut: true, output: "ok\n" });
+}, 15_000);

@@ -84,7 +84,8 @@ export function runShell(sc: ShellCmd, opts: { cwd: string; timeoutSecs: number;
       opts.signal?.removeEventListener("abort", onAbort);
       resolve({ code: null, output: out, timedOut, ms: Date.now() - t0, ...r });
     };
-    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, opts.timeoutSecs * 1000);
+    // 脱离出去的子进程（setsid / nohup）杀不到，它拿着输出管道就一直等不到 close：最多再等一秒
+    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); setTimeout(() => { child.stdout!.destroy(); child.stderr!.destroy(); finish({}); }, 1000).unref(); }, opts.timeoutSecs * 1000);
     const onAbort = () => { killTree(child.pid); finish({ error: "已取消" }); };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", (e: any) => finish({ error: e.code === "ENOENT" ? `找不到 ${sc.bin}` : e.message }));
