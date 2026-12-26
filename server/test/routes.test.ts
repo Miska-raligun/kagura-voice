@@ -146,3 +146,14 @@ it("摇一摇、触摸：换着设备名发也按来源地址限流（每次都�
     expect(codes.at(-1), p).toBe(429);
   }
 });
+
+it("/chat/reply 的 wait 写成别的：按默认时长等，不是立刻回「还在想」", async () => {
+  let go!: () => void; const gate = new Promise<void>((r) => (go = r));
+  answer = async () => { await gate; return "想好了。"; };
+  const id = (await send("/chat", { body: WAV, headers: { "X-Stream": "1", "X-Async": "1" } })).headers.get("x-reply-id");
+  const p = send(`/chat/reply/${id}?wait=abc`, { method: "GET" });
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  const first = await Promise.race([p.then(() => "回了"), send("/shake", { method: "GET" }).then(() => "还在等")]);
+  go(); const r = await p; await r.arrayBuffer();
+  expect({ first, status: r.status }).toEqual({ first: "还在等", status: 200 });
+});

@@ -65,7 +65,8 @@ export function registerChat(r: Router, ctx: Ctx) {
     const p = replies.get(req.params.id);
     if (!p) return { status: 204, headers: { "X-Reply-Done": "1" }, body: "" };     // 早就取完被清掉了
     ctx.hb.seen(validateDeviceId(req.header("X-Device-Id") || "cores3"));
-    const wait = Math.max(0, Number(req.query.get("wait") ?? 20)) * 1000;
+    const w = Number(req.query.get("wait") ?? 20);
+    const wait = Number.isFinite(w) ? Math.max(0, w) * 1000 : 20_000;
     // seg：一段写完后等新句子的毫秒数（只能调小，测试用）
     const seg = Number(req.query.get("seg") ?? 0) || undefined;
     return { status: 200, headers: {}, body: "", raw: (res) => p.serve(res, wait, seg) };
