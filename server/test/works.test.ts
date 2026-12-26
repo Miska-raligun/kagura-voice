@@ -384,3 +384,17 @@ describe("副本里它自己又建了一个 git 仓库（git 只记一个指针�
     k.works.remove(1);
   });
 });
+
+it("项目目录被删（或换成了别的）、副本还在：能丢弃，副本留着并说在哪", async () => {
+  for (const recreate of [false, true]) {
+    const k = setup();
+    await k.works.create({ task: "write a.txt=two", agents: ["cc"], source: "admin" });
+    const r = (await k.works.wait(1)).runs[0];
+    fs.rmSync(k.repo, { recursive: true });
+    if (recreate) { fs.mkdirSync(k.repo); sh(k.repo, "init", "-q"); }
+    expect((await k.works.drop(1, "cc")).text).toContain(r.dir);
+    expect(read(r.dir, "a.txt")).toBe("two\n");
+    expect(k.works.holds("cc")).toBe(false);
+    k.works.remove(1);
+  }
+});

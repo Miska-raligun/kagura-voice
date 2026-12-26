@@ -288,6 +288,7 @@ export class Works {
         console.log(`[works] 🗑️  #${id} ${agent} 丢弃了，${text}`);
         return { text: `丢弃了。${text}` };
       };
+      if (fs.existsSync(r.dir) && !(await repoRoot(r.dir))) return keep(`原来的项目 ${w.repo} 不在了`);
       const inner = fs.existsSync(r.dir) ? await nested(r.dir) : [];
       if (inner.length) return keep(`里面的 ${inner.map((n) => n.path).join("、")} 自己是一个 git 仓库`);
       if (fs.existsSync(r.dir)) {
