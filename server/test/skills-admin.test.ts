@@ -4,7 +4,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { tmpdir } from "./helpers.ts";
 import { Skills } from "../src/agent/skills.ts";
-import { unzip } from "../src/util/zip.ts";
+import { unzip, zip } from "../src/util/zip.ts";
 import { AgentRegistry } from "../src/agent/registry.ts";
 import { importOpenClaw, describeImport } from "../src/agent/import-openclaw.ts";
 
@@ -105,4 +105,11 @@ describe("技能管理", () => {
     expect(describeImport(rep).join("\n")).toContain("技能：stock（全局）、mine（main）");
     expect(importOpenClaw(oc, reg, null, { skillsDir }).skills!.every((s) => s.skipped)).toBe(true);
   });
+});
+
+it("目录里谎报大小的 zip：按实际解出来的算，超了就拒绝", () => {
+  const z = zip(Array.from({ length: 5 }, (_, i) => ({ name: `f${i}`, data: Buffer.alloc(1024 * 1024) })));
+  for (let i = -1; (i = z.indexOf(Buffer.from([0x50, 0x4b, 1, 2]), i + 1)) >= 0;) z.writeUInt32LE(0, i + 24);
+  expect(() => unzip(z, { maxTotal: 2 * 1024 * 1024 })).toThrow("太大");
+  expect(unzip(z, { maxTotal: 5 * 1024 * 1024 })).toHaveLength(5);
 });

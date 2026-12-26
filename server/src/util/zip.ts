@@ -35,12 +35,17 @@ export function unzip(buf: Buffer, limits: { maxEntries?: number; maxTotal?: num
     if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error("zip 文件头损坏");
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     const comp = buf.subarray(start, start + csize);
-    total += usize;
-    if (total > maxTotal) throw new Error(`zip 解压后太大（上限 ${Math.round(maxTotal / 1048576)}MB）`);
+    const tooBig = () => new Error(`zip 解压后太大（上限 ${Math.round(maxTotal / 1048576)}MB）`);
+    if (total + usize > maxTotal) throw tooBig();
     let data: Buffer;
     if (method === 0) data = Buffer.from(comp);
-    else if (method === 8) data = zlib.inflateRawSync(comp, { maxOutputLength: maxTotal });
+    else if (method === 8) {
+      try { data = zlib.inflateRawSync(comp, { maxOutputLength: Math.max(1, maxTotal - total) }); }
+      catch (e: any) { throw e?.code === "ERR_BUFFER_TOO_LARGE" ? tooBig() : e; }
+    }
     else throw new Error(`不支持的压缩方式 ${method}（${name}）`);
+    total += data.length;                          // 目录里写的大小可以造假，按实际解出来的累计
+    if (total > maxTotal) throw tooBig();
     out.push({ name, data });
   }
   return out;
