@@ -429,6 +429,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const dir = skills.create(skills.root(String(d.owner || GLOBAL_OWNER), registry), String(d.name ?? ""), String(d.description ?? ""), String(d.body ?? ""));
     return json({ dir });
   });
+  r.bigBodyPaths.add("/api/admin/skills/upload");
   post("/api/admin/skills/upload", (req) => {
     const d = req.json() ?? {};
     const entries = unzip(Buffer.from(String(d.b64 ?? ""), "base64"));

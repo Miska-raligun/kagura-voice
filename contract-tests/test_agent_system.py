@@ -1130,3 +1130,14 @@ def test_file_history_edit_diff_restore_over_http(a):
     assert d and d[0]["who"] == "主人"
     p = a.get(f"/api/admin/history/diff?root=settings&commit={d[0]['commit']}&path=config.json").json()["patch"]
     assert "embedding" in p and "sk-should-not-leak" not in p
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/admin/chat", lambda b: {"agent": "main", "text": "看看附件", "files": [{"name": "a.bin", "b64": b}]}),
+    ("/api/admin/packages/install", lambda b: {"filename": "a.tgz", "b64": b}),
+    ("/api/admin/skills/upload", lambda b: {"filename": "a.zip", "b64": b}),
+])
+def test_admin_uploads_over_8mb(a, path, body):
+    """本机管理界面传文件（编成 base64 后超过普通请求上限）：不因为大小被拒"""
+    r = a.post(path, json=body(b64(os.urandom(7 * 1024 * 1024))))
+    assert r.status_code != 413, r.text

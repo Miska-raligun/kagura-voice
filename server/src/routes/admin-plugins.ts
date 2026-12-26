@@ -125,6 +125,7 @@ export function registerAdminPlugins(r: Router, sys: AgentSystem) {
     return json({ packages: pkgView(), dir: packages.root, pi_sources: PackageManager.piSources().map((s) => ({ ...s, installed: have.has(s.source) })) });
   }));
   r.add("GET", "/api/admin/packages/search", guard(async (req) => json({ items: await packages.search(req.query.get("q") ?? "", Number(req.query.get("size") ?? 20)) })));
+  r.bigBodyPaths.add("/api/admin/packages/install");      // 可以直接传包文件
   r.add("POST", "/api/admin/packages/install", guard(async (req) => {
     const d = req.json() ?? {};
     const rec = d.b64 ? await packages.install("", { filename: String(d.filename ?? "package.tgz"), data: Buffer.from(String(d.b64), "base64") })

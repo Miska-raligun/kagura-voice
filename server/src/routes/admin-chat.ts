@@ -57,6 +57,7 @@ export function registerAdminChat(r: Router, sys: AgentSystem) {
    * session 不填 = 老的「网页聊天」会话；填一个本 agent 的会话 key 就在那个会话里接着聊（不存在就新建）。
    * ?stream=1：回 NDJSON，一行一个事件 {type:"text",delta} {type:"tool",name,args} {type:"done",reply,...} {type:"error",error}
    */
+  r.bigBodyPaths.add("/api/admin/chat");      // 带附件（页面上限每个 20MB，编成 base64 更大）
   r.add("POST", "/api/admin/chat", guard(async (req) => {
     const d = req.json() ?? {};
     const a = registry.get(String(d.agent ?? "")) ?? registry.default();
