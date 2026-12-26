@@ -217,8 +217,10 @@ export class PrinterControl {
     if (!fs.existsSync(file)) return { text: `这台电脑上没有 ${file}。`, isError: true };
     // 已经给这台切好、打印板也对得上、又没要改参数的，不用再切
     const wantPlate = plateValue(args?.plate_type || this.o.plateType);
-    const sameBed = !wantPlate || !projectInfo(file).bedType || projectInfo(file).bedType === wantPlate;
-    if (sameBed && (/\.gcode\.3mf$/i.test(file) || (/\.3mf$/i.test(file) && platesOf(zipNames(file)).length && modelMatches(projectInfo(file).printerModel, this.o.model))) && !Object.keys(args).some((k) => k !== "file" && k !== "plate"))
+    const inf = projectInfo(file), sameBed = !wantPlate || !inf.bedType || inf.bedType === wantPlate;
+    const ours = inf.printerModel ? modelMatches(inf.printerModel, this.o.model) : /\.gcode\.3mf$/i.test(file);
+    const cut = sameBed && ours && /\.3mf$/i.test(file) && !Object.keys(args).some((k) => k !== "file" && k !== "plate") ? platesOf(zipNames(file)) : [];
+    if (cut.length && !startProblem(file, Number(args?.plate) || cut[0]))       // printer_print 不肯打的，不能在这里说「切好了」
       return { text: "这个文件已经是给这台打印机切好的，直接用 printer_print 打就行；要改参数就带上参数再切一次。" };
     const opts = { plate: args?.plate, layer_height: args?.layer_height, infill: args?.infill, walls: args?.walls, supports: args?.supports, brim: args?.brim, plate_type: args?.plate_type || this.o.plateType };
     for (const k of Object.keys(opts) as (keyof typeof opts)[]) if (opts[k] === undefined || opts[k] === null || opts[k] === "") delete opts[k];

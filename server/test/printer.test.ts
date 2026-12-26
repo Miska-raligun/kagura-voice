@@ -592,6 +592,13 @@ describe("控制（BAMBU_CONTROL=1）", () => {
     return { fp, ftp, srv, rpc, call, sent, notes };
   }
 
+  it("给别的机型切好的 .gcode.3mf 交给 printer_slice：不说已经切好（printer_print 会说机型不对，两边互相推）", async () => {
+    const s = await setup({ ...FULL, gcode_state: "IDLE", fun: DEV }, {}, undefined, { BAMBU_MODEL: "P2S" });
+    expect((await s.call("printer_slice", { file: sliced3mf("a.gcode.3mf", { model: "Bambu Lab X1 Carbon" }) })).text).not.toContain("已经是给这台打印机切好的");
+    expect((await s.call("printer_slice", { file: sliced3mf("c.gcode.3mf", { gcode: Buffer.from("G1 X5 E2\n") }) })).text).not.toContain("已经是给这台打印机切好的");
+    expect((await s.call("printer_slice", { file: sliced3mf("b.gcode.3mf") })).text).toContain("已经是给这台打印机切好的");
+  });
+
   it("多出三个控制工具；没开开发者模式时不发指令、说清楚怎么开", async () => {
     const s = await setup({ ...FULL, fun: NODEV });
     expect((await s.rpc("tools/list")).result.tools.map((t: any) => t.name)).toEqual(["printer_status", "printer_snapshot", "printer_check", "printer_retrust", "printer_pause", "printer_control", "printer_files", "printer_print", "printer_ams_dry", "printer_slice"]);
