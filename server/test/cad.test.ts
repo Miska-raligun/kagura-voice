@@ -132,3 +132,10 @@ describe("build123d 服务器", () => {
     }, 120_000);
   });
 });
+
+it("二进制 STL 末尾多几个字节：照样读得出三角面", () => {
+  const b = Buffer.alloc(84 + 50 * 2 + 3); b.writeUInt32LE(2, 80); b.writeFloatLE(7, 84 + 12);
+  const f = path.join(tmpdir("stl"), "a.stl"); fs.writeFileSync(f, b);
+  const m = readStl(f);
+  expect([m.count, m.tris[0]]).toEqual([2, 7]);
+});

@@ -9,7 +9,8 @@ export interface Mesh { tris: Float32Array; count: number }   // 每个三角形
 export function readStl(file: string): Mesh {
   const buf = fs.readFileSync(file);
   const n = buf.length >= 84 ? buf.readUInt32LE(80) : 0;
-  if (buf.length >= 84 && 84 + n * 50 === buf.length) {
+  // 有的软件会在末尾多写几个字节；开头是 solid 又有 vertex 的是文本格式，80 字节处碰巧读出个小数字也不算
+  if (buf.length >= 84 && (84 + n * 50 === buf.length || (n > 0 && 84 + n * 50 < buf.length && !(buf.toString("latin1", 0, 5) === "solid" && buf.includes("vertex"))))) {
     const tris = new Float32Array(n * 9);
     for (let i = 0; i < n; i++) {
       const o = 84 + i * 50 + 12;
