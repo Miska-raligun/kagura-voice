@@ -111,3 +111,10 @@ it("手机页：开启通知时服务端没收下：说没开成，浏览器那�
   expect(p.el("pushHint").textContent).toContain("没开成：订阅不对");
   expect(sub).toBe(null);
 });
+
+it("手机页：她要的照片读不出来：下一张是主人自己选的，不会直接发出去", async () => {
+  const p = openPage("app.html", async () => json({}), { badImage: true, bad: new Blob(["x"]) });
+  p.run("S.autoSendPhoto = true; attachPhoto(bad)"); await tick();
+  expect(p.doc.querySelector(".toast").textContent).toContain("照片读不出来");
+  expect(p.run("S.autoSendPhoto")).toBe(false);
+});

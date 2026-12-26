@@ -787,7 +787,7 @@ async function attachPhoto(f) {
     S.photo = await shrink(f);
     $("attachImg").src = S.photo.url; $("attach").classList.remove("hidden"); syncSend();
     if (S.autoSendPhoto) { S.autoSendPhoto = false; const p = S.photo; clearPhoto(); converse({ text: S.photoQuestion || "", image: p }); }
-  } catch (err) { toast("照片读不出来：" + err.message, true); }
+  } catch (err) { S.autoSendPhoto = false; toast("照片读不出来：" + err.message, true); }
 }
 $("attachX").onclick = clearPhoto;
 function clearPhoto() { S.photo = null; $("attach").classList.add("hidden"); syncSend(); }
