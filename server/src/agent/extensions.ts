@@ -206,7 +206,8 @@ function loadModule(file: string, cache: Map<string, any>): any {
   req.resolve = (id: string) => (shimFor(id) !== undefined || builtinModules.includes(id.replace(/^node:/, "")) ? id : resolve(id));
   const importMeta = { url: pathToFileURL(file).href, filename: file, dirname: dir, resolve: (id: string) => pathToFileURL(req.resolve(id)).href };
   const fn = vm.compileFunction(code, ["exports", "require", "module", "__filename", "__dirname", "__importMeta"], { filename: file });
-  fn(module.exports, req, module, file, dir, importMeta);
+  try { fn(module.exports, req, module, file, dir, importMeta); }
+  catch (e) { cache.delete(file); throw e; }           // 不删的话，下一个 import 它的拿到半截模块、不报错
   return module.exports;
 }
 

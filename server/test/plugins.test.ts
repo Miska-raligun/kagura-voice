@@ -266,3 +266,11 @@ describe("MCP 配置在一轮中间改了", () => {
     } finally { await m.closeAll(); }
   });
 });
+
+it("两个扩展共用的模块加载时抛错：两个都报加载失败（以前第二个拿到半截模块、显示正常）", async () => {
+  const g = path.join(tmpdir("ext"), "extensions"); fs.mkdirSync(path.join(g, "lib"), { recursive: true });
+  fs.writeFileSync(path.join(g, "lib", "dep.ts"), `export const a = 1; throw new Error("dep 坏了"); export const b = 2;`);
+  for (const n of ["x", "y"]) fs.writeFileSync(path.join(g, `${n}.ts`), `import * as dep from "./lib/dep"; export default (pi) => { pi.registerTool({ name: "${n}", execute: async () => String(dep.b) }); }`);
+  const r = await new Extensions(g, { list: () => [], get: () => undefined } as any).reloadAll();
+  expect(r.map((x) => x.error.includes("dep 坏了"))).toEqual([true, true]);
+});
