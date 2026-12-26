@@ -1,6 +1,7 @@
 // 监控网页与它的数据接口、角色接口、直播控制与取帧、定时拍照计划。
 import fs from "node:fs";
 import path from "node:path";
+import { isLocal } from "./admin.ts";
 import { bytes, empty, file, json, type Router } from "../http/router.ts";
 import {
   type Ctx, validateDeviceId, CAPTURE_RATE_MAX, DEFAULT_PHOTO_PROMPT, SNAPSHOT_NAME_RE, STREAM_RENEW_SECS, STREAM_POLL_WAIT,
@@ -108,7 +109,9 @@ export function registerMonitor(r: Router, ctx: Ctx) {
     if (!rec.image_path || !fs.existsSync(rec.image_path)) return json({ error: "照片文件已过期" }, 404);
     const dev = validateDeviceId(data.device_id ?? "cores3");
     const prompt = String(data.prompt ?? "").trim() || DEFAULT_PHOTO_PROMPT;
-    ctx.describeAndSpeak(rec.image_path, dev, prompt, "手动").catch((e) => console.log(`[snapshot] ⚠️  ${e.message}`));
+    // 提示词是请求里带来的：本机、带对了口令、受信设备 / 配对手机发的才能动高风险工具
+    const trusted = isLocal(req) || !!ctx.cfg.apiToken || ctx.deviceTrusted(req, dev);
+    ctx.describeAndSpeak(rec.image_path, dev, prompt, trusted, "手动").catch((e) => console.log(`[snapshot] ⚠️  ${e.message}`));
     return json({ status: "started" }, 202);
   });
 

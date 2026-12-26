@@ -298,13 +298,13 @@ export class Ctx {
   // ── 识别 + 播报 ──
 
   /** 识别一张照片 → 留档 → 语音播报。识别失败也照样留档 */
-  async describeAndSpeak(imagePath: string, dev: string, prompt: string, label = "", started = now()) {
+  async describeAndSpeak(imagePath: string, dev: string, prompt: string, trusted: boolean, label = "", started = now()) {
     const result: Record<string, any> = { ts: started, ok: false, error: null, reply: "", snapshot: null, spoken: false, device_id: dev };
     try {
       const [role, sid] = this.roleCtx(dev);
       // OpenClaw 要靠提示词拦住 cores3-speak；内置 agent 知道这轮回复会被播报（spoken），不需要
       const hint = this.brain.kind === "pi" ? "" : SPEAK_HINT;
-      const reply = await this.brain.chat({ message: prompt + hint, sessionId: sid, imagePath, localTime: strftime("%Y-%m-%d %H:%M"), agent: role.agent, deviceId: dev, spoken: true });
+      const reply = await this.brain.chat({ message: prompt + hint, sessionId: sid, imagePath, localTime: strftime("%Y-%m-%d %H:%M"), agent: role.agent, deviceId: dev, spoken: true, trusted });
       console.log(`[snapshot] 👁  ${label || "手动"} 识别: ${preview(reply)}`);
       result.reply = reply;
       result.ok = true;
@@ -335,7 +335,7 @@ export class Ctx {
         snapshot: this.saveSnapshot(null, { ts: started, device_id: dev, time: label, prompt, reply: "", error: err }),
       };
     }
-    return this.describeAndSpeak(img!, dev, prompt, label, started);
+    return this.describeAndSpeak(img!, dev, prompt, true, label, started);
   }
 
   /** 包住一次设备对话：期间 activeChats 计数 +1 */

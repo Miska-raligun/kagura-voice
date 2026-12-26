@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { Router } from "../src/http/router.ts";
+import { Router, Req } from "../src/http/router.ts";
 import { Ctx, MAX_AUDIO_BYTES, IP_RATE_MAX } from "../src/ctx.ts";
 import { dirs as makeDirs, loadConfig } from "../src/config.ts";
 import { Clients } from "../src/clients.ts";
@@ -18,6 +18,7 @@ import { registerDeviceFiles } from "../src/routes/devicefiles.ts";
 import { silentWav } from "../src/util/wav.ts";
 import type { ChatRequest } from "../src/brain/types.ts";
 import { tmpdir } from "./helpers.ts";
+import { registerMonitor } from "../src/routes/monitor.ts";
 
 let ctx: Ctx, server: http.Server, base: string, voice: FakeProviders, asked: ChatRequest[], published: any[], files: DeviceFiles;
 let answer: (r: ChatRequest) => Promise<string>;
@@ -156,4 +157,18 @@ it("/chat/reply 的 wait 写成别的：按默认时长等，不是立刻回「�
   const first = await Promise.race([p.then(() => "回了"), send("/shake", { method: "GET" }).then(() => "还在等")]);
   go(); const r = await p; await r.arrayBuffer();
   expect({ first, status: r.status }).toEqual({ first: "还在等", status: 200 });
+});
+
+vi.mock("../../web/monitor.html", () => ({ default: "" }));
+it("监控页拍完让她说一句：可信度跟着请求来源走，本机打开的页面算可信", async () => {
+  const r = new Router(); registerMonitor(r, ctx);
+  const img = path.join(ctx.dirs.visionTmp, "oc_vision_x.jpg"); fs.writeFileSync(img, "x");
+  const ask = (remoteAddress: string, headers: Record<string, string> = {}) => {
+    ctx.state.photoResults.set("p1", { status: "done", image_path: img, _ts: Date.now() / 1000 });
+    return r.dispatch(new Req({ url: "/api/monitor/describe", method: "POST", headers: { host: "127.0.0.1:5000", ...headers }, socket: { remoteAddress } } as any, Buffer.from(JSON.stringify({ request_id: "p1", device_id: "dev1", prompt: "看看" }))));
+  };
+  expect((await ask("192.168.1.66")).status).toBe(202);
+  await ask("127.0.0.1", { origin: "http://127.0.0.1:5000", "sec-fetch-site": "same-origin" });
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+  expect(asked.map((a) => a.trusted)).toEqual([false, true]);
 });
