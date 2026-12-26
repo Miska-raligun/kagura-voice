@@ -94,10 +94,12 @@ export class QQAdapter implements ChannelAdapter {
     try {
       url = (await this.request("GET", "/gateway")).url;
     } catch (e: any) {
+      if (this.stopped) return;
       this.set("error", e.message);
       this.scheduleReconnect();
       return;
     }
+    if (this.stopped) return;              // 等网关地址的时候被停掉了
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.on("message", (raw) => { try { this.onFrame(JSON.parse(String(raw))); } catch (e: any) { console.log(`[qq] ⚠️  帧解析失败: ${e.message}`); } });

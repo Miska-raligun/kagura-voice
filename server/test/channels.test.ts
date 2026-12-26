@@ -546,3 +546,26 @@ it("/ok 带的编号对不上或看不懂：不批准唯一等着的那条；不
   await ok("/ok"); await asked;
   expect(got).not.toBe("");
 });
+
+describe("启动途中被停掉", () => {
+  it("QQ：还在取网关地址", async () => {
+    const q = await fakeQQ();
+    const a = new QQAdapter("qq1", { app_id: "1001", secret: "s3", token_url: `${q.base}/app/getAppAccessToken`, api_base: q.base });
+    let go!: (v: any) => void;
+    a.request = () => new Promise((r) => (go = r));
+    const p = a.start(() => {});
+    await a.stop();
+    go({ url: `${q.base.replace("http", "ws")}/ws` });
+    await p;
+    expect((a as any).ws).toBeNull();
+    expect(a.status().state).toBe("stopped");
+  });
+  it("飞书：还在取机器人信息", async () => {
+    let go!: (v: any) => void; const ev: string[] = [];
+    const a = new FeishuAdapter("fs", { app_id: "c", app_secret: "x" }, { client: { request: () => new Promise((r) => (go = r)) }, ws: { start: async () => { ev.push("start"); }, close: () => { ev.push("close"); } }, dispatcher: () => ({}) } as any);
+    const p = a.start(() => {});
+    await a.stop(); go({}); await p;
+    expect(ev).toEqual(["close"]);
+    expect(a.status().state).toBe("stopped");
+  });
+});

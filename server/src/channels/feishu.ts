@@ -60,6 +60,7 @@ export class FeishuAdapter implements ChannelAdapter {
   private st: ChannelStatus = STATUS_INIT();
   private deps: FeishuDeps | null = null;
   botOpenId = "";
+  private stopped = false;
 
   constructor(readonly accountId: string, private creds: FeishuCreds, private inject?: FeishuDeps) {}
 
@@ -72,6 +73,7 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async start(onMessage: (m: InboundMessage) => void) {
     if (!this.creds.app_id || !this.creds.app_secret) throw new Error("飞书需要 app_id 和 app_secret");
+    this.stopped = false;
     this.set("connecting");
     this.deps = this.inject ?? realDeps(this.creds, {
       ready: () => this.set("online"),
@@ -82,6 +84,7 @@ export class FeishuAdapter implements ChannelAdapter {
       const info: any = await this.deps.client.request({ method: "GET", url: "/open-apis/bot/v3/info" });
       this.botOpenId = info?.bot?.open_id ?? info?.data?.bot?.open_id ?? "";
     } catch (e: any) { console.log(`[feishu] ⚠️  取机器人信息失败（群里 @ 判断会放宽）: ${e.message}`); }
+    if (this.stopped) return;              // 等机器人信息的时候被停掉了
     const handler = async (data: any) => {
       try { const m = await this.toInbound(data); if (m) onMessage(m); }
       catch (e: any) { console.log(`[feishu] ⚠️  消息处理失败: ${e.message}`); }
@@ -91,6 +94,7 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   async stop() {
+    this.stopped = true;
     try { this.deps?.ws.close({ force: true }); } catch { /* 已关 */ }
     this.set("stopped");
   }
