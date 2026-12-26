@@ -42,6 +42,9 @@ export const HEALTH_EVERY_MS = 20_000;
 /** 一阵子没请求走代理时，看得慢一点 */
 export const HEALTH_IDLE_MS = 120_000;
 
+/** 最近走代理的那个站经代理连不上时，再拿它对一下：它也不通才算代理挂了 */
+const PROXY_REF = { host: "www.gstatic.com", port: 443 };
+
 export interface RouteInfo { host: string; via: "direct" | "proxy"; why: string; at: number }
 export interface ProxyStatus {
   proxy: string; mode: ProxyMode;
@@ -263,7 +266,11 @@ export class NetRouter extends Dispatcher {
     if (this.checking) return;
     this.checking = true;
     try {
-      const why = await this.probeP(this.proxy, this.lastProxied);
+      // http:// 的站没有 TLS 可握，只看代理端口通不通
+      const last = this.lastProxied?.port === 80 ? null : this.lastProxied;
+      let why = await this.probeP(this.proxy, last);
+      // 不通也可能是那个站自己的问题。代理挂着的时候没有新请求走它，不换一个试的话会一直以为没恢复
+      if (why && last) why = await this.probeP(this.proxy, PROXY_REF);
       if (why) {
         if (++this.fails >= 2 && !this.down) {
           this.down = { since: this.now(), why };

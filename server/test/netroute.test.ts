@@ -145,3 +145,22 @@ it("Node 自带的 fetch（模型 SDK 用的）也经路由器：名单里的走
     await auto.close();
   } finally { setGlobalDispatcher(prev ?? new Agent()); await r.close(); }
 });
+
+describe("看代理好坏时，别被某一个网站骗了", () => {
+  const go = async (r: NetRouter, u: string, n = 2) => { r.decide(U(u)); await r.proxyFor(U(u)); for (let i = 0; i < n; i++) await r.check(); };
+  it("最近走代理的那个站自己挂了，别的站经代理能通：代理是好的；真挂了之后，恢复也不等那个站", async () => {
+    let all = false;
+    const r = mk({ probeProxy: async (_p, t) => (all || t?.host === "dead.example.com" ? "回了 502" : ""), proxyHosts: ["dead.example.com"] });
+    await go(r, "https://dead.example.com");
+    expect(r.status().down).toBeNull();
+    all = true; await r.check(); await r.check();
+    expect(r.status().down).not.toBeNull();
+    all = false; await r.check();
+    expect(r.status().down).toBeNull();
+  });
+  it("最近走代理的是 http:// 的站：不拿 80 端口去握 TLS", async () => {
+    const r = mk({ probeProxy: async (_p, t) => (t?.port === 80 ? "握手失败" : ""), proxyHosts: ["plain.example.com"] });
+    await go(r, "http://plain.example.com");
+    expect(r.status().down).toBeNull();
+  });
+});
