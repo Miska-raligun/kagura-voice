@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { isLocal } from "../src/routes/admin.ts";
 import { Ctx } from "../src/ctx.ts";
 import { tmpdir } from "./helpers.ts";
+import fs from "node:fs";
+import path from "node:path";
 
 const req = (headers: Record<string, string>, remote = "127.0.0.1", method = "POST"): any => ({
   remoteAddr: remote, method,
@@ -106,4 +108,17 @@ describe("新版本提醒", () => {
     const bad = new UpdateChecker("1.0.0", (async () => new Response("x", { status: 500 })) as any);
     expect((await bad.check())!.error).toContain("500");
   });
+});
+
+it("重启后：受信设备的地址照样要等十分钟没动静才换，不因为盘上的时间旧就立刻换", () => {
+  const dataDir = tmpdir("trust");
+  const mk = () => { const c: any = Object.create(Ctx.prototype); c.cfg = { dataDir, deviceTrust: "approve" }; c.trust = {}; c.loadTrust(); return c as Ctx; };
+  mk().noteDevice("cores3", "192.168.1.20");
+  const f = path.join(dataDir, "trusted_devices.json"), j = JSON.parse(fs.readFileSync(f, "utf8"));
+  j.cores3.last -= 3600; fs.writeFileSync(f, JSON.stringify(j));      // 平时的心跳不落盘，盘上的时间一直停在第一次
+  const c = mk();
+  c.noteDevice("cores3", "192.168.1.66");
+  expect(c.deviceTrusted(req({}, "192.168.1.66"), "cores3")).toBe(false);
+  c.noteDevice("cores3", "192.168.1.20");
+  expect(c.deviceTrusted(req({}, "192.168.1.20"), "cores3")).toBe(true);
 });

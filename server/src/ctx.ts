@@ -384,7 +384,10 @@ export class Ctx {
   // 请求还必须从这台设备心跳的 IP 发来。不受信的照样能聊天，只是拿不到高风险工具。
   private trustFile() { return path.join(this.cfg.dataDir, "trusted_devices.json"); }
   trust: Record<string, { trusted: boolean; ip: string; first: number; last: number }> = {};
-  loadTrust() { try { this.trust = JSON.parse(fs.readFileSync(this.trustFile(), "utf8")); } catch { this.trust = {}; } }
+  loadTrust() { try { this.trust = JSON.parse(fs.readFileSync(this.trustFile(), "utf8")); } catch { this.trust = {}; }
+    // last 平时只记在内存里（不为每次心跳写盘），盘上的很旧：从启动这一刻重新算
+    for (const r of Object.values(this.trust)) r.last = now();
+  }
   private saveTrust() { try { fs.writeFileSync(this.trustFile(), JSON.stringify(this.trust, null, 2)); } catch (e: any) { console.log(`[trust] 保存失败：${e.message}`); } }
   static normIp(ip: string) { return ip.replace(/^::ffff:/, ""); }
 
