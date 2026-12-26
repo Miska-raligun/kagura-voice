@@ -34,7 +34,10 @@ export function useLoad<T>(fn: () => Promise<T>, deps: any[] = []): [T | undefin
 
 /** 定时刷新 */
 export function useInterval(fn: () => void, ms: number) {
-  useEffect(() => { const t = setInterval(fn, ms); return () => clearInterval(t); }, [fn, ms]);
+  // 回调放 ref：每次渲染都是新函数，跟着它重置计时的话，动画一播就永远等不到
+  const cur = useRef(fn);
+  cur.current = fn;
+  useEffect(() => { const t = setInterval(() => cur.current(), ms); return () => clearInterval(t); }, [ms]);
 }
 
 export function Card(p: { title?: ComponentChildren; actions?: ComponentChildren; children: ComponentChildren; class?: string }) {

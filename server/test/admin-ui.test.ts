@@ -23,3 +23,11 @@ it("useLoad：先发的请求后回来，不盖掉新条件的结果", async () 
   done["90天"]("九十天的"); await sleep(50);
   expect(root.textContent).toBe("七天的");
 });
+
+it("useInterval：组件一直在重新渲染（动画）也按时触发，用的是最新的回调", async () => {
+  const seen: number[] = [];
+  const C = () => { const [n, set] = useState(0); useEffect(() => { const t = setTimeout(() => set(n + 1), 10); return () => clearTimeout(t); }, [n]); ui.useInterval(() => { seen.push(n); }, 60); return h("b", null, n); };
+  mount(C);
+  await until(() => seen.length).toBeGreaterThan(2);
+  expect(seen[2]).toBeGreaterThan(seen[0]);
+});
