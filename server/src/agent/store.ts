@@ -59,6 +59,11 @@ export class AgentStore {
   /** 这个会话里有主人本人参与（可信的一轮跑过） */
   markOwner(key: string) { this.db.prepare("UPDATE sessions SET owner = 1 WHERE key = ? AND owner = 0").run(key); }
 
+  /** 是不是主人的会话（口径同 recentOwnerMessages：升级前的老会话没标过 owner，按渠道和主会话认） */
+  isOwner(key: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM sessions s WHERE s.key = ? AND (s.owner = 1 OR s.channel IN ('device', 'webchat') OR s.key LIKE '%:main')").get(key);
+  }
+
   /**
    * 近况用：since 之后、主人参与的会话里（除了 exclude 这个会话）的用户 / 助手消息，新的在前。
    * 主会话、设备、网页聊天不管标没标 owner 都算（升级前的老会话没标过）；子任务会话不算。

@@ -154,7 +154,9 @@ export class Compactor {
     let failed = 0;
     // 顺手挑出要记住的事：给摘要模型看一眼已有的长期记忆（结尾一段），免得重复记
     const tail = (f: string, n: number) => Array.from(this.rt.agents.readFile(agent.id, f).trim()).slice(-n).join("");
-    const memTail = this.rt.remember ? [tail("USER.md", 1500), tail("MEMORY.md", 1500)].filter(Boolean).join("\n…\n") : "";
+    // 只有主人的会话才看、才记：陌生人 / 群聊里说的话不能经压缩变成主人的长期记忆，主人的记忆也不能带进他们会话的摘要
+    const canRemember = !!this.rt.remember && store.isOwner(key);
+    const memTail = canRemember ? [tail("USER.md", 1500), tail("MEMORY.md", 1500)].filter(Boolean).join("\n…\n") : "";
     const remembered: string[] = [];
     for (const [i, chunk] of chunks.entries()) {
       if (signal?.aborted) throw new Error("已取消");
@@ -168,7 +170,7 @@ export class Compactor {
             systemPrompt: "你负责把一段对话压缩成摘要，供之后继续对话时参考。保留：人物、约定、待办、偏好、未解决的问题、重要事实与数字。"
               + "省略寒暄与重复。用第三人称、中文、条目式，不超过 800 字。直接输出，不要思考过程。"
               + "对话每条前面的 [#m数字] 是原话编号：重要的要点（约定、数字、结论、没解决的问题）末尾用「（#m数字）」注明出自哪条，一条要点标一个就够；此前摘要里已有的编号原样保留。"
-              + (this.rt.remember ? "\n先写「【摘要】」和摘要正文；摘要之后另起一行写「【记住】」，下面每行一条这段对话里新出现、以后还用得着的事："
+              + (canRemember ? "\n先写「【摘要】」和摘要正文；摘要之后另起一行写「【记住】」，下面每行一条这段对话里新出现、以后还用得着的事："
                 + "以后还成立的（事实、约定、偏好、计划、项目的结论、重要日子）以「长期：」开头；当天发生的事、做了什么、进行到哪一步以「今天：」开头；"
                 + "只有主人本人的稳定个人信息（称呼、家人、生日、长期作息、口味与忌口、习惯和喜好）才以「主人：」开头，这类很少，拿不准就写成「长期：」。"
                 + "已有记忆里有的别重复，没有就写「无」。" : ""),
@@ -204,7 +206,7 @@ export class Compactor {
     if (failed === chunks.length && !summary.trim()) throw new Error("摘要为空");
     store.compact(key, old.at(-1)!.id, summary);
     const wrote: { target: string; text: string }[] = [];
-    for (const r of remembered.slice(0, 20)) {
+    for (const r of canRemember ? remembered.slice(0, 20) : []) {
       const [t, text, ref = ""] = r.split("\n");
       const target = t === "主人" ? "user" : t === "长期" ? "long" : "daily";
       wrote.push({ target, text });
