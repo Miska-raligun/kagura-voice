@@ -269,3 +269,21 @@ describe("优雅退出", () => {
     expect(Date.now() - t0).toBeLessThan(1000);
   });
 });
+
+describe("备份包里的 JSON 坏了", () => {
+  const w = (root: string, rel: string, c: string) => { const p = path.join(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); };
+  it("选好要导入的就查出来，不等重启", () => {
+    const d = tmpdir(), t = tmpdir();
+    w(d, "config.json", "{}"); w(d, "mcp.json", '{"mcpServers":{},}');
+    expect(() => stageImport(t, exportBackup(d, ["extensions"], { secrets: true, version: "1" }).buf, ["extensions"])).toThrow(/mcp\.json/);
+    expect(applyPending(t, () => {})).toBeNull();
+  });
+  it("换到一半出错：这次启动照常起来，不再每次启动都重试；导入的内容挪到一边留着", () => {
+    const t = tmpdir();
+    w(t, ".import-pending/plan.json", JSON.stringify({ items: ["extensions"], from: "x" })); w(t, ".import-pending/data/mcp.json", "{坏的");
+    const log: string[] = [];
+    expect(applyPending(t, (s) => log.push(s))).toBeNull();
+    expect(log.join()).toContain("导入");
+    expect(fs.readdirSync(t).filter((f) => f.startsWith(".import-"))).toEqual([expect.stringMatching(/^\.import-failed-/)]);
+  });
+});

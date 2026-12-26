@@ -199,7 +199,7 @@ export function exportBackup(dataDir: string, ids: string[], opts: { secrets: bo
       // 通知的订阅绑着服务端私钥：不带密钥导出时整个不带（换台机器手机上重新点一下「开启」就行）
       if (!opts.secrets && f === "webpush.json") continue;
       let data: Buffer = fs.readFileSync(realPath(dataDir, f));
-      if (!opts.secrets && (["config.json", "channels.json", "mcp.json"].includes(f) || /^agents\/[^/]+\/agent\.json$/.test(f))) data = stripFile(f, data);
+      if (!opts.secrets && isConf(f)) data = stripFile(f, data);
       entries.push({ name: `data/${f}`, data });
       bytes += data.length;
     }
@@ -248,6 +248,9 @@ export function itemOf(rel: string): string | null {
   return map[top] ?? null;
 }
 
+/** 导入时要解析、合并的设置文件（里面也有密钥） */
+const isConf = (rel: string) => ["config.json", "channels.json", "mcp.json"].includes(rel) || /^agents\/[^/]+\/agent\.json$/.test(rel);
+
 /** 导入第一步：把勾选的项解到 .import-pending/，等重启后换进去 */
 export function stageImport(dataDir: string, buf: Buffer, ids: string[]): { items: string[]; files: number } {
   const man = inspectBackup(buf);
@@ -269,6 +272,7 @@ export function stageImport(dataDir: string, buf: Buffer, ids: string[]): { item
     if (!rel || parts.some((p) => p === ".." || p === "" || p.includes(":") || p.includes("\\"))) throw new Error(`备份包里有不安全的路径：${e.name}`);
     const id = itemOf(rel);
     if (!id || !want.has(id)) continue;
+    if (isConf(rel)) try { JSON.parse(e.data.toString("utf8")); } catch (err: any) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error(`备份包里的 ${rel} 坏了，没有导入：${err.message}`); }
     const t = path.join(stage, "data", ...parts);
     fs.mkdirSync(path.dirname(t), { recursive: true });
     fs.writeFileSync(t, e.data);
@@ -296,8 +300,19 @@ function mergeSettings(local: any, incoming: any): any {
 /** 导入第二步（启动时、打开数据库之前调）：有待导入的就换进去。返回导入了哪些项（没有就是 null） */
 export function applyPending(dataDir: string, log: (s: string) => void = console.log): string[] | null {
   const stage = path.join(dataDir, PENDING);
+  if (!exists(path.join(stage, "plan.json"))) return null;
+  try { return applyStaged(dataDir, stage, log); }
+  catch (e: any) {
+    // 别抛：抛了服务端就起不来，而待导入的还在原处，每次启动都再失败一遍，只能手动删目录
+    const aside = path.join(dataDir, `.import-failed-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
+    try { fs.renameSync(stage, aside); } catch { fs.rmSync(stage, { recursive: true, force: true }); }
+    log(`[backup] ⚠️  导入没做完: ${e.message}（没导入的内容挪到了 ${aside}；已经被替换的原文件在 backups/ 里）`);
+    return null;
+  }
+}
+
+function applyStaged(dataDir: string, stage: string, log: (s: string) => void): string[] {
   const planFile = path.join(stage, "plan.json");
-  if (!exists(planFile)) return null;
   const plan = JSON.parse(fs.readFileSync(planFile, "utf8"));
   const src = path.join(stage, "data");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
