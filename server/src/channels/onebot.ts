@@ -8,15 +8,17 @@ import { stripMarkdown } from "../util/text.ts";
 
 export interface OneBotCreds { url: string; token?: string }
 
+/** CQ 码的转义（&amp; 最后还原，不然「&amp;#91;」会被还原两次） */
+const unescapeCQ = (s: string) => s.replace(/&#91;/g, "[").replace(/&#93;/g, "]").replace(/&#44;/g, ",").replace(/&amp;/g, "&");
 /** 消息段（数组格式或 CQ 码字符串）→ 文本、图片 url、有没有 @ 自己 */
 export function parseOneBotMessage(message: any, selfId: string): { text: string; imageUrls: string[]; atMe: boolean } {
   const segs: any[] = Array.isArray(message)
     ? message
     : String(message ?? "").split(/(\[CQ:[^\]]+\])/).filter(Boolean).map((p) => {
       const m = p.match(/^\[CQ:(\w+)((?:,[^,\]]+)*)\]$/);
-      if (!m) return { type: "text", data: { text: p } };
+      if (!m) return { type: "text", data: { text: unescapeCQ(p) } };
       const data: Record<string, string> = {};
-      for (const kv of m[2].split(",").filter(Boolean)) { const i = kv.indexOf("="); data[kv.slice(0, i)] = kv.slice(i + 1); }
+      for (const kv of m[2].split(",").filter(Boolean)) { const i = kv.indexOf("="); data[kv.slice(0, i)] = unescapeCQ(kv.slice(i + 1)); }
       return { type: m[1], data };
     });
   let text = "", atMe = false;

@@ -580,3 +580,8 @@ it("飞书取机器人信息一直没回音：别的渠道照样起来", async (
   void m.startAll();
   await started;
 });
+
+it("OneBot 字符串格式：正文和 CQ 码参数里的转义要还原", () => {
+  expect(parseOneBotMessage("a&amp;b &#91;x&#93; &amp;#91;[CQ:image,file=a.jpg,url=http://x/d?a=1&amp;rkey=2&#44;3]", "1"))
+    .toEqual({ text: "a&b [x] &#91;", imageUrls: ["http://x/d?a=1&rkey=2,3"], atMe: false });
+});
