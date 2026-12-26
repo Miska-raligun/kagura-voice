@@ -165,6 +165,7 @@ export class PendingReply {
     if (this.serving) return empty({ "X-Reply-Wait": "1" });
     if (!this.headersSent) {
       await waitFor(() => this.canStart());
+      if (res.destroyed) return;                               // 等的时候设备断开了：别把首段（带响应头）写给一个没了的连接
       if (!this.canStart()) return empty({ "X-Reply-Wait": "1" });
       if (this.done && !this.items.length) {
         if (this.error && !this.ctl.signal.aborted) {
@@ -175,6 +176,7 @@ export class PendingReply {
       }
     } else {
       await waitFor(() => this.cursor < this.items.length || this.done);
+      if (res.destroyed) return;
       if (this.cursor >= this.items.length) return empty(this.done ? { "X-Reply-Done": "1" } : { "X-Reply-Wait": "1" });
     }
 

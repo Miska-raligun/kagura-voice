@@ -120,3 +120,17 @@ describe("边生成边播（同步）", () => {
     expect(said.slice(0, 2)).toEqual(["今天外面天气挺不错的，", "适合出去走走。"]);
   });
 });
+
+it("异步回复：等着的那次轮询断开了，下一次来取照样拿到首段的响应头", async () => {
+  let finish!: (t: string) => void;
+  const p = new PendingReply({ dev: "d", userText: "u", voice, per: 0, headers: { "X-Role": "mio" },
+    run: (_on, meta) => { meta.needPhoto = true; return new Promise((r) => { finish = r; }); } });
+  let started!: () => void, gone!: () => void, done: Promise<void> | null = null;
+  const st = new Promise<void>((r) => (started = r)), closed = new Promise<void>((r) => (gone = r));
+  handler = (res) => { const s = p.serve(res, 5000); if (!done) { done = s; res.on("close", gone); started(); } };
+  const ac = new AbortController(), first = fetch(base, { signal: ac.signal }).catch(() => null);
+  await st; ac.abort(); await first; await closed;
+  finish("好的，我看看。"); await done;
+  const g = await fetch(base); await g.arrayBuffer();
+  expect({ status: g.status, photo: g.headers.get("x-need-photo"), role: g.headers.get("x-role") }).toEqual({ status: 200, photo: "1", role: "mio" });
+});
