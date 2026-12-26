@@ -304,6 +304,8 @@ export class BambuPrinter {
   amsModels = new Map<number, string>();
   firmware = "";
   private drying = new Map<number, number>();
+  /** 是我们发指令停掉烘干的料盒：剩余时间归零时不当成烘完了 */
+  stoppedDrying = new Set<number>();
   get status(): PrinterStatus { return parseStatus(this.raw, this.amsModels); }
   /** 收到过带状态的数据（没收到之前别拿空状态说「空闲」） */
   get ready() { return typeof this.raw?.gcode_state === "string"; }
@@ -453,8 +455,9 @@ export class BambuPrinter {
     for (const a of s.ams) {
       const before = this.drying.get(a.id);
       if (a.dryingMin === null) continue;
+      if (a.dryingMin > (before ?? 0)) this.stoppedDrying.delete(a.id);      // 又开始烘了（可能是在打印机上点的）
       this.drying.set(a.id, a.dryingMin);
-      if (before !== undefined && before > 0 && a.dryingMin === 0) this.o.onEvent?.({ kind: "dried", status: s, unit: a });
+      if (before !== undefined && before > 0 && a.dryingMin === 0 && !this.stoppedDrying.delete(a.id)) this.o.onEvent?.({ kind: "dried", status: s, unit: a });
     }
     // 新冒出来的严重告警（刚连上时已经在的不算新的）
     const codes = s.hms.filter((h) => h.severity > 0 && h.severity <= 2).map((h) => h.code);

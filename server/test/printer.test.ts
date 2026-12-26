@@ -642,6 +642,15 @@ describe("控制（BAMBU_CONTROL=1）", () => {
     expect(started()).toBe(0);
   });
 
+  it("让她停止烘干：剩余时间归零时不通知「烘干好了」", async () => {
+    const s = await setup({ ...FULL, gcode_state: "IDLE", fun: DEV, ams: { ams: [{ ...FULL.ams.ams[0], dry_time: 400 }] } });
+    expect((await s.call("printer_ams_dry", { action: "stop" })).text).toContain("停止烘干了");
+    await s.fp.push({ command: "push_status", ams: { ams: [{ id: "0", dry_time: 0 }] } });
+    await until(() => s.srv.printer!.status.ams[0].dryingMin === 0);
+    await s.call("printer_status");
+    expect(s.notes.map((n) => n.params?.data)).toEqual([]);
+  });
+
   it("多出三个控制工具；没开开发者模式时不发指令、说清楚怎么开", async () => {
     const s = await setup({ ...FULL, fun: NODEV });
     expect((await s.rpc("tools/list")).result.tools.map((t: any) => t.name)).toEqual(["printer_status", "printer_snapshot", "printer_check", "printer_retrust", "printer_pause", "printer_control", "printer_files", "printer_print", "printer_ams_dry", "printer_slice"]);

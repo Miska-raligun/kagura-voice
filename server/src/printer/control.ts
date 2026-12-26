@@ -183,7 +183,9 @@ export class PrinterControl {
     if (unit.model && !DRYING_MODELS.includes(unit.model)) return { text: `${unit.no} 号料盒是 ${unit.model}，不能烘干（AMS 2 Pro / AMS HT 才行）。`, isError: true };
     const action = String(args?.action ?? "");
     if (action === "stop") {
+      p.stoppedDrying.add(unit.id);
       const res = await p.command("print", { command: "ams_filament_drying", ams_id: unit.id, temp: 0, cooling_temp: 45, duration: 0, humidity: 0, mode: 0, rotate_tray: false, filament: "", close_power_conflict: false });
+      if (!res.ok) p.stoppedDrying.delete(unit.id);
       this.o.log(`[${this.o.name}] 🔥 停止烘干 ${unit.no} 号 → ${res.ok ? "成功" : res.reason}`);
       return res.ok ? { text: `${unit.no} 号料盒停止烘干了。` } : { text: res.reason, isError: !res.sent };
     }
@@ -200,6 +202,7 @@ export class PrinterControl {
     if (!(temp >= 45 && temp <= max)) return { text: `温度要在 45~${max}℃ 之间（${unit.model || (ht ? "AMS HT" : "这个料盒")}最高 ${max}℃）。`, isError: true };
     if (!(hours >= 1 && hours <= 24)) return { text: "时长要在 1~24 小时之间。", isError: true };
     const warn = soft && temp > 55 ? `（注意：料盒里有 ${types.filter(melts).join("、")}，超过 55℃ 可能软化粘在一起）` : "";
+    p.stoppedDrying.delete(unit.id);
     const res = await p.command("print", { command: "ams_filament_drying", ams_id: unit.id, temp, cooling_temp: 45, duration: Math.round(hours), humidity: 0, mode: 1, rotate_tray: args?.rotate === true, filament: "", close_power_conflict: false });
     this.o.log(`[${this.o.name}] 🔥 烘干 ${unit.no} 号 ${temp}℃ ${hours} 小时 → ${res.ok ? "成功" : res.reason}`);
     if (res.ok) return { text: `${unit.no} 号料盒开始烘干：${temp}℃，${Math.round(hours)} 小时${types.length ? `（里面是 ${[...new Set(types)].join("、")}）` : ""}${warn}。烘干完会通知主人；过一会儿用 printer_status 看剩余时间。` };
