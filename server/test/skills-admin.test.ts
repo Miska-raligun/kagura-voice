@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { tmpdir } from "./helpers.ts";
-import { Skills } from "../src/agent/skills.ts";
+import { Skills, parseFrontMatter } from "../src/agent/skills.ts";
 import { unzip, zip } from "../src/util/zip.ts";
 import { AgentRegistry } from "../src/agent/registry.ts";
 import { importOpenClaw, describeImport } from "../src/agent/import-openclaw.ts";
@@ -112,4 +112,10 @@ it("目录里谎报大小的 zip：按实际解出来的算，超了就拒绝", 
   for (let i = -1; (i = z.indexOf(Buffer.from([0x50, 0x4b, 1, 2]), i + 1)) >= 0;) z.writeUInt32LE(0, i + 24);
   expect(() => unzip(z, { maxTotal: 2 * 1024 * 1024 })).toThrow("太大");
   expect(unzip(z, { maxTotal: 5 * 1024 * 1024 })).toHaveLength(5);
+});
+
+it("front-matter 里的多行写法（description: > 和 |）：读出后面缩进的几行", () => {
+  const m = parseFrontMatter("---\nname: ok\ndescription: >-\n  处理 PDF\n  的技能\nnote: |\n  一\n  二\nlast: 完\n---\n正文");
+  expect(m.meta).toEqual({ name: "ok", description: "处理 PDF 的技能", note: "一\n二", last: "完" });
+  expect(m.body).toBe("正文");
 });

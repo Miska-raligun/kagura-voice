@@ -26,9 +26,15 @@ export function parseFrontMatter(text: string): { meta: Record<string, string>; 
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!m) return { meta: {}, body: text };
   const meta: Record<string, string> = {};
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
-    if (kv) meta[kv[1]] = kv[2].trim().replace(/^(["'])(.*)\1$/, "$2");
+  const lines = m[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = lines[i].match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
+    // 多行：> 折成一行，| 保留换行（网上的技能常这么写 description）
+    if (kv && /^[>|][+-]?\s*$/.test(kv[2])) {
+      const more: string[] = [];
+      while (i + 1 < lines.length && (/^\s+/.test(lines[i + 1]) || !lines[i + 1])) more.push(lines[++i].trim());
+      meta[kv[1]] = more.join(kv[2][0] === ">" ? " " : "\n").trim();
+    } else if (kv) meta[kv[1]] = kv[2].trim().replace(/^(["'])(.*)\1$/, "$2");
   }
   return { meta, body: text.slice(m[0].length) };
 }
