@@ -49,7 +49,7 @@ const type = (el: El, v: string) => { el.value = v; el.fire("input"); };
 /** 一直开着的 NDJSON 流：先给这几行 */
 const ndjson = (...rows: any[]) => new Response(new ReadableStream({ start(c) { for (const r of rows) c.enqueue(new TextEncoder().encode(JSON.stringify(r) + "\n")); } }));
 const { Sessions } = await load("../admin-ui/pages/sessions.tsx");
-vi.stubGlobal("requestAnimationFrame", (f: any) => setTimeout(f, 5)); vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+Object.assign(globalThis, { requestAnimationFrame: (f: any) => setTimeout(f, 5), cancelAnimationFrame: clearTimeout });
 const chatRoutes = (key: string) => ({ "GET /agents": () => [{ id: "main", name: "M" }], "GET /agents/main/sessions": () => [], [`GET /agents/main/sessions/${encodeURIComponent(key)}`]: () => ({ messages: [], events: [] }) });
 
 it("网页聊天：服务端没收下（请求体过大 / 断网），写的字回到输入框", async () => {
@@ -67,7 +67,7 @@ it("编辑文件时外面要求重新加载（整理记忆做完了）：有没�
   let content = "旧的", refresh!: () => void;
   serve({ "GET /agents/main/file": () => ({ content, version: content }) });
   const { FileEditor } = await load("../admin-ui/pages/agents.tsx");
-  const root = mount(FileEditor, { id: "main", path: "MEMORY.md", actions: (r: any) => { refresh ??= r; return null; } });
+  const root = mount(FileEditor, { id: "main", path: "MEMORY.md", actions: (r: any) => { refresh = r; return null; } });
   const box = () => all(root, "textarea")[0]?.value;
   await until(box).toBe("旧的");
   content = "整理过的"; refresh(); await until(box).toBe("整理过的");
@@ -127,7 +127,6 @@ describe("勾选框：服务端没存成", () => {
 
 it("网页聊天：她在回复时排了一条，切到别的页面再回来：还排着", async () => {
   const live = `GET /agents/main/sessions/${encodeURIComponent("main:webchat:h7")}/live`;
-  Object.assign(globalThis, { requestAnimationFrame: (f: any) => setTimeout(f, 5), cancelAnimationFrame: clearTimeout });
   const calls = serve({ ...chatRoutes("main:webchat:h7"), [live]: () => ndjson({ type: "start", run: { purpose: "chat", channel: "webchat", since: 0, messages: [], partial: { thinking: "", text: "" }, tools: [] } }) });
   const root = mount(Sessions, { arg: "main|main:webchat:h7" });
   await until(() => all(root, "button", "停止").length).toBe(1);
