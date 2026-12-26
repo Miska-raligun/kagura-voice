@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { readStl } from "../cad/raster.ts";
-import { runProgram } from "../cad/child.ts";
+import { runProgram, makeWork, dropWork } from "../cad/child.ts";
 import { platesOf, projectInfo, sliceInfo, modelMatches, zipNames, startProblem, type ProjectInfo, type SliceInfo } from "./threemf.ts";
 
 export interface SliceOptions {
@@ -257,7 +257,7 @@ export async function slice(src: string, o: SliceOptions, env: SliceEnv): Promis
   const isStl = /\.stl$/i.test(src);
   const info = isStl ? { bambu: false, printerModel: "", printerProfile: "", processProfile: "", layerHeight: "", bedType: "", filaments: [] } as ProjectInfo : projectInfo(src);
   const plate = Math.max(1, Math.round(o.plate ?? 1));
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "kagura-slice-"));
+  const work = makeWork("kagura-slice-");
   const warnings: string[] = [];
   try {
     const args = ["--slice", String(plate)];
@@ -321,6 +321,6 @@ export async function slice(src: string, o: SliceOptions, env: SliceEnv): Promis
     return { file: dest, plates: sliceInfo(dest), mode, info, warnings };
   } finally {
     // 每次切片会留下不少临时文件
-    fs.rmSync(work, { recursive: true, force: true });
+    dropWork(work);
   }
 }

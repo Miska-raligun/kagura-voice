@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { runProgram } from "../cad/child.ts";
+import { runProgram, makeWork, dropWork } from "../cad/child.ts";
 import type { Readable, Writable } from "node:stream";
 import { HARNESS } from "./harness.ts";
 import { HELPERS } from "./helpers.ts";
@@ -48,7 +48,7 @@ const NAME_RE = /^[\p{L}\p{N}_-]{1,60}$/u;
 
 /** 跑一次 Blender（后台、出厂设置，不读主人的偏好和插件） */
 export async function runBlender(blender: string, job: Record<string, unknown>, timeoutMs: number): Promise<BuildReport> {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "kagura-blender-"));
+  const work = makeWork("kagura-blender-");
   try {
     const script = path.join(work, "harness.py"), argFile = path.join(work, "args.json"), result = path.join(work, "result.json"), helpers = path.join(work, "kagura_helpers.py");
     fs.writeFileSync(script, HARNESS);
@@ -61,7 +61,7 @@ export async function runBlender(blender: string, job: Record<string, unknown>, 
       return { ok: false, error: `Blender 没跑起来（退出码 ${out.code ?? "?"}）${tail ? `：\n${tail}` : ""}` };
     }
     return JSON.parse(fs.readFileSync(result, "utf8"));
-  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  } finally { dropWork(work); }
 }
 
 const r1 = (n: number) => (Math.round(n * 10) / 10).toString();

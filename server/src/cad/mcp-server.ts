@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
-import { runProgram } from "./child.ts";
+import { runProgram, makeWork, dropWork } from "./child.ts";
 import type { Readable, Writable } from "node:stream";
 import { HARNESS } from "./harness.ts";
 import { readStl, checkMesh, renderGrid } from "./raster.ts";
@@ -52,7 +52,7 @@ export function findPython(env: Record<string, string | undefined>, platform = p
 
 /** 跑一次建模代码 */
 export async function runCad(py: Py, job: Record<string, unknown>, timeoutMs: number): Promise<CadReport> {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "kagura-cad-"));
+  const work = makeWork("kagura-cad-");
   try {
     const script = path.join(work, "harness.py"), argFile = path.join(work, "args.json"), result = path.join(work, "result.json");
     fs.writeFileSync(script, HARNESS);
@@ -65,7 +65,7 @@ export async function runCad(py: Py, job: Record<string, unknown>, timeoutMs: nu
       return { ok: false, error: `Python 没跑起来（退出码 ${out.code ?? "?"}）${tail ? `：\n${tail}` : ""}` };
     }
     return JSON.parse(fs.readFileSync(result, "utf8"));
-  } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  } finally { dropWork(work); }
 }
 
 /** 按 STL 补上网格检查，并渲染预览图 */

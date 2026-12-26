@@ -31,3 +31,19 @@ describe.skipIf(process.platform === "win32")("外部程序超时", () => {
     for (const x of r) expect(x).not.toBe("一直没返回");
   }, 15_000);
 });
+
+it.skipIf(process.platform === "win32")("建模跑到一半组件退出：Blender 一起结束，临时目录也清掉", async () => {
+  const dir = tmpdir("orph"), pidFile = path.join(dir, "pid"), bin = path.join(dir, "blender"), tmp = path.join(dir, "tmp"); fs.mkdirSync(tmp);
+  fs.writeFileSync(bin, `#!/bin/bash\necho $$ > ${pidFile}.x; mv ${pidFile}.x ${pidFile}\nexec sleep 40\n`); fs.chmodSync(bin, 0o755);
+  const c = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e",
+    `import { runBlenderMcp } from ${JSON.stringify(new URL("../src/blender/mcp-server.ts", import.meta.url).href)}; runBlenderMcp("t");`],
+    { cwd: dir, env: { ...process.env, BLENDER: bin, MODEL_DIR: dir, TMPDIR: tmp }, stdio: ["pipe", "pipe", "inherit"] });
+  const gone = new Promise((r) => c.once("exit", r));
+  c.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "model_build", arguments: { name: "a", code: "x" } } }) + "\n");
+  await expect.poll(() => fs.existsSync(pidFile), { timeout: 10_000 }).toBe(true);
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  c.stdin.end(); await gone;
+  const alive = () => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
+  await expect.poll(alive).toBe(false);
+  expect(fs.readdirSync(tmp).filter((n) => n.startsWith("kagura-"))).toEqual([]);
+}, 20_000);
