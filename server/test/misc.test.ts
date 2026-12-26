@@ -3,6 +3,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { extractJson, stripMarkdown, b64Header } from "../src/util/text.ts";
 import { ServerState } from "../src/state.ts";
 import { touchBackground, withTouch } from "../src/shortcut/touch.ts";
+import dgram from "node:dgram";
+import { startDiscovery } from "../src/discovery.ts";
 
 describe("extractJson", () => {
   it("ANSI 噪声", () => {
@@ -113,4 +115,17 @@ describe("X-Touch 摘要", () => {
     expect(withTouch("你在干嘛", "stroke=6,strokes=1")).toMatch(/^\[身体感觉：[\s\S]*你在干嘛$/);
     expect(withTouch("你在干嘛", "")).toBe("你在干嘛");
   });
+});
+
+it("UDP 发现：回包发不出去（对方端口是 0、网断了）、之后套接字报错，都不抛出来；正常的照样应答", async () => {
+  const sock = (await startDiscovery(0))!;
+  try {
+    expect(() => sock.emit("message", Buffer.from("KAGURA_DISCOVER"), { address: "127.0.0.1", port: 0 })).not.toThrow();
+    expect(() => sock.emit("error", new Error("ENETUNREACH"))).not.toThrow();
+    expect(() => sock.emit("error", new Error("ENETUNREACH"))).not.toThrow();
+    const c = dgram.createSocket("udp4"), got = new Promise<string>((r) => c.once("message", (m) => r(m.toString())));
+    c.send("KAGURA_DISCOVER", sock.address().port, "127.0.0.1");
+    expect(await got).toBe("KAGURA_HERE");
+    c.close();
+  } finally { sock.close(); }
 });

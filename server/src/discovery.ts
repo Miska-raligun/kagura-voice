@@ -6,9 +6,13 @@ export function startDiscovery(port: number): Promise<dgram.Socket | null> {
   return new Promise((resolve) => {
     const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
     sock.on("message", (msg, rinfo) => {
-      if (msg.toString().trim() === "KAGURA_DISCOVER") sock.send("KAGURA_HERE", rinfo.port, rinfo.address);
+      if (msg.toString().trim() !== "KAGURA_DISCOVER") return;
+      // 不带回调的话，发不出去会变成 error 事件；端口是 0 的包（伪造的）send 直接抛——两样都没人接，整个进程就没了
+      try { sock.send("KAGURA_HERE", rinfo.port, rinfo.address, (e) => { if (e) console.log(`[disc] ⚠️  应答 ${rinfo.address} 失败: ${e.message}`); }); }
+      catch (e: any) { console.log(`[disc] ⚠️  应答 ${rinfo.address}:${rinfo.port} 失败: ${e.message}`); }
     });
-    sock.once("error", (e) => { console.log(`⚠️  UDP 发现端口 ${port} 启动失败: ${e.message}`); resolve(null); });
-    sock.bind(port, "0.0.0.0", () => { console.log(`UDP 发现监听 :${port}`); resolve(sock); });
+    let up = false;
+    sock.on("error", (e) => { console.log(`⚠️  UDP 发现端口 ${port} ${up ? "出错" : "启动失败"}: ${e.message}`); if (!up) resolve(null); });
+    sock.bind(port, "0.0.0.0", () => { up = true; console.log(`UDP 发现监听 :${port}`); resolve(sock); });
   });
 }
