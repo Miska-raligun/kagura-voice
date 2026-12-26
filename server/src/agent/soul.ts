@@ -24,7 +24,7 @@ export function applyBudgets(over: Record<string, unknown> | undefined) {
   Object.assign(BUDGETS, DEFAULT_BUDGETS);
   for (const [k, v] of Object.entries(over ?? {})) {
     const n = Math.trunc(Number(v));
-    if (k in DEFAULT_BUDGETS && n > 0) BUDGETS[k] = n;
+    if (k in DEFAULT_BUDGETS && (n > 0 || (k === "recent" && v === 0))) BUDGETS[k] = n;
   }
 }
 

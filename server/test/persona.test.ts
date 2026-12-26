@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { makeRuntime } from "./helpers.ts";
 import { Memories } from "../src/agent/tools/memory.ts";
 import { personaText, ownExtra, setSharedDir, SHARED_TEMPLATES } from "../src/agent/persona.ts";
-import { buildSystemPrompt, toolGuide } from "../src/agent/soul.ts";
+import { buildSystemPrompt, toolGuide, applyBudgets, BUDGETS } from "../src/agent/soul.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "kagura-shared-"));
 afterEach(() => setSharedDir(""));
@@ -72,4 +72,12 @@ describe("系统维护的用法守则", () => {
     await env.rt.run({ kind: "chat", channel: "feishu", agentId: "main", sessionKey: "main:feishu:g", text: "x", trusted: false });
     expect(env.fake.calls.at(-1).system).not.toContain("memory_write");
   });
+});
+
+it("prompt_budgets.recent = 0：不注入近况（文档就是这么写的）；空着不算 0", () => {
+  try {
+    applyBudgets({ recent: 0 }); expect(BUDGETS.recent).toBe(0);
+    applyBudgets({ recent: "" }); expect(BUDGETS.recent).toBeGreaterThan(0);
+    applyBudgets({ daily: 0 }); expect(BUDGETS.daily).toBeGreaterThan(0);
+  } finally { applyBudgets(undefined); }
 });
