@@ -75,6 +75,9 @@ export function matchReminder(text: string, localTime = ""): [number, string, st
   const now = parseLocalTime(localTime);
   // 没有 X-Local-Time 时 parseLocalTime 取的就是当前时间；有时以设备时间为准
   let m = REL_RE.exec(text);
+  const before = text.slice(0, (m ?? ABS_RE.exec(text))?.index ?? 0);
+  // 前面还有听不懂的日期或重复（后天、每天、下周一、二十号……）：交给大脑，别只认后半句、设到今天明天去
+  if (/每|后天|天后|[周週]|星期|礼拜|下个|[号日月]/.test(before)) return null;
   if (m) {
     const [, numS, unit, extraHalf, taskRaw] = m;
     let seconds: number;
@@ -86,6 +89,13 @@ export function matchReminder(text: string, localTime = ""): [number, string, st
       else if (unit.includes("分")) seconds = n * 60;
       else seconds = n * 3600 + (extraHalf ? 1800 : 0);
     }
+    // 匹配是从「半小时后」「二十分钟后」开始的，前面的「一个」「一小时」要加上；是别的数量就不猜
+    const head = before.match(new RegExp(`(${NUM})\\s*(个|个?小时|个?钟头)零?\\s*$`));
+    if (head) {
+      const h = cn2int(head[1]);
+      if (h === null || (head[2] === "个") !== (numS === "半") || !(numS === "半" || unit.includes("分"))) return null;
+      seconds += h * 3600;
+    } else if (new RegExp(`(${NUM})\\s*\\S?零?\\s*$`).test(before)) return null;
     if (seconds < 5) return null;
     const task = cleanTask(taskRaw);
     const fire = now.getTime() / 1000 + seconds;
@@ -101,13 +111,16 @@ export function matchReminder(text: string, localTime = ""): [number, string, st
     if (minuteS === "半") minute = 30;
     else if (minuteS) minute = cn2int(minuteS.replace(/分+$/, "")) || 0;
     if (minute < 0 || minute > 59) return null;
-    if ((period === "下午" || period === "晚上") && hour < 12) hour += 12;
+    // 晚上十二点、一点说的是过了零点（十二点也不是中午）；人在后半夜说「晚上两点」就是等会儿
+    if (period === "凌晨" && hour === 12) hour = 0;
+    else if (period === "晚上" && (hour === 12 || (hour < 5 && now.getHours() >= 5))) hour = hour % 12 + 24;
+    else if (period === "下午" && hour < 12 || period === "晚上" && hour >= 5 && hour < 12) hour += 12;
     if (period === "中午" && hour < 11) hour += 12;
     const fire = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
-    if (tomorrow || fire <= now) fire.setDate(fire.getDate() + 1);   // 已过的时刻顺延到明天
+    if (tomorrow || before.includes("明天") || fire <= now) fire.setDate(fire.getDate() + 1);   // 已过的时刻顺延到明天
     const task = cleanTask(taskRaw);
-    const sameDay = fire.getFullYear() === now.getFullYear() && fire.getMonth() === now.getMonth() && fire.getDate() === now.getDate();
-    const day = sameDay ? "" : "明天";
+    const days = Math.round((new Date(fire.getFullYear(), fire.getMonth(), fire.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400_000);
+    const day = ["", "明天", "后天"][days] ?? "";
     const hm = `${fire.getHours()}点${String(fire.getMinutes()).padStart(2, "0")}分`;
     return [fire.getTime() / 1000, task, task ? `好的，${day}${hm}提醒你${task}。` : `好的，${day}${hm}提醒你。`];
   }
