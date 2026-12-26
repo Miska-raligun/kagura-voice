@@ -95,3 +95,19 @@ describe("百度语音", () => {
 
   it("空文本不合成", async () => expect(await mk().synthesize("```code```", 111)).toBeNull());
 });
+
+describe("合成接口回的不是声音：报错，不进缓存（进了缓存就一直播那段噪音）", () => {
+  it.each([["502 网页", 502, "<html>Bad Gateway</html>"], ["200 的网页（门户劫持）", 200, "<!DOCTYPE html>"], ["空响应", 200, ""]])("%s", async (_n, code, body) => {
+    let bad = true;
+    const s = http.createServer((q, r) => { q.resume();
+      if (q.url!.startsWith("/token")) return void r.end('{"access_token":"t"}');
+      r.writeHead(bad ? Number(code) : 200, { "content-type": bad ? "text/html" : "audio/basic" }); r.end(bad ? body : Buffer.alloc(640, 1)); });
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const b = `http://127.0.0.1:${(s.address() as any).port}`;
+    const v = new BaiduVoice({ asrKey: "a", asrSecret: "a", ttsKey: "a", ttsSecret: "a" }, fs.mkdtempSync(path.join(os.tmpdir(), "tts-")), { token: b + "/token", asr: b, tts: b + "/tts" });
+    await expect(v.synthesize("你好呀")).rejects.toThrow("百度 TTS 失败");
+    bad = false;
+    expect(fs.readFileSync((await v.synthesize("你好呀"))!).subarray(44).equals(Buffer.alloc(640, 1))).toBe(true);
+    s.close();
+  });
+});

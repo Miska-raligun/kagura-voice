@@ -119,7 +119,7 @@ export class BaiduVoice implements Voice {
     const r = await postWithRetry(this.ep.tts, { method: "POST", body: form });
     const ct = r.headers.get("content-type") ?? "";
     const body = Buffer.from(await r.arrayBuffer());
-    if (ct.includes("json") || body[0] === 0x7b) throw new Error(`百度 TTS 失败: ${body.subarray(0, 200).toString()}`);
+    if (!r.ok || !body.length || /json|html/.test(ct) || body[0] === 0x7b) throw new Error(`百度 TTS 失败: ${r.ok ? "" : `HTTP ${r.status} `}${body.subarray(0, 200).toString()}`);
     // 先写临时文件再原子改名：并发合成同一文本时不会读到半个 WAV
     const tmp = path.join(this.cacheDir, `${crypto.randomUUID()}.part`);
     fs.writeFileSync(tmp, Buffer.concat([wavHeader(body.length), body]));
