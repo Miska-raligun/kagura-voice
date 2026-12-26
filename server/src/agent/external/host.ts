@@ -410,7 +410,9 @@ export class ExternalAgents {
       }
       const before = s.cost;
       const r = await this.prompt(t, p, s, { ...place, cwd });
-      if (s.cost !== before) t.store.setExt(t.sessionKey, JSON.stringify({ id: s.id, cwd, cost: s.cost }));
+      // 这一轮跑的时候主人可能清空了会话：记着的已经不是这个了，别再写回去
+      const still = () => { try { return JSON.parse(t.store.getExt(t.sessionKey) || "null")?.id === s!.id; } catch { return false; } };
+      if (s.cost !== before && still()) t.store.setExt(t.sessionKey, JSON.stringify({ id: s.id, cwd, cost: s.cost }));
       return r;
     } finally {
       if (s) { s.sink = null; s.ask = null; s.touch = () => {}; }

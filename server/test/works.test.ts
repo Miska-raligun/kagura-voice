@@ -317,3 +317,13 @@ it("主人正在解冲突时点了合并：拒绝，主人解了一半的内容�
   sh(k.repo, "commit", "-qam", "解完了");
   expect((await k.works.merge(1, "cc", "main")).text).toContain("合并进 main 了");
 });
+
+it("外部 agent 正干着活时发 /reset：做完之后下一句是新会话", async () => {
+  const k = setup();
+  const key = "cc:feishu:oc1", say = (text: string) => k.rt.run({ agentId: "cc", sessionKey: key, kind: "chat", channel: "webchat", text } as any);
+  const p = say("write a.txt=two");
+  const a = await until(() => k.ap.list()[0]);
+  k.rt.store("cc").reset(key);
+  k.ap.answer(a.id, "once"); await p;
+  expect(JSON.parse((await say("你好")).text).n).toBe(1);
+});
