@@ -12,6 +12,7 @@ import type { RunScope } from "../scope.ts";
 import type { AgentInfo } from "../registry.ts";
 import type { ToolsConfig } from "../../config.ts";
 import { ok, fail } from "./device.ts";
+import { onShutdown } from "../../util/shutdown.ts";
 
 export const MAX_TIMEOUT_SECS = 600;
 /** 交给模型的输出上限：太长就留头尾 */
@@ -114,6 +115,13 @@ export interface BgJob {
 export class BgJobs {
   jobs = new Map<string, BgJob>();
   private n = 0;
+  constructor() { onShutdown("后台命令", () => this.stopAll()); }
+  /** 停掉所有在跑的，等它们收尾 */
+  async stopAll() {
+    const live = [...this.jobs.values()].filter((j) => j.status === "running");
+    for (const j of live) j.stop();
+    await new Promise((r) => setImmediate(r));
+  }
   running(agent: string) { return [...this.jobs.values()].filter((j) => j.agent === agent && j.status === "running"); }
   add(j: Omit<BgJob, "id">): BgJob {
     const job = { ...j, id: `bg${++this.n}` } as BgJob;

@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeRuntime, tmpdir } from "./helpers.ts";
 import { parseToolsConfig } from "../src/config.ts";
-import { execTools, shellFor, runShell, clipOutput } from "../src/agent/tools/exec.ts";
+import { execTools, shellFor, runShell, clipOutput, BgJobs } from "../src/agent/tools/exec.ts";
 import { htmlToText, parseBing, parseDuckDuckGo, search, fetchPage, decodeBody, webTools, isPrivateIp } from "../src/agent/tools/web.ts";
 import { Scheduler } from "../src/agent/scheduler.ts";
 import { cronTools } from "../src/agent/tools/cron.ts";
+import { runShutdownHooks } from "../src/util/shutdown.ts";
 
 const isWin = process.platform === "win32";
 const scopeOf = (trusted: boolean): any => ({ agentId: "main", sessionKey: "k", kind: "main", channel: "device", purpose: "chat", hop: 0, chain: [], meta: {}, trusted });
@@ -198,3 +199,12 @@ it.skipIf(isWin)("输出超过上限：开头和结尾都在（报错一般在�
   expect(clipOutput(r.output)).toContain("FINAL_ERROR");
   expect(r.output.length).toBeLessThan(3_000_000);
 }, 30_000);
+
+it.skipIf(isWin)("服务端退出：后台命令一起停（以前留在那儿继续跑，重启后也查不到）", async () => {
+  const d = tmpdir("bg"), jobs = new BgJobs();
+  const exec = execTools(parseToolsConfig({}), { jobs, notify: async () => {} })({ ...scopeOf(true), channel: "webchat" }, { id: "main", workspace: d } as any)[0];
+  await exec.execute("1", { command: "sleep 30", background: true });
+  const j = [...jobs.jobs.values()][0];
+  expect(j.status).toBe("running");
+  try { await runShutdownHooks(); expect(j.status).toBe("stopped"); } finally { j.stop(); }
+});
