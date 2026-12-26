@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { makeRuntime } from "./helpers.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { Semaphore } from "../src/agent/locks.ts";
 
 const owner = { kind: "main" as const, channel: "device", agentId: "main", sessionKey: "main:main", trusted: true };
 const guest = { kind: "chat" as const, channel: "feishu", agentId: "main", sessionKey: "main:feishu:g1", trusted: false };
@@ -55,4 +56,23 @@ it("还在翻记忆时被叫停：模型和工具都不再跑；从界面停的�
   expect(fake.calls).toEqual([]);
   expect(ran).toBe(0);
   expect(JSON.stringify(rt.store("main").history("main:main"))).toContain("干活");
+});
+
+it("等全局并发名额时被取消：马上放手，之后名额一个不少", async () => {
+  const { rt, fake } = makeRuntime();
+  (rt as any).sem = new Semaphore(1);
+  let free!: () => void, started!: () => void;
+  const busy = new Promise<void>((r) => (started = r));
+  rt.addTools(tool("hang", () => { started(); return new Promise<void>((r) => { free = r; }); }));
+  fake.queue.push({ tool_calls: [{ name: "hang" }], then: "完" } as any);
+  const a = rt.run({ ...owner, sessionKey: "main:a", text: "长活" });
+  await busy;
+  const ac = new AbortController();
+  const b = rt.run({ ...owner, sessionKey: "main:b", text: "在吗", signal: ac.signal });
+  ac.abort();
+  await expect(b).rejects.toThrow("已取消");                  // a 还占着名额
+  expect(rt.busy("main", "main:b")).toBe(false);
+  free();
+  await a;
+  expect((await rt.run({ ...owner, sessionKey: "main:b", text: "再来" })).text).toBeTruthy();
 });

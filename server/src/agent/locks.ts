@@ -3,9 +3,18 @@
 export class Semaphore {
   private queue: (() => void)[] = [];
   constructor(private n: number) {}
-  async acquire() {
+  /** signal：排队期间取消就退出队伍、抛「已取消」（没拿到名额，不用 release） */
+  async acquire(signal?: AbortSignal) {
+    if (signal?.aborted) throw new Error("已取消");
     if (this.n > 0) { this.n--; return; }
-    await new Promise<void>((r) => this.queue.push(r));
+    await new Promise<void>((resolve, reject) => {
+      const quit = () => { const i = this.queue.indexOf(go); if (i >= 0) this.queue.splice(i, 1); clearTimeout(t); reject(new Error("已取消")); };
+      const go = () => { clearTimeout(t); signal?.removeEventListener("abort", quit); resolve(); };
+      const t = setTimeout(() => console.log(`[agent] ⏳  同时在跑的太多，有一轮排了 20 秒还没轮到（一共 ${this.queue.length} 轮在等）`), 20_000);
+      t.unref?.();
+      this.queue.push(go);
+      signal?.addEventListener("abort", quit, { once: true });
+    });
   }
   release() {
     const next = this.queue.shift();

@@ -353,7 +353,7 @@ export class Runtime {
       const res = await this.sessions.serial(key, async () => {
         // 外部 agent 一轮可能跑一两个小时、不占自己的模型：不占并发名额；上下文它自己管，下面的压缩重试也跟它无关
         if (this.agents.get(req.agentId)?.external) return await this.execute(req);
-        if (!nested) await this.sem.acquire();
+        if (!nested) await this.sem.acquire(req.signal);
         try {
           try { return await this.execute(req); }
           catch (e: any) {
