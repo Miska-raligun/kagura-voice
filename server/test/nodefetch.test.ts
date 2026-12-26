@@ -81,3 +81,7 @@ it("代理答应了隧道、之后一声不吭：超时信号管用", async () =
   await expect(makeNodeFetch(() => `http://127.0.0.1:${(p.address() as any).port}`)("https://github.com/x", { signal: AbortSignal.timeout(200) })).rejects.toThrow();
   socks.forEach((s) => s.destroy()); p.close();
 });
+
+it("socks 代理：说清楚不支持，不去对着 socks 端口说 HTTP", async () => {
+  await expect(makeNodeFetch(() => "socks5://127.0.0.1:1")("https://github.com/x")).rejects.toThrow(/socks/);
+});

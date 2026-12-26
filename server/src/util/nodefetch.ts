@@ -47,6 +47,7 @@ function once(url: URL, headers: Record<string, string>, proxy: string, signal?:
       return;
     }
     const p = new URL(proxy.includes("://") ? proxy : `http://${proxy}`);
+    if (!/^https?:$/.test(p.protocol)) { reject(new Error("在线更新的下载不支持 socks 代理，请在「设置 → 工具」里换成 http:// 开头的（Clash 这类软件同一个端口两种都收）")); return; }
     if (url.protocol === "http:") {
       // http 目标：直接把完整 URL 发给代理
       const auth = p.username ? { "proxy-authorization": `Basic ${Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString("base64")}` } : {};
