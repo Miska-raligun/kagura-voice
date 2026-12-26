@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
 import net from "node:net";
 import { fetch as undiciFetch } from "undici";
-import { NetRouter, isLocalHost, normHost, probeProxy, applyProxy, activeProxy, proxyStatus, ROUTE_TTL_MS, type ProxyEvent } from "../src/util/proxy.ts";
+import { NetRouter, isLocalHost, normHost, probeProxy, applyProxy, activeProxy, proxyStatus, ROUTE_TTL_MS, type ProxyEvent, onProxyEvent } from "../src/util/proxy.ts";
 import { errorClass } from "../src/agent/health.ts";
 import { parseToolsConfig } from "../src/config.ts";
 
@@ -163,4 +163,12 @@ describe("看代理好坏时，别被某一个网站骗了", () => {
     await go(r, "http://plain.example.com");
     expect(r.status().down).toBeNull();
   });
+});
+
+it("代理地址漏了 http:// 自动补上；认不出来的按直连、报一条，不抛错（抛错 = 存进配置后服务端起不来）", () => {
+  const ev: ProxyEvent[] = []; onProxyEvent((e) => ev.push(e));
+  try {
+    for (const p of ["127.0.0.1:7890", "localhost:7890"]) { expect(applyProxy({ proxy: p }, {})).toBe(`http://${p}`); expect(ev).toEqual([]); }
+    for (const p of ["http://", "ftp://x:1", "就用 7890"]) { ev.length = 0; expect(applyProxy({ proxy: p }, {}), p).toBe(""); expect(proxyStatus()).toBeNull(); expect(ev, p).toHaveLength(1); }
+  } finally { applyProxy("", {}); onProxyEvent(() => {}); }
 });

@@ -309,15 +309,27 @@ export const proxyFor = async (url: URL): Promise<string> => (router ? router.pr
 export function applyProxy(c: ProxyConfig | string, env: NodeJS.ProcessEnv = process.env): string {
   const cfg: ProxyConfig = typeof c === "string" ? { proxy: c } : c;
   const fromEnv = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || "";
-  const p = String(cfg.proxy ?? "").trim() || fromEnv;
+  let p = String(cfg.proxy ?? "").trim() || fromEnv;
+  if (p && !p.includes("://")) p = `http://${p}`;                 // 「127.0.0.1:7890」这样写的很多
   const old = router;
-  if (!p) {
+  let made: NetRouter | null = null;
+  if (p) {
+    const noProxy = String(env.NO_PROXY || env.no_proxy || "").split(",").map(normHost).filter((h) => h && h !== "*");
+    try { made = new NetRouter(p, { mode: cfg.proxyMode, proxyHosts: cfg.proxyHosts, directHosts: [...(cfg.directHosts ?? []), ...noProxy], onEvent: (e) => listener(e) }); }
+    catch (e: any) {
+      // 写错了也得让服务端起来，主人才打得开管理界面去改
+      const why = `代理地址写得不对（${e?.message ?? e}），先全部直连`;
+      console.log(`[net] ⚠️  ${shown(p)}：${why}`);
+      listener({ kind: "down", why, proxy: p });
+      p = "";
+    }
+  }
+  if (!made) {
     router = null;
     if (current) setGlobalDispatcher(new Agent());
     current = "";
   } else {
-    const noProxy = String(env.NO_PROXY || env.no_proxy || "").split(",").map(normHost).filter((h) => h && h !== "*");
-    router = new NetRouter(p, { mode: cfg.proxyMode, proxyHosts: cfg.proxyHosts, directHosts: [...(cfg.directHosts ?? []), ...noProxy], onEvent: (e) => listener(e) });
+    router = made;
     setGlobalDispatcher(router);
     current = p;
   }
