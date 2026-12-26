@@ -48,3 +48,17 @@ describe("看直播：停了就真的停（不再续期，不然设备摄像头�
     expect(q.el("shotStatus").textContent).toContain("断网");
   });
 });
+
+describe("手机页：一轮对话", () => {
+  const paired = (fetch: any, extra = {}) => { const p = openPage("app.html", fetch, extra); p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"'); return p; };
+  const accepted = () => new Response(null, { status: 202, headers: { "X-Reply-Id": "r1" } });
+
+  it("发出去还没回应就点取消：拿到编号后补发取消", async () => {
+    let go!: (r: Response) => void; const calls: string[] = [];
+    const p = paired(async (u: string) => { calls.push(u); return u === "/chat-vision" ? new Promise((r) => { go = r; }) : new Response(null, { status: 204 }); });
+    p.run('converse({ text: "你好" })'); await tick();
+    p.run("cancelTurn()"); go(accepted()); await tick();
+    expect(calls).toContain("/chat/cancel/r1");
+    expect(p.run("S.busy")).toBe(false);
+  });
+});

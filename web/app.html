@@ -618,6 +618,7 @@ async function converse({ wav, text, image }) {
     if (userText && !text) meMsg.lastChild.textContent = userText;
     if (r.status === 202) {
       S.replyId = r.headers.get("X-Reply-Id") || "";
+      if (S.cancelled) sendCancel();              // 还没拿到编号时就点了取消：现在补发，不然她会照样做完
       for (;;) {
         if (S.cancelled) break;
         const g = await fetch(`/chat/reply/${S.replyId}?wait=20`, { headers: devH() });
@@ -669,10 +670,11 @@ async function playSegment(resp, needPhoto) {
   setState("她在想…", "点一下取消", "busy", "processing");
   return { needPhoto: needPhoto || resp.headers.get("X-Need-Photo") === "1", lastText: t };
 }
+function sendCancel() { if (S.replyId) fetch(`/chat/cancel/${S.replyId}`, { method: "POST", headers: devH() }).catch(() => {}); }
 function cancelTurn() {
   S.cancelled = true;
   if (S.player) S.player.stop();
-  if (S.replyId) fetch(`/chat/cancel/${S.replyId}`, { method: "POST", headers: devH() }).catch(() => {});
+  sendCancel();
   addMsg("sys", "已取消");
 }
 function blobB64(blob) {
