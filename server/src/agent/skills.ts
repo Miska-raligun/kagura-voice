@@ -58,7 +58,9 @@ export class Skills {
       if (!d.isDirectory() || !NAME_RE.test(d.name)) continue;
       const f = path.join(dir, d.name, "SKILL.md");
       if (!fs.existsSync(f)) continue;
-      const { meta } = parseFrontMatter(fs.readFileSync(f, "utf8"));
+      let meta: Record<string, string>;
+      try { meta = parseFrontMatter(fs.readFileSync(f, "utf8")).meta; }
+      catch (e: any) { console.log(`[skills] ⚠️  ${d.name} 读不了，先跳过：${e.message}`); continue; }      // 每轮都要列技能，一个坏的不能让整轮失败
       const name = NAME_RE.test(meta.name ?? "") ? meta.name : d.name;
       out.push({ name, description: (meta.description ?? "").slice(0, 300), dir: path.join(dir, d.name), scope, folder: d.name });
     }

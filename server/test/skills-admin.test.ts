@@ -119,3 +119,9 @@ it("front-matter 里的多行写法（description: > 和 |）：读出后面缩�
   expect(m.meta).toEqual({ name: "ok", description: "处理 PDF 的技能", note: "一\n二", last: "完" });
   expect(m.body).toBe("正文");
 });
+
+it("技能目录里有一个坏的（SKILL.md 读不了）：跳过它，别的照常", () => {
+  const d = tmpdir("sk"); fs.mkdirSync(path.join(d, "bad", "SKILL.md"), { recursive: true });
+  fs.mkdirSync(path.join(d, "good")); fs.writeFileSync(path.join(d, "good", "SKILL.md"), "---\nname: good\ndescription: 好的\n---\nx");
+  expect(new Skills(d).list({ id: "main", dir: tmpdir("a"), workspace: tmpdir("w"), skills: ["*"] } as any).map((s) => s.name)).toEqual(["good"]);
+});
