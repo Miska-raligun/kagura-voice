@@ -5,6 +5,11 @@ import { ServerState } from "../src/state.ts";
 import { touchBackground, withTouch } from "../src/shortcut/touch.ts";
 import dgram from "node:dgram";
 import { startDiscovery } from "../src/discovery.ts";
+import { loadConfig } from "../src/config.ts";
+import { readConfigFile } from "../src/config.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { tmpdir } from "./helpers.ts";
 
 describe("extractJson", () => {
   it("ANSI 噪声", () => {
@@ -128,4 +133,20 @@ it("UDP 发现：回包发不出去（对方端口是 0、网断了）、之后�
     expect(await got).toBe("KAGURA_HERE");
     c.close();
   } finally { sock.close(); }
+});
+
+describe("config.json 读不出来的时候", () => {
+  const dir = () => { const d = tmpdir("cfg"); return { d, f: path.join(d, "config.json") }; };
+  it("保存设置前要读旧的：没有这个文件当空的；有但写坏了（手改漏了逗号）报错，不能当空的——一存就全没了", () => {
+    const { f } = dir();
+    expect(readConfigFile(f)).toEqual({});
+    fs.writeFileSync(f, '{ "models": {} "api_token": "x" }');
+    expect(() => readConfigFile(f)).toThrow(/config\.json/);
+  });
+  it("记事本存的带 BOM：读得出来", () => {
+    const { d, f } = dir();
+    fs.writeFileSync(f, "\uFEFF" + JSON.stringify({ port: 5123 }));
+    expect(readConfigFile(f)).toEqual({ port: 5123 });
+    expect(loadConfig({ KAGURA_DATA_DIR: d } as any).port).toBe(5123);
+  });
 });

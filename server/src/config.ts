@@ -164,10 +164,20 @@ export function defaultDataDir(): string {
   return path.join(process.env.XDG_DATA_HOME || path.join(home, ".local", "share"), "kagura");
 }
 
+const parseJson = (s: string) => JSON.parse(s.replace(/^\uFEFF/, ""));       // 记事本存的文件开头带 BOM
+
+/** 管理界面保存设置前读一遍现在的。写坏了要报错：当成空的话，保存一项就把其它设置全冲掉了 */
+export function readConfigFile(file: string): Record<string, any> {
+  let s: string;
+  try { s = fs.readFileSync(file, "utf8"); } catch (e: any) { if (e.code === "ENOENT") return {}; throw e; }
+  try { return parseJson(s); }
+  catch (e: any) { throw Object.assign(new Error(`config.json 的格式坏了，先用文本编辑器改好再来（${file}：${e.message}）`), { status: 409 }); }
+}
+
 function readJson(file: string | undefined): Record<string, any> {
   if (!file) return {};
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return parseJson(fs.readFileSync(file, "utf8"));
   } catch (e: any) {
     if (e.code !== "ENOENT") console.log(`⚠️  配置文件读取失败 ${file}: ${e.message}`);
     return {};

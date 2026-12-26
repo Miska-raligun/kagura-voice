@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { readConfigFile } from "../config.ts";
 import { json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
 import type { Ctx } from "../ctx.ts";
 import type { AgentSystem } from "../agent/system.ts";
@@ -596,7 +597,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   // ── 设置（config.json）──
   const cfgFile = path.join(ctx.cfg.dataDir, "config.json");
   const SECRET = /(secret|token|key|password)$/i;
-  const readCfg = (): any => { try { return JSON.parse(fs.readFileSync(cfgFile, "utf8")); } catch { return {}; } };
+  const readCfg = (): any => readConfigFile(cfgFile);
   /** 递归打码：键名像密钥的字符串值换成 *** */
   const mask = (v: any, k = ""): any => Array.isArray(v) ? v.map((x) => mask(x)) : v && typeof v === "object"
     ? Object.fromEntries(Object.entries(v).map(([kk, vv]) => [kk, mask(vv, kk)])) : typeof v === "string" && v && SECRET.test(k) ? "***" : v;
