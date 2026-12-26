@@ -79,3 +79,17 @@ describe("手机页：等回复时断网", () => {
     expect(p.run("S.busy")).toBe(false);
   });
 });
+
+describe("手机页：推送", () => {
+  const paired = (fetch: any, extra = {}) => { const p = openPage("app.html", fetch, extra); p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"'); return p; };
+
+  it("连接被浏览器彻底关掉（经反向代理时服务端重启会先回 502）：隔几秒自己再连；页面切到后台时不连", async () => {
+    const p = paired(async () => json({ approvals: [] }));
+    p.run("connectEvents()");
+    const drop = async () => { const s = p.sources.at(-1); s.readyState = 2; s.onerror(); await tick(10_000); };
+    await drop(); expect(p.sources).toHaveLength(2);
+    await drop(); expect(p.sources).toHaveLength(3);
+    p.doc.hidden = true;
+    await drop(); expect(p.sources).toHaveLength(3);
+  });
+});

@@ -847,7 +847,7 @@ function connectEvents() {
   const es = new EventSource("/client/events?ct=" + encodeURIComponent(S.token));
   S.es = es;
   es.onopen = () => { loadApprovals(); $("conn").className = "dot on"; $("connText").textContent = S.me ? S.me.name : "已连接"; };
-  es.onerror = () => { $("conn").className = "dot off"; $("connText").textContent = "重新连接中…"; };
+  es.onerror = () => { $("conn").className = "dot off"; $("connText").textContent = "重新连接中…"; if (es.readyState === 2) reconnect(es); };
   es.addEventListener("push", (e) => { try { S.pending.push(JSON.parse(e.data)); drainPushes(); } catch {} });
   es.addEventListener("cmd", (e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch {}
@@ -857,6 +857,15 @@ function connectEvents() {
     else if (d.action === "capture") addMsg("sys", "她想拍照：点左下角相机拍一张发给她");
     else if (d.action === "files") showFiles(d.agent, d.files || []);
   });
+}
+/** 普通断线浏览器会自己重连；收到 502 这类回应（反向代理在、服务端正在重启）它就彻底关掉了，要我们来 */
+function reconnect(es) {
+  setTimeout(async () => {
+    const still = () => S.es === es && S.token && !document.hidden;
+    if (!still()) return;
+    try { await api("/client/approvals"); } catch {}        // 令牌失效的话这里会退回配对页，不再重试
+    if (still()) connectEvents();
+  }, 5000);
 }
 async function drainPushes() {
   if (S.busy || S.draining) return;
