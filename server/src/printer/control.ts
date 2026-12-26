@@ -192,13 +192,14 @@ export class PrinterControl {
     const max = ht ? 85 : 65;
     // 按料盒里的料选常用值（取里面最怕热的那种）：PLA 类 50℃，其它 65℃（AMS HT 上 ABS / PA / PC 这类再高些）
     const types = s.trays.filter((t) => Math.ceil(t.slot / 4) === unit.id + 1).map((t) => t.type.toUpperCase());
-    const soft = types.some((t) => /^PLA|^PVA|^TPU/.test(t));
+    const melts = (t: string) => /\b(PLA|PVA|TPU)/.test(t);        // 名字不一定以它开头（Support for PLA）
+    const soft = types.some(melts);
     const hot = types.length > 0 && types.every((t) => /^(ABS|ASA|PA|PC|PET-CF|PAHT)/.test(t));
     const temp = args?.temp !== undefined ? Number(args.temp) : soft ? 50 : hot && ht ? 80 : 65;
     const hours = args?.hours !== undefined ? Number(args.hours) : soft ? 8 : 12;
     if (!(temp >= 45 && temp <= max)) return { text: `温度要在 45~${max}℃ 之间（${unit.model || (ht ? "AMS HT" : "这个料盒")}最高 ${max}℃）。`, isError: true };
     if (!(hours >= 1 && hours <= 24)) return { text: "时长要在 1~24 小时之间。", isError: true };
-    const warn = soft && temp > 55 ? `（注意：料盒里有 ${types.filter((t) => /^PLA|^PVA|^TPU/.test(t)).join("、")}，超过 55℃ 可能软化粘在一起）` : "";
+    const warn = soft && temp > 55 ? `（注意：料盒里有 ${types.filter(melts).join("、")}，超过 55℃ 可能软化粘在一起）` : "";
     const res = await p.command("print", { command: "ams_filament_drying", ams_id: unit.id, temp, cooling_temp: 45, duration: Math.round(hours), humidity: 0, mode: 1, rotate_tray: args?.rotate === true, filament: "", close_power_conflict: false });
     this.o.log(`[${this.o.name}] 🔥 烘干 ${unit.no} 号 ${temp}℃ ${hours} 小时 → ${res.ok ? "成功" : res.reason}`);
     if (res.ok) return { text: `${unit.no} 号料盒开始烘干：${temp}℃，${Math.round(hours)} 小时${types.length ? `（里面是 ${[...new Set(types)].join("、")}）` : ""}${warn}。烘干完会通知主人；过一会儿用 printer_status 看剩余时间。` };

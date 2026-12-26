@@ -599,6 +599,13 @@ describe("控制（BAMBU_CONTROL=1）", () => {
     expect((await s.call("printer_slice", { file: sliced3mf("b.gcode.3mf") })).text).toContain("已经是给这台打印机切好的");
   });
 
+  it("料盒里是 PLA 支撑料（名字是 Support for PLA）：默认按 50℃ 烘，手动给高了也提醒", async () => {
+    const s = await setup({ ...FULL, gcode_state: "IDLE", fun: DEV, ams: { ams: [{ id: "0", tray: [{ id: "0", tray_type: "PLA-S", tray_sub_brands: "Support for PLA" }] }] } });
+    await s.call("printer_ams_dry", { action: "start" });
+    expect(s.sent().at(-1).print.temp).toBe(50);
+    expect((await s.call("printer_ams_dry", { action: "start", temp: 65 })).text).toContain("可能软化");
+  });
+
   it("多出三个控制工具；没开开发者模式时不发指令、说清楚怎么开", async () => {
     const s = await setup({ ...FULL, fun: NODEV });
     expect((await s.rpc("tools/list")).result.tools.map((t: any) => t.name)).toEqual(["printer_status", "printer_snapshot", "printer_check", "printer_retrust", "printer_pause", "printer_control", "printer_files", "printer_print", "printer_ams_dry", "printer_slice"]);
