@@ -248,3 +248,11 @@ it.each([["做成了", false], ["这次失败了", true]])("任务跑的时候�
   await s.tick(t + 61); await s.idle();
   expect(s.get(j.id)).toMatchObject({ enabled: true, next_run: t + 1800, retry_at: null });
 });
+
+it("cron_update 只改时间：时区还是原来的", async () => {
+  const { sched, rt, reg } = setup() as any;
+  const j = sched.add({ agent: "main", name: "n", schedule: { kind: "cron", expr: "0 8 * * *", tz: "Asia/Tokyo" }, message: "m" });
+  const up = cronTools(sched)({ agentId: "main", trusted: true } as any, reg.get("main")).find((t: any) => t.name === "cron_update")!;
+  await up.execute("1", { id: j.id, kind: "cron", value: "0 9 * * *" });
+  expect(sched.get(j.id).schedule).toEqual({ kind: "cron", expr: "0 9 * * *", tz: "Asia/Tokyo" });
+});

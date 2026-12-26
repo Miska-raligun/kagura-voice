@@ -81,10 +81,11 @@ export function cronTools(sched: Scheduler) {
           kind: Type.Optional(Type.Union([Type.Literal("at"), Type.Literal("every"), Type.Literal("cron")])), value: Type.Optional(Type.String()),
         }),
         async execute(_id, p: any) {
-          if (!mine(p.id)) return fail("没有这个任务（或不是你的）");
+          const old = mine(p.id);
+          if (!old) return fail("没有这个任务（或不是你的）");
           try {
             const { id, kind, value, ...rest } = p;
-            const j = sched.update(id, { ...rest, ...(kind && value ? { schedule: scheduleFrom(kind, value) } : {}), ...(scope.trusted ? {} : { untrusted: true }) });
+            const j = sched.update(id, { ...rest, ...(kind && value ? { schedule: scheduleFrom(kind, value, (old.schedule as any).tz) } : {}), ...(scope.trusted ? {} : { untrusted: true }) });
             return ok(`已修改：${JSON.stringify(brief(j!))}`);
           } catch (e: any) { return fail(e.message); }
         },
