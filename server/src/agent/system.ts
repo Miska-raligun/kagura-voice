@@ -14,6 +14,7 @@ import type { Ctx } from "../ctx.ts";
 import { AgentRegistry } from "./registry.ts";
 import { ModelRegistry, FAKE_MODEL, type FakeLlm } from "./models.ts";
 import { Runtime } from "./runtime.ts";
+import { outsideScope } from "./scope.ts";
 import { deviceTools } from "./tools/device.ts";
 import { Memories } from "./tools/memory.ts";
 import { OpenAIEmbedder } from "./memory.ts";
@@ -362,8 +363,8 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     } finally { waking.delete(key); }
   };
   sys.wakeAgent = wakeAgent;
-  sys.mcp.onWake = (server, text) => { void wakeAgent(server, text); };
-  sys.mcp.onNotify = (server, text) => { void notifyOwner(server, text); };
+  sys.mcp.onWake = (server, text) => { void outsideScope(() => wakeAgent(server, text)); };
+  sys.mcp.onNotify = (server, text) => { void outsideScope(() => notifyOwner(server, text)); };
   const tasks: TaskQueue = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report,
     // 交给外部 agent 的待办：git 项目开单独的副本，不是 git 的就直接在项目目录里做
     prepare: async (t) => {

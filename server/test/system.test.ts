@@ -1,7 +1,7 @@
 // 整套装配（createAgentSystem + attachAgentSystem）：各模块接在一起之后，权限和投递还对不对
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { createAgentSystem, attachAgentSystem, type AgentSystem } from "../src/agent/system.ts";
 import { Ctx } from "../src/ctx.ts";
 import { dirs as makeDirs, loadConfig } from "../src/config.ts";
@@ -9,6 +9,7 @@ import { FakeProviders } from "../src/fake.ts";
 import { StreamHub } from "../src/stream.ts";
 import { TURN_NOTE_TAG } from "../src/agent/messages.ts";
 import { tmpdir } from "./helpers.ts";
+import { withScope } from "../src/agent/scope.ts";
 
 let sys: AgentSystem, ctx: Ctx, fake: FakeProviders, pushed: any[];
 beforeEach(() => {
@@ -97,5 +98,16 @@ describe("定时任务投递", () => {
     expect(pushed).toHaveLength(1);
     await sys.runtime.whenIdle("main", key);
     expect(lastText(key)).toContain("再喝一杯");
+  });
+});
+
+describe("MCP 的回调发生在某一轮里（工具触发了重连）", () => {
+  it("叫醒的那一轮自己算：不跟着那一轮取消，也不继承它的不可信", async () => {
+    online();
+    fake.llmQueue.push("打印好了");
+    const ac = new AbortController(); ac.abort();
+    withScope({ agentId: "main", sessionKey: "main:feishu:g", kind: "chat", channel: "feishu", purpose: "chat", hop: 0, chain: ["main|main:mcp:printer"], meta: {}, trusted: false, cancel: ac.signal } as any,
+      async () => sys.mcp.onWake!("printer", "打印完成"));
+    await vi.waitFor(() => expect(lastText("main:mcp:printer")).toContain("打印好了"));
   });
 });
