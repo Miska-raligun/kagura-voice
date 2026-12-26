@@ -192,8 +192,11 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
     if (el && stick.current && !el.querySelector(".pop:hover, .pop.open")) el.scrollTo(0, el.scrollHeight);
   }, [s, run, pending]);
 
+  /** 没发出去的那条：放回输入框 */
+  const [back, setBack] = useState<{ text: string; images: Img[]; files: Att[] } | null>(null);
   const send = async (text: string, images: Img[], files: Att[]) => {
     stick.current = true;
+    let taken = false;
     setPending({ role: "user", content: [...images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })), ...(text ? [{ type: "text", text }] : []),
       ...files.map((f) => ({ type: "text", text: `[附件 ${f.name}（${(f.size / 1024).toFixed(1)}KB）]` }))] });
     setSending(true);
@@ -203,9 +206,10 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
         body: JSON.stringify({ agent, session: skey, text, images: images.map(({ data, mimeType }) => ({ data, mimeType })), files: files.map(({ name, b64 }) => ({ name, b64 })) }),
       });
       if (!r.ok || !r.body) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+      taken = true;
       // 过程由 useLive 显示，这里只等结果（出错由实时那边提示）
       await readLines(r, () => {});
-    } catch (e) { toastErr(e); }
+    } catch (e) { toastErr(e); if (!taken) setBack({ text, images, files }); }
     setSending(false); setPending(null);
     reload(); onChange();
   };
@@ -278,7 +282,7 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
           </div>))}
       </div>
       {dock && <A2ADock key={dock.trace} trace={dock.trace} live={dock.live} onClose={() => { setDockClosed(dock.trace); setDock(null); setDockSmall(false); }} onSmall={setDockSmall} />}
-      <Composer busy={busyNow} onSend={(t, im, f) => enqueue(t, im, f)}
+      <Composer busy={busyNow} back={back} onSend={(t, im, f) => enqueue(t, im, f)}
         onInterrupt={(t, im, f) => { enqueue(t, im, f, true); void stop(); }} onStop={stop} />
     </Card>
   );
@@ -436,11 +440,16 @@ async function toImg(file: File): Promise<Img> {
 
 type SendFn = (text: string, images: Img[], files: Att[]) => void;
 /** 输入框。她在回复时：Enter / 「排队发送」先排着；「停止并发送」打断这一轮立刻发；没打字时「停止」只打断 */
-function Composer({ busy, onSend, onInterrupt, onStop }: { busy: boolean; onSend: SendFn; onInterrupt: SendFn; onStop: () => void }) {
+function Composer({ busy, back, onSend, onInterrupt, onStop }: { busy: boolean; back: { text: string; images: Img[]; files: Att[] } | null; onSend: SendFn; onInterrupt: SendFn; onStop: () => void }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
   const [files, setFiles] = useState<Att[]>([]);
   const [drag, setDrag] = useState(false);
+  // 没发出去的放回来（这期间又写了别的就接在后面）
+  useEffect(() => {
+    if (!back) return;
+    setText((t) => (t ? `${t}\n${back.text}` : back.text)); setImages((x) => [...x, ...back.images]); setFiles((x) => [...x, ...back.files]);
+  }, [back]);
   const add = async (list: File[]) => {
     for (const f of list) {
       try {

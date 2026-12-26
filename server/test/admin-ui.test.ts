@@ -31,3 +31,34 @@ it("useInterval：组件一直在重新渲染（动画）也按时触发，用�
   await until(() => seen.length).toBeGreaterThan(2);
   expect(seen[2]).toBeGreaterThan(seen[0]);
 });
+
+/** 按「方法 路径」应答的假接口；没写的回空对象 */
+function serve(routes: Record<string, (body: any, url: string) => any>) {
+  const calls: { path: string; method: string; body: any }[] = [];
+  vi.stubGlobal("fetch", async (u: string, o: any = {}) => {
+    const url = u.replace("/api/admin", ""), path = url.split("?")[0], method = o.method ?? "GET", body = o.body ? JSON.parse(o.body) : undefined;
+    calls.push({ path, method, body });
+    const r = await (routes[`${method} ${path}`] ?? (() => ({})))(body, url);
+    return r instanceof Response ? r : new Response(JSON.stringify(r), { headers: { "content-type": "application/json" } });
+  });
+  return calls;
+}
+const fail = (error: string, status = 500) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
+const all = (root: El, tag: string, text = "") => root.all().filter((e) => e.localName === tag && e.textContent.includes(text));
+const type = (el: El, v: string) => { el.value = v; el.fire("input"); };
+/** 一直开着的 NDJSON 流：先给这几行 */
+const ndjson = (...rows: any[]) => new Response(new ReadableStream({ start(c) { for (const r of rows) c.enqueue(new TextEncoder().encode(JSON.stringify(r) + "\n")); } }));
+const { Sessions } = await load("../admin-ui/pages/sessions.tsx");
+vi.stubGlobal("requestAnimationFrame", (f: any) => setTimeout(f, 5)); vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+const chatRoutes = (key: string) => ({ "GET /agents": () => [{ id: "main", name: "M" }], "GET /agents/main/sessions": () => [], [`GET /agents/main/sessions/${encodeURIComponent(key)}`]: () => ({ messages: [], events: [] }) });
+
+it("网页聊天：服务端没收下（请求体过大 / 断网），写的字回到输入框", async () => {
+  const live = `GET /agents/main/sessions/${encodeURIComponent("main:webchat:h2")}/live`;
+  serve({ ...chatRoutes("main:webchat:h2"), [live]: () => ndjson({ type: "idle" }), "POST /chat": () => fail("请求体过大", 413) });
+  const root = mount(Sessions, { arg: "main|main:webchat:h2" });
+  await until(() => all(root, "textarea").length).toBe(1);
+  type(all(root, "textarea")[0], "写了半天的一段话"); await until(() => all(root, "button", "发送")[0]?.disabled).toBe(false);
+  all(root, "button", "发送")[0].click();
+  await sleep(50);
+  await until(() => all(root, "textarea")[0].value).toBe("写了半天的一段话");
+});
