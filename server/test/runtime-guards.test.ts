@@ -39,3 +39,20 @@ it("在家状态只附在主人的消息里", async () => {
   await rt.run({ ...owner, text: "你好" });
   expect(fake.calls.at(-1).full).toContain("不在家");
 });
+
+it("还在翻记忆时被叫停：模型和工具都不再跑；从界面停的那句话照样记进历史", async () => {
+  const { rt, fake } = makeRuntime();
+  let ran = 0, go!: () => void, searching!: () => void;
+  const inRecall = new Promise<void>((r) => (searching = r));
+  rt.addTools(tool("danger", () => { ran++; }));
+  rt.recall = () => { searching(); return new Promise((r) => (go = () => r([]))); };
+  fake.queue.push({ tool_calls: [{ name: "danger" }], then: "做完了" } as any);
+  const p = rt.run({ ...owner, text: "干活" }).then(() => "跑完了", (e) => e.message);
+  await inRecall;
+  rt.cancelRun("main|main:main");
+  go();
+  expect(await p).toBe("已在管理界面终止");
+  expect(fake.calls).toEqual([]);
+  expect(ran).toBe(0);
+  expect(JSON.stringify(rt.store("main").history("main:main"))).toContain("干活");
+});

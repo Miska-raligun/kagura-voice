@@ -630,6 +630,7 @@ export class Runtime {
     if (signal.aborted) onCancel(); else signal.addEventListener("abort", onCancel, { once: true });
     try {
       const work = withScope(scope, async () => {
+        if (timedOut) return;                              // 翻记忆那会儿就被叫停了：这时 abort 还没有东西可停，得自己别开始
         await pi.prompt({ role: "user", content, timestamp: Date.now() } as any);
         await pi.waitForIdle();
         // 刚好在她说完最后一句时插进来的话：pi 已经停了、队列里还压着，接着跑一次把它处理掉
@@ -685,15 +686,13 @@ export class Runtime {
       // 不然紧接着发的新消息她不知道刚才在聊什么。工具调用和结果不留（没配对的 toolCall 下一轮服务商会拒）
       if (info.cancelled && persist) {
         try {
-          const user = fresh.find((m) => m.role === "user");
+          const user = fresh.find((m) => m.role === "user") ?? { role: "user", content, timestamp: Date.now() } as Message;
           const said = spoken.trim();
-          if (user) {
-            const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-            store.append(req.sessionKey, [
-              stripImages(stripRecall(user), agent.workspace),
-              { role: "assistant", content: [{ type: "text", text: `${said ? said + "\n" : ""}（这一轮被主人打断了，没说完）` }], api: "openai-completions", provider: "kagura", model: "interrupted", usage: zero, stopReason: "stop", timestamp: Date.now() } as any,
-            ]);
-          }
+          const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+          store.append(req.sessionKey, [
+            stripImages(stripRecall(user), agent.workspace),
+            { role: "assistant", content: [{ type: "text", text: `${said ? said + "\n" : ""}（这一轮被主人打断了，没说完）` }], api: "openai-completions", provider: "kagura", model: "interrupted", usage: zero, stopReason: "stop", timestamp: Date.now() } as any,
+          ]);
         } catch (e: any) { console.log(`[agent] ⚠️  记下被打断的那一轮失败: ${e.message}`); }
       }
       throw new Error(info.cancelled ? "已在管理界面终止" : "已取消");

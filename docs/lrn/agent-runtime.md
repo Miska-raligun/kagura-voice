@@ -137,3 +137,5 @@
   每一轮（`Runtime.run` 外层）记成功 / 失败（`errorClass` 归类：限流 429、服务商出错、网络、超时、空回复、上下文超长、单轮上限、Key / 额度、被取消、其它）和用时，
   兜底动作各记一条（`empty_retry` / `nudge` / `overflow` / `guard` / `compact` / `compact_failed` / `voice` / `push_failed` / `sub_cancelled` / `unclean_exit`），存 system.sqlite 的 `health_events`，留 30 天。
   `/api/admin/health`（按天汇总 + 最近异常）、`/api/admin/logs`（读 kagura.log 末尾，关键词 / 只看问题）。失败的轮次日志里打 `❌`。**新加兜底 / 降级逻辑时顺手 `health.record` 一条**，不然首页看不出来它在起作用。
+- **`pi.prompt` 之前被叫停要自己拦（LRN 2026-12-26）**：叫停靠 `pi.abort()`，可自动回忆（要等嵌入接口）那段时间 pi 还没开始跑，abort 是空操作，等回忆完照样调模型、执行工具，而调用方早就收到「已取消」了。
+  `work` 开头先看 `timedOut`。在 `pi.prompt` 之前新加会等的步骤，都在它后面、别绕过这道判断。
