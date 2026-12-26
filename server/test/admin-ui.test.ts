@@ -96,3 +96,16 @@ it("设置：「大脑」从 OpenClaw 改回自动，保存时把空值也发过
   all(root, "button", "保存").at(-1)!.click();
   await until(() => calls.find((c) => c.method === "PUT")?.body.brain).toBe("");
 });
+
+it("设置 → 语音：没填完的服务商面板开着，把空着的模型名填上也不收起来", async () => {
+  const { Settings } = await load("../admin-ui/pages/settings.tsx");
+  const provider = { id: "vs", kind: "openai", name: "VS", base_url: "http://x/v1", model: "", api_key: "" };
+  serve({ "GET /config": () => ({ config: { speech: { asr: "vs", tts: "vs", providers: [provider] }, models: { providers: [] } } }), "GET /setup": () => ({ left: 0, steps: { model: {} } }) });
+  const root = mount(Settings, { arg: "voice" });
+  const panel = () => all(root, "details", "VS")[0];
+  await until(() => panel()?.open).toBe(true);
+  const field = panel().all().find((e) => e.localName === "label" && /^合成模型/.test(e.textContent))!;
+  type(field.all().find((e) => e.localName === "input")!, "t"); await sleep(50);
+  expect(field.all().find((e) => e.localName === "input")!.value).toBe("t");
+  expect(panel().open).toBe(true);
+});

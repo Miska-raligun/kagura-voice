@@ -443,6 +443,8 @@ function Speech({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
     return { asr: sp.asr || providers[0].id, tts: sp.tts || providers[0].id, providers };
   };
   const [sp, setSp] = useState(init);
+  // 没填完的默认展开；只在第一次见到时定，不然填上第一个字就自己收起来
+  const opened = useRef<Record<string, boolean>>({});
   const [text, setText] = useState("你好，我是你的桌面小助手。");
   const up = (fn: (x: any) => void) => { const c = JSON.parse(JSON.stringify(sp)); fn(c); setSp(c); };
   const name = (p: any) => p.name || p.id;
@@ -470,7 +472,7 @@ function Speech({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
         const i = sp.providers.indexOf(p);
         const set = (k: string, v: any) => up((c) => (c.providers[i][k] = v));
         return (
-          <details class="pkg" open={!p.base_url || !p.model}>
+          <details class="pkg" open={(opened.current[p.id] ??= !p.base_url || !p.model)}>
             <summary><b>{name(p)}</b> <small class="muted">{p.id} · {p.kind}</small></summary>
             <div class="form" style="margin-top:10px">
               <Field label="名称"><Input value={p.name ?? ""} onInput={(v) => set("name", v)} /></Field>
