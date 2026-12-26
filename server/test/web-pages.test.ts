@@ -1,0 +1,50 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { openPage } from "./webdom.ts";
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const never = () => new Promise<Response>(() => {});
+
+describe("看直播：停了就真的停（不再续期，不然设备摄像头一直开着）", () => {
+  /** 记下发给设备的 start / stop；gate = 压着「开始」的回应 */
+  function live(page: string, frame: () => Promise<Response> = never) {
+    const acts: string[] = []; let gate: Promise<void> | null = null, open = () => {};
+    const p = openPage(page, async (u, o) => {
+      if (u.startsWith("/api/monitor/stream")) { acts.push(JSON.parse(o.body).action); if (gate) await gate; return json({}); }
+      if (u.startsWith("/stream/")) return frame();
+      return json({});
+    });
+    return { ...p, acts, hold: () => { gate = new Promise((r) => { open = r; }); }, release: () => { gate = null; open(); } };
+  }
+  /** 停下以后过两分钟：最后一条是 stop，没有再 start */
+  const stopped = async (acts: string[]) => { await tick(120_000); expect(acts.at(-1)).toBe("stop"); };
+
+  it("手机页：双击「开始看」再点停止", async () => {
+    const p = live("app.html"); p.el("devSel").value = "cores3";
+    p.el("liveBtn").click(); p.el("liveBtn").click(); await tick();
+    if (p.run("H.live")) { p.el("liveBtn").click(); await tick(); }
+    await stopped(p.acts);
+    p.el("liveBtn").click(); await tick(50_000);                      // 还能再开，开着的时候照常续期
+    expect(p.acts.slice(-3)).toEqual(["start", "start", "start"]);
+  });
+  it.each([["app.html", "liveBtn", "stopLive()"], ["monitor.html", "btnLive", "stopStream()"]])("%s：点了开始、还没回应就停掉", async (page, btn, stop) => {
+    const p = live(page); p.el("devSel").value = "cores3"; await tick();
+    p.hold(); p.el(btn).click(); await tick();
+    p.run(stop); p.release(); await tick();
+    await stopped(p.acts);
+  });
+  it("监控页：取画面断一下会接着取；一直取不到就停掉直播，不会画面冻住还开着摄像头", async () => {
+    let n = 0;
+    const p = live("monitor.html", () => (++n === 1 ? Promise.reject(new Error("断网")) : never())); await tick();
+    p.el("btnLive").click(); await tick(5000);
+    expect(n).toBe(2);
+    expect(p.run("streaming")).toBe(true);
+    const q = live("monitor.html", () => Promise.reject(new Error("断网"))); await tick();
+    q.el("btnLive").click(); await tick(1000);
+    await stopped(q.acts);
+    expect(q.run("streaming")).toBe(false);
+    expect(q.el("shotStatus").textContent).toContain("断网");
+  });
+});

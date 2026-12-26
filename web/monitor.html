@@ -182,6 +182,7 @@ let streaming = false;      // 直播中：与自动刷新互斥；「拍一张�
 let streamSeq = -1;         // 已显示到第几帧，长轮询靠它判断有没有新帧
 let streamUrl = null;       // 当前直播帧的 objectURL，换帧时回收上一张
 let streamKeepalive = null;
+let streamRun = 0;          // 第几次开直播：等「开始」回应时又停了 / 又开了，靠它认出来
 const blobCache = new Map(); // 快照名 → objectURL，避免重复下载和 URL 泄漏
 const rendered = {};        // 上次渲染内容的指纹，没变就不重绘（免得每 15 秒闪一下）
 
@@ -385,6 +386,7 @@ async function startStream() {
   if (streaming) return;
   if (autoTimer) { $("#selAuto").value = "0"; setAuto(0); }
   streaming = true;
+  const run = ++streamRun;
   streamSeq = -1;
   $("#btnLive").classList.add("primary");
   $("#btnLive").textContent = "⏹ 停止直播";
@@ -395,10 +397,11 @@ async function startStream() {
   try {
     await postStream("start");
   } catch (e) {
-    $("#shotStatus").innerHTML = '<span class="err">' + e.message + "</span>";
-    stopStream();
+    if (streaming && run === streamRun) { stopStream(); showStreamErr(e); }
     return;
   }
+  if (!streaming) { postStream("stop").catch(() => {}); return; }      // 等的时候已经停了：再发一次停，免得「开始」后到
+  if (run !== streamRun) return;
   streamKeepalive = setInterval(() => postStream("start").catch(() => {}), 20000);
   streamLoop();
 }
@@ -416,17 +419,27 @@ async function stopStream() {
   try { await postStream("stop"); } catch (e) { /* 设备自己也会超时收摊 */ }
 }
 
+const showStreamErr = (e) => { $("#shotStatus").innerHTML = '<span class="err">' + e.message + "</span>"; };
+
 async function streamLoop() {
+  const run = streamRun;
+  let miss = 0;
   let shown = 0;
   const t0 = Date.now();
   let waited = 0;
-  while (streaming) {
+  while (streaming && run === streamRun) {
     let resp;
     try {
       resp = await api("/stream/" + currentDevice() + "/frame.jpg?after=" + streamSeq);
+      if (!resp.ok) throw new Error("取不到画面（HTTP " + resp.status + "）");
+      miss = 0;
     } catch (e) {
-      $("#shotStatus").innerHTML = '<span class="err">' + e.message + "</span>";
-      break;
+      if (!streaming || run !== streamRun) return;
+      // 断一下就接着取；一直不行要真的停掉，不然画面冻住了还在续期，设备摄像头一直开着
+      showStreamErr(e);
+      if (++miss >= 5) { stopStream(); showStreamErr(e); return; }
+      await new Promise((r) => setTimeout(r, 1000));
+      continue;
     }
     if (resp.status === 204) {
       // 设备还没连上来：等够 25 秒仍无帧就别干等了
@@ -442,7 +455,6 @@ async function streamLoop() {
       }
       continue;
     }
-    if (!resp.ok) break;
     streamSeq = parseInt(resp.headers.get("X-Frame-Seq") || "-1", 10);
     const url = URL.createObjectURL(await resp.blob());
     const prev = streamUrl;

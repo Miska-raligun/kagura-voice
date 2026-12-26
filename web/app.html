@@ -873,7 +873,7 @@ async function drainPushes() {
 }
 
 // ── 看家：远程看 CoreS3 ──
-const H = { dev: "", live: false, seq: -1, renew: 0, rid: "" };
+const H = { dev: "", live: false, run: 0, seq: -1, renew: 0, rid: "" };
 function selDev() { return $("devSel").value || H.dev; }
 async function refreshHome() {
   const devs = (S.me && S.me.devices) || [];
@@ -911,10 +911,15 @@ $("devSel").onchange = () => { stopLive(); refreshHome(); };
 async function startLive() {
   const dev = selDev();
   if (!dev) return toast("没有可看的设备", true);
-  try { await apiJson("/api/monitor/stream", { method: "POST", json: { device_id: dev, action: "start" } }); }
-  catch (e) { return toast("开不了：" + e.message, true); }
+  if (H.live) return;
+  // 先记成「在看」再发请求：等回应的时候又点一次 / 切走，不能开出两个续期
+  const run = ++H.run;
   H.live = true; H.dev = dev; H.seq = -1;
   $("liveBtn").textContent = "停止"; $("liveHint").textContent = "连接中…";
+  const mine = () => H.live && H.run === run;
+  try { await apiJson("/api/monitor/stream", { method: "POST", json: { device_id: dev, action: "start" } }); }
+  catch (e) { if (mine()) stopLive(); return toast("开不了：" + e.message, true); }
+  if (!mine()) { if (!H.live || H.dev !== dev) sendStop(dev); return; }      // 等的时候已经停了：再发一次停，免得「开始」后到
   // 网页每 20 秒续期一次，设备 45 秒没续期就自己停——关掉页面摄像头也不会一直开着
   H.renew = setInterval(() => api("/api/monitor/stream", { method: "POST", json: { device_id: dev, action: "start" } }).catch(() => {}), 20000);
   pollFrames(dev);
@@ -936,10 +941,11 @@ async function pollFrames(dev) {
     } catch { await new Promise((r) => setTimeout(r, 1000)); }
   }
 }
+const sendStop = (dev) => api("/api/monitor/stream", { method: "POST", json: { device_id: dev, action: "stop" } }).catch(() => {});
 function stopLive() {
   if (!H.live) return;
   H.live = false; clearInterval(H.renew);
-  api("/api/monitor/stream", { method: "POST", json: { device_id: H.dev, action: "stop" } }).catch(() => {});
+  sendStop(H.dev);
   $("liveBtn").textContent = "开始看"; $("liveHint").textContent = "已停止"; $("liveHint").classList.remove("hidden"); $("liveImg").classList.add("hidden");
 }
 $("liveBtn").onclick = () => (H.live ? stopLive() : startLive());
