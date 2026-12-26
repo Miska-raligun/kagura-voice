@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import WebSocket from "ws";
 import type { ChannelAdapter, ChannelStatus, InboundMessage, SendOpts } from "./types.ts";
-import { STATUS_INIT } from "./types.ts";
+import { STATUS_INIT, withLost } from "./types.ts";
 import { stripMarkdown } from "../util/text.ts";
 
 export interface OneBotCreds { url: string; token?: string }
@@ -82,17 +82,19 @@ export class OneBotAdapter implements ChannelAdapter {
   async toInbound(f: any): Promise<InboundMessage | null> {
     const { text, imageUrls, atMe } = parseOneBotMessage(f.message ?? f.raw_message, String(f.self_id ?? ""));
     const images: InboundMessage["images"] = [];
+    let lost = 0;
     for (const u of imageUrls.slice(0, 4)) {
       try {
         const r = await fetch(u, { signal: AbortSignal.timeout(15_000) });
         if (r.ok) images.push({ data: Buffer.from(await r.arrayBuffer()).toString("base64"), mimeType: r.headers.get("content-type") || "image/jpeg" });
-      } catch { /* 图片拉不到就算了 */ }
+        else throw new Error(`HTTP ${r.status}`);
+      } catch (e: any) { lost++; console.log(`[onebot] ⚠️  图片下载失败: ${e.message}`); }
     }
     const group = f.message_type === "group";
     return {
       kind: "onebot", account: this.accountId, chatType: group ? "group" : "dm",
       chatId: group ? `group:${f.group_id}` : `private:${f.user_id}`, sender: String(f.user_id),
-      senderName: f.sender?.card || f.sender?.nickname, text, images, mentionedMe: atMe, messageId: String(f.message_id ?? ""),
+      senderName: f.sender?.card || f.sender?.nickname, text: withLost(text, lost), images, mentionedMe: atMe, messageId: String(f.message_id ?? ""),
     };
   }
 

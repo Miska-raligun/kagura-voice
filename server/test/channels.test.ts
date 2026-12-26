@@ -585,3 +585,20 @@ it("OneBot 字符串格式：正文和 CQ 码参数里的转义要还原", () =>
   expect(parseOneBotMessage("a&amp;b &#91;x&#93; &amp;#91;[CQ:image,file=a.jpg,url=http://x/d?a=1&amp;rkey=2&#44;3]", "1"))
     .toEqual({ text: "a&b [x] &#91;", imageUrls: ["http://x/d?a=1&rkey=2,3"], atMe: false });
 });
+
+describe("图片没下载下来：这条消息照样要有回应", () => {
+  const dead = "http://127.0.0.1:1/a.jpg";
+  it.each([
+    ["飞书", async () => {
+      const f = new FeishuAdapter("fs", { app_id: "c", app_secret: "x" }, { client: { request: async () => ({}), im: { messageResource: { get: async () => { throw new Error("ECONNRESET"); } } } }, ws: { start: async () => {}, close: () => {} }, dispatcher: () => ({}) } as any);
+      await f.start(() => {});
+      return f.toInbound({ sender: { sender_id: { open_id: "ou_1" } }, message: { message_id: "x", chat_id: "oc", chat_type: "p2p", message_type: "image", content: '{"image_key":"k"}' } });
+    }],
+    ["QQ", async () => new QQAdapter("q", { app_id: "a", secret: "s" }).toInbound("C2C_MESSAGE_CREATE", { id: "1", content: "", author: { user_openid: "u" }, attachments: [{ content_type: "image/jpeg", url: dead }] })],
+    ["OneBot", async () => (new OneBotAdapter("o", { url: "ws://x" }) as any).toInbound({ post_type: "message", message_type: "private", user_id: 1, message_id: 1, message: [{ type: "image", data: { url: dead } }] })],
+  ])("%s", async (_n, get) => {
+    const m: any = await get();
+    expect(m.images).toEqual([]);
+    expect(m.text).toMatch(/1 张图片没下载下来/);
+  });
+});

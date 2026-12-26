@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import type { ChannelAdapter, ChannelStatus, InboundMessage, SendOpts } from "./types.ts";
-import { STATUS_INIT } from "./types.ts";
+import { STATUS_INIT, withLost } from "./types.ts";
 
 export interface FeishuCreds { app_id: string; app_secret: string; domain?: string }
 
@@ -107,16 +107,17 @@ export class FeishuAdapter implements ChannelAdapter {
     const mentions: any[] = msg.mentions ?? [];
     const mentionedMe = mentions.some((m) => (this.botOpenId ? m.id?.open_id === this.botOpenId : true));
     const images: InboundMessage["images"] = [];
+    let lost = 0;
     for (const key of imageKeys.slice(0, 4)) {
       try {
         const res = await this.deps!.client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: "image" } });
         const buf = await streamToBuffer(res.getReadableStream());
         images.push({ data: buf.toString("base64"), mimeType: "image/jpeg" });
-      } catch (e: any) { console.log(`[feishu] ⚠️  图片下载失败: ${e.message}`); }
+      } catch (e: any) { lost++; console.log(`[feishu] ⚠️  图片下载失败: ${e.message}`); }
     }
     return {
       kind: "feishu", account: this.accountId, chatType: msg.chat_type === "p2p" ? "dm" : "group",
-      chatId: msg.chat_id, sender: data.sender?.sender_id?.open_id ?? "", text, images, mentionedMe, messageId: msg.message_id,
+      chatId: msg.chat_id, sender: data.sender?.sender_id?.open_id ?? "", text: withLost(text, lost), images, mentionedMe, messageId: msg.message_id,
       ...(Number(msg.create_time) > 0 ? { sentAt: Number(msg.create_time) } : {}),
     };
   }

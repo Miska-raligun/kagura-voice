@@ -6,7 +6,7 @@
 //   断线：指数退避重连，有 session_id 就 Resume（不丢消息）
 import WebSocket from "ws";
 import type { ChannelAdapter, ChannelStatus, InboundMessage, SendOpts } from "./types.ts";
-import { STATUS_INIT } from "./types.ts";
+import { STATUS_INIT, withLost } from "./types.ts";
 import { stripMarkdown } from "../util/text.ts";
 
 export const QQ_DEFAULTS = {
@@ -159,20 +159,22 @@ export class QQAdapter implements ChannelAdapter {
   async toInbound(t: string, d: any): Promise<InboundMessage | null> {
     if (t !== "C2C_MESSAGE_CREATE" && t !== "GROUP_AT_MESSAGE_CREATE") return null;
     const images: InboundMessage["images"] = [];
+    let lost = 0;
     for (const a of d.attachments ?? []) {
       if (!String(a.content_type ?? "").startsWith("image/") || !a.url) continue;
       try {
         const url = /^https?:/.test(a.url) ? a.url : `https://${a.url}`;
         const r = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (r.ok) images.push({ data: Buffer.from(await r.arrayBuffer()).toString("base64"), mimeType: a.content_type });
-      } catch (e: any) { console.log(`[qq] ⚠️  图片下载失败: ${e.message}`); }
+        else throw new Error(`HTTP ${r.status}`);
+      } catch (e: any) { lost++; console.log(`[qq] ⚠️  图片下载失败: ${e.message}`); }
     }
     const group = t === "GROUP_AT_MESSAGE_CREATE";
     return {
       kind: "qq", account: this.accountId, chatType: group ? "group" : "dm",
       chatId: group ? `group:${d.group_openid}` : `c2c:${d.author?.user_openid}`,
       sender: group ? d.author?.member_openid : d.author?.user_openid,
-      text: String(d.content ?? "").trim(), images, mentionedMe: group, messageId: d.id,
+      text: withLost(String(d.content ?? "").trim(), lost), images, mentionedMe: group, messageId: d.id,
     };
   }
 

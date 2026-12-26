@@ -73,4 +73,7 @@ export interface AccountConfig {
   daily_limit: number;
 }
 
+/** 图片没下载下来：在正文里说一声，让她请对方重发。只发了一张图又下载失败的话，不写这句就是空消息、直接被丢掉 */
+export const withLost = (text: string, lost: number) => (lost ? `${text}\n[系统：对方还发了 ${lost} 张图片没下载下来，请 ta 重发一次]`.trim() : text);
+
 export const STATUS_INIT = (): ChannelStatus => ({ state: "stopped", detail: "", since: Date.now() / 1000 });
