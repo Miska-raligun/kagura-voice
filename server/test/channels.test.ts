@@ -521,3 +521,16 @@ describe("toSpoken", () => {
     expect(Array.from(s).length).toBeLessThan(70);
   });
 });
+
+it("「/home/…」这样的路径不是命令：照常交给 agent，不会改在家状态", async () => {
+  const { mgr, store, fake } = setupMgr({ dm_policy: "allowlist" });
+  store.allow("fs", "ou_1", "主人", true);
+  await mgr.startAll();
+  const set: string[] = [];
+  mgr.commands = { version: "", scheduler: () => null, devices: () => [], channelStatus: () => [], restart: () => {}, presence: { text: () => "", set: (s: any) => set.push(s) } } as any;
+  await mgr.handle(msg({ text: "/home/me/proj/a.log 帮我看看报错" }));
+  expect(set).toEqual([]);
+  expect(fake.calls).toHaveLength(1);
+  await mgr.handle(msg({ text: "/home", messageId: "om2" }));
+  expect(set).toHaveLength(1);
+});

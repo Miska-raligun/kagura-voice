@@ -64,7 +64,7 @@ const fmtTime = (t: number | null) => (t ? new Date(t * 1000).toLocaleString("zh
 
 /** 处理一条斜杠命令。返回要回复的文字；返回 null = 不是命令，交给 agent */
 export async function runCommand(text: string, c: CommandCtx, d: CommandDeps): Promise<string | null> {
-  const mt = /^\/([a-z]+)\b\s*(.*)$/is.exec(text.trim());
+  const mt = /^\/([a-z]+)(?=$|[\s#＃])\s*(.*)$/is.exec(text.trim());
   if (!mt) return null;
   const cmd = mt[1].toLowerCase(), arg = mt[2].trim();
   const ownerOnly = () => "这个命令只有主人能用（在管理界面「渠道 → 白名单」里给自己标上「主人」）。";
