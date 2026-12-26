@@ -5,7 +5,7 @@ import type http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { Router } from "../src/http/router.ts";
-import { Ctx, MAX_AUDIO_BYTES } from "../src/ctx.ts";
+import { Ctx, MAX_AUDIO_BYTES, IP_RATE_MAX } from "../src/ctx.ts";
 import { dirs as makeDirs, loadConfig } from "../src/config.ts";
 import { Clients } from "../src/clients.ts";
 import { FakeProviders } from "../src/fake.ts";
@@ -137,4 +137,12 @@ it("临时照片：放了一小时以上的清掉（/chat-vision 传来的不登
   const old = at("oc_vision_a.jpg", 2), fresh = at("oc_vision_b.jpg", 0), other = at("user_presence.txt", 9);
   ctx.cleanupPhotoResults();
   expect([old, fresh, other].map((p) => fs.existsSync(p))).toEqual([false, true, true]);
+});
+
+it("摇一摇、触摸：换着设备名发也按来源地址限流（每次都会让她跑一轮）", async () => {
+  for (const p of ["/shake", "/touch"]) {
+    const codes: number[] = [];
+    for (let i = 0; i <= IP_RATE_MAX; i++) codes.push((await send(p, { method: "GET", headers: { "X-Device-Id": `d${p.slice(1)}${i}`, "X-Touch-Kind": "pickup" } })).status);
+    expect(codes.at(-1), p).toBe(429);
+  }
 });

@@ -184,7 +184,7 @@ export function registerDevice(r: Router, ctx: Ctx) {
 
   r.get("/shake", (req) => {
     const dev = validateDeviceId(req.header("X-Device-Id"));
-    if (!ctx.state.checkRate(dev)) return json({ error: "请求过于频繁，请稍后再试" }, 429);
+    if (!ctx.state.checkRate(dev) || !ctx.ipRateOk(req)) return json({ error: "请求过于频繁，请稍后再试" }, 429);
     ctx.deviceHere(dev);
     const prompt = pi()
       ? "[设备事件] 主人摇了摇你——她现在就在你面前的设备旁。跟她随便聊几句（你的回复会直接播出来）。"
@@ -199,7 +199,7 @@ export function registerDevice(r: Router, ctx: Ctx) {
   /** 触觉惊动层。设备端已做冷却与显著性筛选——不要在这里放宽，每次触摸都惊动大脑会变成话痨，而且很贵 */
   r.get("/touch", (req) => {
     const dev = validateDeviceId(req.header("X-Device-Id"));
-    if (!ctx.state.checkRate(dev)) return json({ error: "请求过于频繁，请稍后再试" }, 429);
+    if (!ctx.state.checkRate(dev) || !ctx.ipRateOk(req)) return json({ error: "请求过于频繁，请稍后再试" }, 429);
     ctx.deviceHere(dev);
     const kind = req.header("X-Touch-Kind");
     const desc = TOUCH_KIND_DESC[kind];
