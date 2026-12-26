@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { readStl } from "../cad/raster.ts";
+import { runProgram } from "../cad/child.ts";
 import { platesOf, projectInfo, sliceInfo, modelMatches, zipNames, startProblem, type ProjectInfo, type SliceInfo } from "./threemf.ts";
 
 export interface SliceOptions {
@@ -236,21 +237,10 @@ export function placeStl(src: string, dest: string, center: [number, number]): v
   fs.writeFileSync(dest, b);
 }
 
-function run(bin: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; out: string; timedOut: boolean }> {
-  return new Promise((resolve) => {
-    let out = "", timedOut = false;
-    const child = spawn(bin, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    const keep = (d: Buffer) => { out = (out + d.toString("utf8")).slice(-20_000); };
-    child.stdout.on("data", keep); child.stderr.on("data", keep);
-    // Windows 上连它派生的子进程一起结束（只 kill 主进程的话，卡住的那个可能还挂在后台占着配置目录，下一次切片接着卡）
-    const t = setTimeout(() => {
-      timedOut = true;
-      if (process.platform === "win32" && child.pid) spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill());
-      else child.kill();
-    }, timeoutMs);
-    child.once("error", (e) => { clearTimeout(t); resolve({ code: null, out: String(e.message), timedOut }); });
-    child.once("close", (code) => { clearTimeout(t); resolve({ code, out, timedOut }); });
-  });
+/** 超时连它派生的子进程一起结束（见 child.ts）：卡住的那个还挂在后台占着配置目录的话，下一次切片接着卡 */
+async function run(bin: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; out: string; timedOut: boolean }> {
+  const { code, log, timedOut } = await runProgram(bin, args, { cwd, timeoutMs });
+  return { code, out: log, timedOut };
 }
 
 /** 去掉工艺 / 耗材里和机器重复的键时要留下的：配置自己的身份（type 尤其不能丢——机器配置里也有 type，

@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { spawn } from "node:child_process";
+import { runProgram } from "../cad/child.ts";
 import type { Readable, Writable } from "node:stream";
 import { HARNESS } from "./harness.ts";
 import { HELPERS } from "./helpers.ts";
@@ -54,15 +54,7 @@ export async function runBlender(blender: string, job: Record<string, unknown>, 
     fs.writeFileSync(script, HARNESS);
     fs.writeFileSync(helpers, HELPERS);
     fs.writeFileSync(argFile, JSON.stringify({ ...job, result, helpers_file: helpers }));
-    const out = await new Promise<{ code: number | null; log: string; timedOut: boolean }>((resolve) => {
-      let log = "", timedOut = false;
-      const child = spawn(blender, ["-b", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", argFile], { cwd: work, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-      const keep = (d: Buffer) => { log = (log + d.toString("utf8")).slice(-20_000); };
-      child.stdout.on("data", keep); child.stderr.on("data", keep);
-      const t = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
-      child.once("error", (e) => { clearTimeout(t); resolve({ code: null, log: String(e.message), timedOut }); });
-      child.once("close", (code) => { clearTimeout(t); resolve({ code, log, timedOut }); });
-    });
+    const out = await runProgram(blender, ["-b", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", argFile], { cwd: work, timeoutMs });
     if (out.timedOut) return { ok: false, error: `Blender 跑了 ${Math.round(timeoutMs / 1000)} 秒还没完，停掉了（模型太复杂，或者代码里有死循环）` };
     if (!fs.existsSync(result)) {
       const tail = out.log.trim().split(/\r?\n/).filter((l) => !/^(Blender \d|Read prefs|EGL Error|Color management|Fra:|Warning: )/.test(l)).slice(-8).join("\n");

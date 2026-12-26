@@ -6,7 +6,7 @@
 // 关掉之后冒充的机器也能骗到访问码，所以拍之前先自己连一下摄像头端口、核对证书指纹（`checkCameraCert`，同 MQTT / FTPS 那条规矩）；③ 打印机可能要打开「局域网模式直播（LAN Only Liveview）」才给流，拍不到时先提这个；④ 只留最近 `KEEP` 张。
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { runProgram } from "../cad/child.ts";
 
 export const KEEP = 50;
 
@@ -52,18 +52,11 @@ export async function snapshot(o: { ffmpeg: string; host: string; code: string; 
   // -tls_verify 0：打印机证书自签，新版 ffmpeg 默认校验会失败；证书已经在 checkCameraCert 里按指纹核对过
   const args = ["-hide_banner", "-loglevel", "error", "-tls_verify", "0", "-rtsp_transport", "tcp", "-i", cameraUrl(o.host, o.code, o.port), "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "3", "-y", o.out];
   fs.rmSync(o.out, { force: true });          // 同一秒拍两次文件名一样：先删掉，不然没拍到也会被当成拍到了（看到的是上一张）
-  const r = await new Promise<{ code: number | null; err: string; timedOut: boolean }>((resolve) => {
-    let err = "", timedOut = false;
-    const child = spawn(o.ffmpeg, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-    child.stderr.on("data", (d: Buffer) => { err = (err + d.toString("utf8")).slice(-4000); });
-    const t = setTimeout(() => { timedOut = true; child.kill(); }, o.timeoutMs ?? 25_000);
-    child.once("error", (e) => { clearTimeout(t); resolve({ code: null, err: e.message, timedOut }); });
-    child.once("close", (code) => { clearTimeout(t); resolve({ code, err, timedOut }); });
-  });
+  const r = await runProgram(o.ffmpeg, args, { timeoutMs: o.timeoutMs ?? 25_000 });
   const ok = fs.existsSync(o.out) && fs.statSync(o.out).size > 0;
   if (ok && !r.timedOut) return;
   fs.rmSync(o.out, { force: true });
-  const tail = redact(r.err.trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n"), o.code);
+  const tail = redact(r.log.trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n"), o.code);
   const hint = "打印机上可能要打开「局域网模式直播」（LAN Only Liveview，在网络设置里）；打印机正在被别的软件（Bambu Studio、Handy）看直播时也可能拒绝";
   if (r.timedOut) throw new Error(`拍照超时（${Math.round((o.timeoutMs ?? 25_000) / 1000)} 秒没拿到画面）。${hint}`);
   if (/401|Unauthorized/i.test(tail)) throw new Error(`摄像头拒绝登录（访问码不对？）${tail ? `：${tail}` : ""}`);

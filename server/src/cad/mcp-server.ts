@@ -9,7 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { runProgram } from "./child.ts";
 import type { Readable, Writable } from "node:stream";
 import { HARNESS } from "./harness.ts";
 import { readStl, checkMesh, renderGrid } from "./raster.ts";
@@ -56,16 +57,8 @@ export async function runCad(py: Py, job: Record<string, unknown>, timeoutMs: nu
     const script = path.join(work, "harness.py"), argFile = path.join(work, "args.json"), result = path.join(work, "result.json");
     fs.writeFileSync(script, HARNESS);
     fs.writeFileSync(argFile, JSON.stringify({ ...job, result }));
-    const out = await new Promise<{ code: number | null; log: string; timedOut: boolean }>((resolve) => {
-      let log = "", timedOut = false;
-      // -I：不读当前目录 / 用户 site 里的同名模块；PYTHONIOENCODING 免得 Windows 上中文报错变乱码
-      const child = spawn(py.cmd, [...py.pre, "-I", script, argFile], { cwd: work, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
-      const keep = (d: Buffer) => { log = (log + d.toString("utf8")).slice(-20_000); };
-      child.stdout.on("data", keep); child.stderr.on("data", keep);
-      const t = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
-      child.once("error", (e) => { clearTimeout(t); resolve({ code: null, log: String(e.message), timedOut }); });
-      child.once("close", (code) => { clearTimeout(t); resolve({ code, log, timedOut }); });
-    });
+    // -I：不读当前目录 / 用户 site 里的同名模块；PYTHONIOENCODING 免得 Windows 上中文报错变乱码
+    const out = await runProgram(py.cmd, [...py.pre, "-I", script, argFile], { cwd: work, env: { ...process.env, PYTHONIOENCODING: "utf-8" }, timeoutMs });
     if (out.timedOut) return { ok: false, error: `跑了 ${Math.round(timeoutMs / 1000)} 秒还没完，停掉了（模型太复杂——比如对上百个小物体逐个布尔、字太多，或者代码里有死循环）` };
     if (!fs.existsSync(result)) {
       const tail = out.log.trim().split(/\r?\n/).filter((l) => !/Fontconfig|Font_FontMgr/.test(l)).slice(-8).join("\n");
