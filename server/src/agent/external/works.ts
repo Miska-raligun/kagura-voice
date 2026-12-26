@@ -13,7 +13,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentInfo, AgentRegistry } from "../registry.ts";
 import type { RunRequest, RunResult } from "../runtime.ts";
-import { ConflictError, addWorktree, relativeGitLink, commitAll, currentBranch, git, merge, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
+import { ConflictError, addWorktree, relativeGitLink, commitAll, currentBranch, git, gitRaw, merge, patch, removeWorktree, repoRoot, snapshot, stat, type FileStat } from "./git.ts";
 import { validateCwd, type Place } from "./host.ts";
 import { distroOf, toHost, wslHome } from "./wsl.ts";
 
@@ -151,6 +151,8 @@ export class Works {
       try {
         for (const a of infos) {
           const dir = path.join(home, `${w.id}-${a.id}`), branch = `kagura/${w.id}-${a.id}`;
+          // 换了数据目录、导入旧备份之后编号会从头数，撞上以前留下的副本：那份不是这次建的，不能进 w.runs（出错时会照着它清理）
+          if (fs.existsSync(dir) || !(await gitRaw(repo, ["show-ref", "--verify", "-q", `refs/heads/${branch}`])).code) throw bad(`以前留下的副本 ${branch} 还在，这次没开成。再来一次会换个编号`, 409);
           w.runs.push({ agent: a.id, branch, dir, cwd: path.join(dir, sub), status: "stopped", result: "", error: "", started: nowS(), finished: null, files: 0, add: 0, del: 0, commit: "" });
           await addWorktree(repo, dir, branch, base);
           if (a.external!.wsl && !distroOf(repo)) relativeGitLink(dir);

@@ -337,3 +337,15 @@ it.skipIf(process.platform === "win32")("看改动时不跑仓库配置里的 co
   await k.works.measure(1, "cc");
   expect(fs.existsSync(mark)).toBe(false);
 });
+
+it("编号撞上以前留下的副本（换了数据目录、导入旧备份）：拒绝，旧副本里没合并的改动还在；再来一次换个编号就好", async () => {
+  const k = setup();
+  await k.works.create({ task: "write keep.txt=precious", agents: ["cc"], source: "admin" });
+  const old = (await k.works.wait(1)).runs[0];
+  const again = new Works(new DatabaseSync(":memory:"), k.reg, k.host, k.root, k.wtRoot);
+  await expect(again.create({ task: "write b.txt=1", agents: ["cc"], source: "admin" })).rejects.toThrow();
+  expect(read(old.dir, "keep.txt")).toBe("precious\n");
+  expect(sh(k.repo, "branch", "--list", old.branch)).toContain(old.branch);
+  expect((await again.create({ task: "write b.txt=1", agents: ["cc"], source: "admin" })).id).toBe(2);
+  await again.wait(2);
+});
