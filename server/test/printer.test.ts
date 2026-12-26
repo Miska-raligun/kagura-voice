@@ -882,3 +882,8 @@ describe("文件服务：打印机中途没反应", () => {
     try { expect(await settled(s.f.download("/x", path.join(tmpdir("d"), "x")))).toContain("断开"); } finally { s.close(); }
   });
 });
+
+it("列文件中途打印机报错（451）：如实报错，不当成空目录", async () => {
+  const s = await oddFtp(async (l, c, data) => { if (l.startsWith("LIST")) { c.write("150 go\r\n"); (await data).end("H", () => c.write("451 read error\r\n")); } });
+  try { expect(await settled(s.f.list("/"))).toContain("451"); } finally { s.close(); }
+});

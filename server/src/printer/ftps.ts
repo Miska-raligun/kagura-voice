@@ -135,7 +135,8 @@ export class Ftps {
     const { d, r } = await this.withData(`LIST ${dir}`, `列 ${dir}`);
     const chunks: Buffer[] = [];
     await this.transfer(d, (touch, ok) => { d.on("data", (c: Buffer) => { touch(); chunks.push(c); }); d.once("end", ok); d.once("close", ok); });
-    if (r.code < 200) await this.reply();           // 150 之后还有一条 226
+    const last = r.code < 200 ? await this.reply() : r;           // 150 之后还有一条 226
+    if (last.code >= 400) throw new Error(denied(`列 ${dir} `, last.text));
     return parseList(Buffer.concat(chunks).toString("utf8"));
   }
 
