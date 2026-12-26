@@ -125,3 +125,14 @@ describe("文件工具", () => {
     expect(text(r)).toContain("UTF-8");
   });
 }
+
+{
+  const kit = () => { const { reg } = makeRuntime(), a = reg.get("main")!, ts = fileTools(parseToolsConfig({}))(scopeOf(), a);
+    return { f: (n: string) => path.join(a.workspace, n), run: (n: string, p: any) => ts.find((x) => x.name === n)!.execute("1", p) as any }; };
+  it("Windows 换行的文件：一行换成几行，新的换行也是 \\r\\n", async () => {
+    const k = kit(); fs.writeFileSync(k.f("y.txt"), "a\r\nb\r\n");
+    await k.run("read_file", { path: "y.txt" });
+    await k.run("edit_file", { path: "y.txt", old: "b", new: "b\nc" });
+    expect(fs.readFileSync(k.f("y.txt"), "utf8")).toBe("a\r\nb\r\nc\r\n");
+  });
+}
