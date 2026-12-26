@@ -204,6 +204,11 @@ export class Compactor {
       summary = text;
     }
     if (failed === chunks.length && !summary.trim()) throw new Error("摘要为空");
+    // 摘要要跑一会儿，这期间主人可能清空了会话：要压的那些已经不在历史里，写回去就是把清掉的话题又带回来
+    if (!store.history(key).some((h) => h.id === old.at(-1)!.id)) {
+      console.log(`[agent] 🗜️  ${agent.id} ${key} 压缩期间会话被清空，这次的摘要不要了`);
+      return false;
+    }
     store.compact(key, old.at(-1)!.id, summary);
     const wrote: { target: string; text: string }[] = [];
     for (const r of canRemember ? remembered.slice(0, 20) : []) {

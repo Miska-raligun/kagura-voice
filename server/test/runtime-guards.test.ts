@@ -76,3 +76,15 @@ it("等全局并发名额时被取消：马上放手，之后名额一个不少"
   await a;
   expect((await rt.run({ ...owner, sessionKey: "main:b", text: "再来" })).text).toBeTruthy();
 });
+
+it("压缩到一半会话被清空：旧话题的摘要和记忆都不写回来", async () => {
+  const { rt, models } = makeRuntime();
+  const wrote: string[] = [];
+  rt.remember = (_a, _t, text) => { wrote.push(text); };
+  (rt.agents as any).update("main", { compaction: { max_tokens: 100_000, keep_messages: 2 } });
+  for (let i = 0; i < 3; i++) await rt.run({ ...owner, text: `秘密 ${i}` });
+  models.quick = (async () => { rt.store("main").reset("main:main"); return reply("【摘要】\n旧话题的摘要\n【记住】\n长期：旧话题"); }) as any;
+  await rt.compact("main", "main:main");
+  expect(rt.store("main").getSession("main:main")!.summary).toBe("");
+  expect(wrote).toEqual([]);
+});
