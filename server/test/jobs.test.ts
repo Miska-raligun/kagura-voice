@@ -202,3 +202,16 @@ describe("角色", () => {
     expect(roles.matchList("有哪些角色")).toContain("神乐、小澪");
   });
 });
+
+it("正在播一条时又设了一条：磁盘上两条都在（这时断电，重启还会提醒）", async () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rem-")), "r.json");
+  let done!: (ok: boolean) => void;
+  const r = new Reminders(f, () => new Promise((res) => { done = res; }));
+  const onDisk = () => JSON.parse(fs.readFileSync(f, "utf8")).map((x: any) => x.task);
+  r.schedule(100, "吃药", "d");
+  const p = r.fireDue(100);
+  r.schedule(999, "开会", "d");
+  expect(onDisk()).toEqual(["吃药", "开会"]);
+  done(true); await p;
+  expect(onDisk()).toEqual(["开会"]);
+});

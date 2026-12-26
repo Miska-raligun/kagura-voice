@@ -13,12 +13,14 @@ type SendFn = (text: string, dev: string) => boolean | Promise<boolean>;
 
 export class Reminders {
   items: Item[] = [];
+  /** 到点正在播的：播完之前也要写在盘上 */
+  private firing: Item[] = [];
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
   constructor(private file: string, private send: SendFn | null = null) {}
 
   private save() {
-    try { fs.writeFileSync(this.file, JSON.stringify(this.items)); }
+    try { fs.writeFileSync(this.file, JSON.stringify([...this.firing, ...this.items])); }
     catch (e: any) { console.log(`[reminder] 持久化失败: ${e.message}`); }
   }
 
@@ -48,6 +50,7 @@ export class Reminders {
     const due = this.items.filter((it) => it.ts <= t);
     if (!due.length) return 0;
     this.items = this.items.filter((it) => it.ts > t);
+    this.firing = due;
     let sent = 0;
     const requeue: Item[] = [];
     for (const it of due) {
@@ -69,6 +72,7 @@ export class Reminders {
         } else console.log(`[reminder] ❌ 重试超限，丢弃: ${it.task}`);
       }
     }
+    this.firing = [];
     this.items.push(...requeue);
     this.items.sort((a, b) => a.ts - b.ts);
     this.save();
