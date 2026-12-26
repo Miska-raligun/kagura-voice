@@ -289,6 +289,7 @@ function wrapTool(t: ExtTool, ext: LoadedExt, agent: AgentInfo, scope: RunScope)
     name: t.name, label: t.label ?? t.name,
     description: `${t.description ?? t.name}`.slice(0, 2000),
     parameters: t.parameters ?? piAi.Type.Object({}),
+    ...((t as any).lazyGroup ? { lazyGroup: (t as any).lazyGroup } : {}),
     execute: async (id: string, params: any, signal?: AbortSignal, onUpdate?: any) => {
       try {
         const ctx = extCtx({ cwd: agent.workspace, agentId: agent.id, sessionKey: scope.sessionKey, signal, extension: ext.name });

@@ -288,3 +288,10 @@ it("MCP：重新加载还没做完又来一次：以最后一次的配置为准"
     expect(text(await m.tools()(scopeOf(true), { id: "main" } as any)[0].execute("1", { text: "x" }))).toBe("3x");
   } finally { await m.closeAll(); }
 });
+
+it("扩展的工具带 lazyGroup：接进来时没丢", async () => {
+  const g = path.join(tmpdir("lazy"), "extensions"); fs.mkdirSync(g);
+  fs.writeFileSync(path.join(g, "a.ts"), `export default (pi) => { pi.registerTool({ name: "t1", description: "d", parameters: { type: "object", properties: {} }, lazyGroup: { id: "g", label: "一组", hint: "h" }, execute: async () => "ok" }); };`);
+  const e = new Extensions(g, { list: () => [], get: () => undefined } as any); await e.reloadAll();
+  expect((e.tools()(scopeOf(true), { id: "main", workspace: g } as any)[0] as any).lazyGroup?.id).toBe("g");
+});
