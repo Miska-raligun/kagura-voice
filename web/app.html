@@ -619,9 +619,12 @@ async function converse({ wav, text, image }) {
     if (r.status === 202) {
       S.replyId = r.headers.get("X-Reply-Id") || "";
       if (S.cancelled) sendCancel();              // 还没拿到编号时就点了取消：现在补发，不然她会照样做完
-      for (;;) {
+      for (let miss = 0;;) {
         if (S.cancelled) break;
-        const g = await fetch(`/chat/reply/${S.replyId}?wait=20`, { headers: devH() });
+        let g;
+        // 换 WiFi、信号断一下：同设备端，连着 3 次不行才算失败
+        try { g = await fetch(`/chat/reply/${S.replyId}?wait=20`, { headers: devH() }); miss = 0; }
+        catch (e) { if (++miss > 3) throw e; await new Promise((ok) => setTimeout(ok, miss * 1500)); continue; }
         if (g.status === 204) {
           if (g.headers.get("X-Reply-Done")) break;
           // 还在想：服务端顺带说她在干什么（在搜网页…），显示在状态条上

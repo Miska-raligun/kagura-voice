@@ -62,3 +62,20 @@ describe("手机页：一轮对话", () => {
     expect(p.run("S.busy")).toBe(false);
   });
 });
+
+describe("手机页：等回复时断网", () => {
+  it("断一两次接着等；一直连不上才报错", async () => {
+    let n = 0, bad = 2;
+    const p = openPage("app.html", async (u: string) => {
+      if (u === "/chat-vision") return new Response(null, { status: 202, headers: { "X-Reply-Id": "r1" } });
+      if (u.startsWith("/chat/reply/")) { if (n++ < bad) throw new Error("Failed to fetch"); return new Response(null, { status: 204, headers: { "X-Reply-Done": "1" } }); }
+      return u === "/chat/last" ? json({ reply: "明天晴" }) : json({});
+    });
+    p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"; converse({ text: "天气" })'); await tick(30_000);
+    expect(p.el("log").textContent).toContain("明天晴");
+    n = 0; bad = 99;
+    p.run('converse({ text: "天气" })'); await tick(60_000);
+    expect(p.el("log").textContent).toContain("出错了：Failed to fetch");
+    expect(p.run("S.busy")).toBe(false);
+  });
+});
