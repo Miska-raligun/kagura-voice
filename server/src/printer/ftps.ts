@@ -144,21 +144,31 @@ export class Ftps {
   async download(remote: string, dest: string, maxBytes = 300 * 1024 * 1024): Promise<number> {
     const { d, r } = await this.withData(`RETR ${remote}`, "下载");
     const out = fs.createWriteStream(dest);
-    let got = 0;
+    let got = 0, bad: Error | null = null;
+    out.on("error", (e) => { bad = e; });
     try {
       await this.transfer(d, (touch, ok, fail) => {
         d.on("data", (c: Buffer) => { touch(); got += c.length; if (got > maxBytes) return fail(new Error(`文件太大（超过 ${Math.round(maxBytes / 1048576)}MB）`)); out.write(c); });
         d.once("end", ok);
         d.once("close", ok);
+        out.once("error", fail);
       });
-    } finally { await new Promise<void>((ok) => out.end(ok)); }
+    } finally { await new Promise<void>((ok) => out.end(() => ok())); }
+    if (bad) throw bad;
     if (r.code < 200) await this.expect(await this.reply(), 226, "下载到一半出错了");
     return got;
   }
 
   /** 上传；onProgress 报已发的字节数 */
   async upload(remote: string, src: Readable, onProgress?: (n: number) => void): Promise<void> {
+    // 读文件流一建好就可能报错（文件刚被删 / 被占用），这时还在等 PASV：先接住，不然没人听的 error 会让整个进程退出
+    let bad: Error | null = null;
+    src.on("error", (e) => { bad = e; });
+    try { await this.put(remote, src, () => bad, onProgress); } catch (e) { src.destroy(); throw bad ?? e; }
+  }
+  private async put(remote: string, src: Readable, bad: () => Error | null, onProgress?: (n: number) => void): Promise<void> {
     const { d, r } = await this.withData(`STOR ${remote}`, "传");
+    if (bad()) { d.destroy(); throw bad(); }
     let sent = 0;
     await this.transfer(d, (touch, ok, fail) => {
       src.on("data", (c: Buffer) => { touch(); sent += c.length; onProgress?.(sent); });      // 对方收不动时 pipe 会停下来，所以这里能当进度

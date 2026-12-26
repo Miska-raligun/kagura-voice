@@ -887,3 +887,17 @@ it("列文件中途打印机报错（451）：如实报错，不当成空目录"
   const s = await oddFtp(async (l, c, data) => { if (l.startsWith("LIST")) { c.write("150 go\r\n"); (await data).end("H", () => c.write("451 read error\r\n")); } });
   try { expect(await settled(s.f.list("/"))).toContain("451"); } finally { s.close(); }
 });
+
+it("传的本地文件打不开、下载的目标写不了：正常报错", async () => {
+  const s = await fakeFtp({ "/x": Buffer.from("abc") });
+  try {
+    const open = () => Ftps.open({ host: "127.0.0.1", port: s.port, password: CODE, dial: plainFtp(), timeoutMs: 500 });
+    const a = await open(), src = fs.createReadStream(path.join(tmpdir("up"), "没有.3mf"));
+    src.on("error", () => {});                    // 测试里先接住，不然修之前直接把测试进程带崩
+    expect(await settled(a.upload("/y", src))).toContain("ENOENT");
+    a.close();
+    const b = await open();
+    expect(await settled(b.download("/x", path.join(tmpdir("down"), "没有这个目录", "x")))).toContain("ENOENT");
+    b.close();
+  } finally { s.close(); }
+});
