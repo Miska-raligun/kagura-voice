@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import semver from "semver";
 import { extractTar, parseTar } from "../util/tar.ts";
 import { unzip } from "../util/zip.ts";
@@ -299,10 +299,14 @@ export class PackageManager {
     extractTar(Buffer.from(await r.arrayBuffer()), dest, 1);
   }
 
-  private fromGit(url: string, ref: string, dest: string) {
-    const r = spawnSync("git", ["clone", "--depth", "1", ...(ref ? ["--branch", ref] : []), url, dest], { encoding: "utf8", timeout: 180_000, windowsHide: true });
-    if (r.error) throw new Error(`这台电脑上没有 git，只能直接安装 GitHub 上的仓库（${url}）`);
-    if (r.status !== 0) throw new Error(`git clone 失败：${(r.stderr || "").trim().split("\n").pop()}`);
+  private async fromGit(url: string, ref: string, dest: string) {
+    await new Promise<void>((resolve, reject) => {
+      execFile("git", ["clone", "--depth", "1", ...(ref ? ["--branch", ref] : []), url, dest], { encoding: "utf8", timeout: 180_000, windowsHide: true }, (e: any, _out, err) => {
+        if (!e) resolve();
+        else if (e.code === "ENOENT") reject(new Error(`这台电脑上没有 git，只能直接安装 GitHub 上的仓库（${url}）`));
+        else reject(new Error(`git clone 失败：${e.killed ? "3 分钟没下完" : (err || "").trim().split("\n").pop() || e.message}`));
+      });
+    });
     fs.rmSync(path.join(dest, ".git"), { recursive: true, force: true });
   }
 
@@ -384,7 +388,7 @@ export class PackageManager {
             const meta = this.pickVersion(await this.packument(src.name), src.spec);
             await this.fetchTarball(meta, tmp, budget);
           } else if (src.gh) await this.fromGithub(src.gh, src.ref, tmp);
-          else { fs.rmSync(tmp, { recursive: true, force: true }); this.fromGit(src.url, src.ref, tmp); }
+          else { fs.rmSync(tmp, { recursive: true, force: true }); await this.fromGit(src.url, src.ref, tmp); }
           const extra = await this.installDeps(tmp);
           rec = this.commit(tmp, { source: source.trim(), kind: src.kind }, extra, src.kind === "npm" ? src.name : (src.gh?.repo ?? path.basename(src.url)));
         } catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e; }

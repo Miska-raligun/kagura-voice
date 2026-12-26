@@ -248,3 +248,15 @@ describe("扩展包安装（假 npm 源）", () => {
     if (old !== undefined) process.env.PI_CODING_AGENT_DIR = old;
   });
 });
+
+it.skipIf(process.platform === "win32")("git clone 要跑一阵：期间别的事照常（给设备的音频在同一个进程里）；失败时说清楚", async () => {
+  const d = tmpdir("git"), bin = path.join(d, "bin"), old = process.env.PATH;
+  fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, "git"), "#!/bin/sh\nsleep 1\necho '仓库不存在' >&2; exit 1\n", { mode: 0o755 });
+  process.env.PATH = `${bin}:${old}`;
+  try {
+    let ticks = 0; const t = setInterval(() => ticks++, 20);
+    await expect(new PackageManager(path.join(d, "p")).install("https://gitlab.com/o/r")).rejects.toThrow("仓库不存在");
+    clearInterval(t);
+    expect(ticks).toBeGreaterThan(10);
+  } finally { process.env.PATH = old; }
+});
