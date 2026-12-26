@@ -4,6 +4,7 @@ import { Outbox, type PushPolicy, type RolePush } from "../src/agent/outbox.ts";
 import { Roles } from "../src/roles.ts";
 import { tmpdir } from "./helpers.ts";
 import fs from "node:fs";
+import { Reminders } from "../src/jobs/reminders.ts";
 
 function setup(o: { presence?: "home" | "away" | null; online?: string[]; role?: Record<string, string>; policy?: PushPolicy; rolePush?: RolePush; file?: string; phones?: string[] } = {}) {
   const st = { presence: o.presence === undefined ? "home" : o.presence, online: o.online ?? ["cores3"], role: o.role ?? { cores3: "main" } as Record<string, string>,
@@ -167,4 +168,13 @@ describe("留言播放", () => {
     await vi.waitFor(() => expect(pushed).toEqual(["快递到了"]));
     expect(o.heldFor("d")).toEqual([]);
   });
+});
+
+it("提醒没处播、改发了手机通知：算送到了，不再隔一分钟重发", async () => {
+  let notified = 0;
+  const o = new Outbox({ policy: () => "presence", rolePush: () => "hold", presence: () => "away", onlineDevices: () => [], knownDevices: () => ["d"], roleAgent: () => "main", hasRole: () => false, busy: () => false, push: async () => true, notify: async () => { notified++; return true; } });
+  const r = new Reminders(path.join(tmpdir("rem"), "r.json"), (t, dev) => o.remind(t, dev));
+  r.schedule(100, "吃药", "d");
+  for (const t of [100, 160, 220, 280]) await r.fireDue(t);
+  expect(notified).toBe(1);
 });

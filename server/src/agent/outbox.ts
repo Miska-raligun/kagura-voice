@@ -134,6 +134,12 @@ export class Outbox {
     return ok ? { played: true, device: dev } : { played: false, device: dev, reason: "failed" };
   }
 
+  /** 主人设的提醒（不属于哪个 agent）。返回 false = 没送到，提醒那边隔一分钟再试 */
+  async remind(text: string, dev: string): Promise<boolean> {
+    const r = await this.say({ text, agentId: null, device: dev, source: "reminder" });
+    return r.played || !!r.notified || !!r.held;           // 改发了手机通知、留着等会儿播，都算送到了
+  }
+
   /** 设备切到某个角色：把留给这个角色的话播出来（等设备空闲，问候语先播） */
   flush(dev: string, waitMs = 4000) {
     if (!this.held.some((h) => h.dev === dev)) return;
