@@ -16,6 +16,7 @@ export const KIND_LABEL: Record<string, string> = {
   compact_failed: "压缩失败",
   "voice:cut": "朗读兜底失败、截断着念",
   push_failed: "推送语音合成失败",
+  im_failed: "IM 回复没发出去",
   tts_failed: "语音合成失败（没出声）",
   approval: "外部 agent 请求批准", history: "文件版本记录",
   external_exit: "外部 agent 进程退出",

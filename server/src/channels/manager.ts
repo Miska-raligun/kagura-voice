@@ -141,7 +141,10 @@ export class ChannelManager {
     return ad.send(m.chatId, text, { replyTo: m.messageId, image, files }).then(async (failed) => {
       // 有附件没发出去：补一句，别让主人以为发了
       if (failed && failed.length) await ad.send(m.chatId, `（${failed.map((f) => `${f.name}：${f.why}`).join("；")}——没发出去）`).catch(() => {});
-    }).catch((e) => console.log(`[channel] ⚠️  ${m.account} 回复失败: ${e.message}`));
+    }).catch((e) => {
+      console.log(`[channel] ⚠️  ${m.account} 回复失败: ${e.message}`);
+      health.record({ kind: "im_failed", ok: false, detail: { account: m.account, message: String(e.message).slice(0, 200) } });
+    });
   }
 
   /** 每日回复上限。返回 false = 超了 */

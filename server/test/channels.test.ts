@@ -13,6 +13,7 @@ import { messageText } from "../src/agent/runtime.ts";
 import type { ChannelAdapter, InboundMessage } from "../src/channels/types.ts";
 import { runCommand } from "../src/channels/commands.ts";
 import { Approvals } from "../src/agent/external/approvals.ts";
+import { health } from "../src/agent/health.ts";
 
 const waitFor = async (cond: () => any, ms = 3000) => {
   const t = Date.now();
@@ -601,4 +602,16 @@ describe("图片没下载下来：这条消息照样要有回应", () => {
     expect(m.images).toEqual([]);
     expect(m.text).toMatch(/1 张图片没下载下来/);
   });
+});
+
+it("回复没发出去：总览的运行状况里看得到", async () => {
+  const { mgr, store, ad, root } = setupMgr({ dm_policy: "allowlist" });
+  health.open(path.join(root, "h.sqlite"));
+  try {
+    store.allow("fs", "ou_1", "主人", true);
+    await mgr.startAll();
+    ad().send = async () => { throw new Error("msg_id 已过期"); };
+    await mgr.handle(msg());
+    expect(health.recent(10)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "im_failed", ok: false })]));
+  } finally { health.close(); }
 });

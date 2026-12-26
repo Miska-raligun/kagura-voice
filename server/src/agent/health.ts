@@ -26,6 +26,7 @@ export type HealthKind =
   | "proxy"           // 网络代理挂了（ok=false，先全部直连）/ 恢复了（ok=true，detail.down_secs）
   | "task_push"       // 待办：她说「时间 / 额度不够、下一轮再做」就收工，可额度还多，顶回去接着做（detail.why / calls / leftMin）
   | "tidy_retry"      // 整理时一段没整理成（超时 / 截断 / 格式不对），切小 / 关思考重试（ok = 重试成了；detail.why）
+  | "im_failed"       // IM 回复没发出去（detail.account / message）
   | "im_merged"       // 她忙的时候 IM 连发的几条合成一轮（detail.n）
   | "unclean_exit"    // 上次运行没有正常退出
   | "update_fallback";   // 只更新代码的新版本没起来，退回了安装包自带的
