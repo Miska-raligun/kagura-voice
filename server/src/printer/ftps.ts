@@ -106,6 +106,7 @@ export class Ftps {
    *  **先发命令、再等数据通道握手完成**（LRN 2026-11-15，症状「列文件 / 传文件都是『连接超时』」）：打印机（vsftpd）要收到 LIST / STOR
    *  才去接这条连接、开始 TLS 握手；以前先等握手再发命令，两边互等到超时。现在 TCP 先连上、命令马上发，握手和等回复同时进行 */
   private async withData(command: string, what: string): Promise<{ d: Duplex; r: { code: number; text: string } }> {
+    if (/[\r\n\0]/.test(command)) throw new Error("文件名里有换行之类的字符");
     const p = await this.cmd("PASV");
     const m = /\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(p.text);
     if (p.code !== 227 || !m) throw new Error(`开不了数据通道（${p.text}）`);
