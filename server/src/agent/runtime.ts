@@ -374,6 +374,8 @@ export class Runtime {
             console.log(`[agent] 📏 ${key} 上下文超长（${msg.slice(0, 120)}），压缩后重试`);
             health.record({ kind: "overflow", ok: true, agent: req.agentId, session: req.sessionKey, purpose: req.purpose, detail: { message: msg.slice(0, 200) } });
             await this.compactor.maybeCompact(agent, this.store(agent.id), req.sessionKey, req.signal, { limit: 0, keepTokens: 0, trigger: "overflow" });
+            // 已经执行过工具（发消息、下单、改文件……）：从头再跑会全做一遍。只压历史，把话说清楚
+            if (e.ranTools) throw new Error(`上下文超长，这一轮没做完：之前已经执行过 ${e.ranTools.join("、")}，不能从头重来。历史已经压缩，先看看做到哪了再接着来`);
             return await this.execute(req);
           }
         }
@@ -413,6 +415,7 @@ export class Runtime {
     const liveRun: LiveRun | null = nestedRun ? null : { purpose: info.purpose, channel: req.channel, since: info.since, messages: [], partial: { thinking: "", text: "" }, tools: [], trace: traceId };
     if (liveRun) { this.liveHub.runs.set(lockKey, liveRun); this.liveHub.emit(lockKey, { type: "start", run: liveRun }); }
     let liveError = "";
+    const ranTools: string[] = [];                         // 出错时告诉 run：这一轮已经动过手了，不能从头重来
     try {
     if (persist) store.touchSession(req.sessionKey, req.kind, req.channel);
     if (agent.external) return await this.executeExternal(agent, req, store, { persist, signal, info, liveRun, lockKey });
@@ -606,7 +609,7 @@ export class Runtime {
         const hasCalls = (e.message.content ?? []).some((c: any) => c.type === "toolCall");
         if (guard.afterModel(e.message.usage, hasCalls)) stop("budget");
       }
-      if (e.type === "tool_execution_start") { toolCalls.push(e.toolName); toolsRunning++; info.tool = e.toolName; info.stage = "执行工具"; }
+      if (e.type === "tool_execution_start") { toolCalls.push(e.toolName); ranTools.push(e.toolName); toolsRunning++; info.tool = e.toolName; info.stage = "执行工具"; }
       else if (e.type === "tool_execution_end") { toolsRunning = Math.max(0, toolsRunning - 1); if (!toolsRunning) { info.tool = ""; info.stage = "生成回复"; } }
       // 执行命令、扩展这些改了什么文件我们不知道：做完扫一遍，记成她改的
       if (e.type === "tool_execution_end" && /^(exec$|extension_|package_|skill_|mcp__)/.test(e.toolName)) fileHistory.touch([`agent-${agent.id}`, "global", "files"], agent.id, e.toolName === "exec" ? "执行命令" : `用工具 ${e.toolName}`, req.sessionKey);
@@ -739,7 +742,10 @@ export class Runtime {
       store.append(req.sessionKey, out);
     }
     return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined };
-    } catch (e: any) { liveError = isOverflow(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e; }
+    } catch (e: any) {
+      if (ranTools.length && e instanceof Error) (e as any).ranTools = [...new Set(ranTools)];
+      liveError = isOverflow(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e;
+    }
     finally {
       if (!nestedRun) this.running.delete(lockKey);
       req.signal?.removeEventListener("abort", onOuter);

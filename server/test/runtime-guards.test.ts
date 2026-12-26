@@ -88,3 +88,15 @@ it("压缩到一半会话被清空：旧话题的摘要和记忆都不写回来"
   expect(rt.store("main").getSession("main:main")!.summary).toBe("");
   expect(wrote).toEqual([]);
 });
+
+it("调过工具以后才报上下文超长：压缩历史、说清楚，但不把工具再执行一遍", async () => {
+  const { rt, fake } = makeRuntime();
+  let paid = 0;
+  rt.addTools(tool("pay", () => { paid++; }));
+  fake.queue.push("好", "嗯", { tool_calls: [{ name: "pay" }], then: { error: "context_length_exceeded" } } as any, { tool_calls: [{ name: "pay" }], then: "付了" } as any);
+  await rt.run({ ...owner, text: "第一句" });
+  await rt.run({ ...owner, text: "第二句" });
+  await expect(rt.run({ ...owner, text: "付款" })).rejects.toThrow(/已经执行过.*pay/);
+  expect(paid).toBe(1);
+  expect(rt.store("main").getSession("main:main")!.summary).not.toBe("");
+});
