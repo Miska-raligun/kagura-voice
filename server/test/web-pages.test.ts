@@ -93,3 +93,9 @@ describe("手机页：推送", () => {
     await drop(); expect(p.sources).toHaveLength(3);
   });
 });
+
+it("手机页：推送的音频已经被取走 / 清掉（404）：文字照样显示", async () => {
+  const p = openPage("app.html", async (u: string) => (u.startsWith("/push-audio") ? new Response("", { status: 404 }) : json({})));
+  p.run('S.me={id:"phone-1",name:"p"}; S.token="kc_x"; S.pending.push({ url: "/push-audio/a.wav", text: "该吃药了" }); drainPushes()'); await tick();
+  expect(p.el("log").textContent).toContain("该吃药了");
+});

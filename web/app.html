@@ -874,10 +874,11 @@ async function drainPushes() {
     while (S.pending.length && !S.busy) {
       const p = S.pending.shift();
       if (p.role && p.role !== S.role) { S.role = p.role; renderRoles(); }
+      if (p.text) addMsg("her", p.text);          // 先把话摆上：音频可能已经被另一个页面取走、或者清掉了
       try {
         const r = await fetch(p.url);
         if (!r.ok) continue;
-        if (p.text) addMsg("her", p.text); else addMsg("sys", "🔔 她有话说");
+        if (!p.text) addMsg("sys", "🔔 她有话说");
         setState("她在说…", "", "", "playing");
         S.player = new Player();
         await playResponse(r, S.player);
