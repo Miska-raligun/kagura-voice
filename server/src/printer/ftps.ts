@@ -116,10 +116,25 @@ export class Ftps {
     return { d: (await dial).sock, r };
   }
 
+  /** 数据通道上收发。一直没有字节进出（打印机卡住、WiFi 掉了）或控制通道断了就失败；touch = 有进展了 */
+  private transfer(d: Duplex, run: (touch: () => void, ok: () => void, fail: (e: Error) => void) => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let done = false, t: ReturnType<typeof setTimeout> | undefined;
+      const end = () => { if (done) return false; done = true; clearTimeout(t); this.onFail = null; return true; };
+      const fail = (e: Error) => { if (end()) { d.destroy(); reject(e); } };
+      const touch = () => { if (done) return; clearTimeout(t); t = setTimeout(() => fail(new Error("传到一半打印机没有反应了")), this.o.timeoutMs ?? 30_000); };
+      if (this.failed) return fail(this.failed);
+      this.onFail = fail;
+      d.on("error", fail);
+      touch();
+      run(touch, () => { if (end()) resolve(); }, fail);
+    });
+  }
+
   async list(dir = "/"): Promise<FtpEntry[]> {
     const { d, r } = await this.withData(`LIST ${dir}`, `列 ${dir}`);
     const chunks: Buffer[] = [];
-    await new Promise<void>((resolve) => { d.on("data", (c: Buffer) => chunks.push(c)); d.once("end", resolve); d.once("close", resolve); d.once("error", () => resolve()); });
+    await this.transfer(d, (touch, ok) => { d.on("data", (c: Buffer) => { touch(); chunks.push(c); }); d.once("end", ok); d.once("close", ok); });
     if (r.code < 200) await this.reply();           // 150 之后还有一条 226
     return parseList(Buffer.concat(chunks).toString("utf8"));
   }
@@ -130,11 +145,10 @@ export class Ftps {
     const out = fs.createWriteStream(dest);
     let got = 0;
     try {
-      await new Promise<void>((resolve, reject) => {
-        d.on("data", (c: Buffer) => { got += c.length; if (got > maxBytes) { d.destroy(); reject(new Error(`文件太大（超过 ${Math.round(maxBytes / 1048576)}MB）`)); return; } out.write(c); });
-        d.once("error", reject);
-        d.once("end", resolve);
-        d.once("close", resolve);
+      await this.transfer(d, (touch, ok, fail) => {
+        d.on("data", (c: Buffer) => { touch(); got += c.length; if (got > maxBytes) return fail(new Error(`文件太大（超过 ${Math.round(maxBytes / 1048576)}MB）`)); out.write(c); });
+        d.once("end", ok);
+        d.once("close", ok);
       });
     } finally { await new Promise<void>((ok) => out.end(ok)); }
     if (r.code < 200) await this.expect(await this.reply(), 226, "下载到一半出错了");
@@ -145,11 +159,10 @@ export class Ftps {
   async upload(remote: string, src: Readable, onProgress?: (n: number) => void): Promise<void> {
     const { d, r } = await this.withData(`STOR ${remote}`, "传");
     let sent = 0;
-    await new Promise<void>((resolve, reject) => {
-      src.on("data", (c: Buffer) => { sent += c.length; onProgress?.(sent); });
-      src.once("error", reject);
-      d.once("error", reject);
-      d.once("finish", resolve);
+    await this.transfer(d, (touch, ok, fail) => {
+      src.on("data", (c: Buffer) => { touch(); sent += c.length; onProgress?.(sent); });      // 对方收不动时 pipe 会停下来，所以这里能当进度
+      src.once("error", fail);
+      d.once("finish", ok);
       src.pipe(d);
     });
     d.destroy();                                    // 不等对方的 TLS 收尾（有的固件不回，会卡住）

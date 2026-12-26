@@ -840,3 +840,45 @@ it("料槽从有料变空（完整状态里只剩 id）：不再说有料；别�
   const part = merge(raw, { ams: { ams: [{ id: "0", tray: [{ id: "0", remain: 70 }] }] } });
   expect(parseStatus(part).trays.map((t) => [t.slot, t.type, t.remain])).toEqual([[1, "PLA Basic", 70], [4, "PLA", null]]);
 });
+
+/** 数据通道由 on 决定怎么答的 FTP（登录、PASV 都正常） */
+async function oddFtp(on: (line: string, ctl: net.Socket, data: Promise<net.Socket>) => void, timeoutMs = 300) {
+  const socks: net.Socket[] = [], srvs: net.Server[] = [];
+  const srv = net.createServer((c) => {
+    let buf = "", data!: Promise<net.Socket>;
+    socks.push(c); c.on("error", () => {}); c.write("220 hi\r\n");
+    c.on("data", async (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf("\r\n")) >= 0;) {
+        const l = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (l.startsWith("USER")) c.write("230 ok\r\n");
+        else if (/^(PBSZ|PROT|TYPE)/.test(l)) c.write("200 ok\r\n");
+        else if (l === "PASV") {
+          const ds = net.createServer(); srvs.push(ds);
+          data = new Promise((r) => ds.once("connection", (s) => { s.on("error", () => {}); socks.push(s); r(s); }));
+          await new Promise<void>((r) => ds.listen(0, "127.0.0.1", () => r()));
+          const p = (ds.address() as net.AddressInfo).port; c.write(`227 (1,1,1,1,${p >> 8},${p & 255})\r\n`);
+        } else on(l, c, data);
+      }
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const f = await Ftps.open({ host: "127.0.0.1", port: (srv.address() as net.AddressInfo).port, password: "x", dial: plainFtp(), timeoutMs });
+  return { f, close: () => { f.close(); for (const s of socks) s.destroy(); srv.close(); for (const s of srvs) s.close(); } };
+}
+const settled = (p: Promise<unknown>, ms = 3000) => Promise.race([p.then(() => "做完了", (e) => String(e.message)), sleep(ms).then(() => "一直没返回")]);
+
+describe("文件服务：打印机中途没反应", () => {
+  it.each(["LIST", "RETR", "STOR"])("%s 到一半不动了：到时间就报错，不一直挂着", async (cmd) => {
+    const s = await oddFtp(async (l, c, data) => { if (l.startsWith(cmd)) { c.write("150 go\r\n"); (await data).write("Habc"); } });
+    try {
+      const { Readable } = await import("node:stream");
+      const p = cmd === "LIST" ? s.f.list("/") : cmd === "RETR" ? s.f.download("/x", path.join(tmpdir("d"), "x")) : s.f.upload("/x", Readable.from(Array.from({ length: 400 }, () => Buffer.alloc(65536))));
+      expect(await settled(p)).toContain("没有反应");
+    } finally { s.close(); }
+  });
+  it("传到一半控制通道断了：马上报错", async () => {
+    const s = await oddFtp(async (l, c, data) => { if (l.startsWith("RETR")) { c.write("150 go\r\n"); (await data).write("Habc"); setTimeout(() => c.destroy(), 50); } }, 60_000);
+    try { expect(await settled(s.f.download("/x", path.join(tmpdir("d"), "x")))).toContain("断开"); } finally { s.close(); }
+  });
+});
