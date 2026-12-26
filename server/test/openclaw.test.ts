@@ -80,3 +80,9 @@ describe.runIf(posix)("OpenClaw 适配器", () => {
     expect(await p2).toBe("回:ok");
   });
 });
+
+it.skipIf(process.platform === "win32")("输出很长、从管道里分块读：断在汉字中间也不出乱码", async () => {
+  const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "oc-")), "oc"), long = "神乐在家".repeat(30000);
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nprocess.stdout.write(Buffer.from(JSON.stringify({ status: "ok", result: { payloads: [{ text: "神乐在家".repeat(30000) }] } })));`, { mode: 0o755 });
+  expect((await new OpenClawBrain(bin).chat({ message: "x", sessionId: "s", agent: "main" })) === long).toBe(true);
+});

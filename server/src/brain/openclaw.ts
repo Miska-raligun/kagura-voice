@@ -72,6 +72,7 @@ function run(bin: string, args: string[], timeoutMs: number): Promise<{ code: nu
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stdout = "", stderr = "";
+    p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8");      // 不设的话一块一块转文字，汉字正好断在两块之间就成了乱码
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
     const t = setTimeout(() => { p.kill("SIGKILL"); reject(new Error(`openclaw 超时（${timeoutMs / 1000}s）`)); }, timeoutMs);
