@@ -10,7 +10,7 @@ import { distroOf, toHost, toWsl, wslEnv } from "./wsl.ts";
 export interface FileStat { path: string; add: number; del: number; binary: boolean }
 export interface GitResult { code: number; out: string; err: string }
 
-const SAFE = ["-c", "core.hooksPath=" + path.join(os.tmpdir(), "kagura-no-hooks"), "-c", "commit.gpgsign=false", "-c", "core.longpaths=true", "-c", "core.quotepath=false"];
+const SAFE = ["-c", "core.hooksPath=" + path.join(os.tmpdir(), "kagura-no-hooks"), "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.longpaths=true", "-c", "core.quotepath=false"];
 const TIMEOUT = 3 * 60_000;
 
 let bin = "";

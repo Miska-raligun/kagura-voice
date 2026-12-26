@@ -327,3 +327,13 @@ it("外部 agent 正干着活时发 /reset：做完之后下一句是新会话",
   k.ap.answer(a.id, "once"); await p;
   expect(JSON.parse((await say("你好")).text).n).toBe(1);
 });
+
+it.skipIf(process.platform === "win32")("看改动时不跑仓库配置里的 core.fsmonitor 命令（和钩子一样，外部 agent 改得到）", async () => {
+  const k = setup(), d = tmpdir("m"), mark = path.join(d, "ran"), sc = path.join(d, "fs.sh");
+  fs.writeFileSync(sc, `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
+  await k.works.create({ task: "write a.txt=two", agents: ["cc"], source: "admin" });
+  await k.works.wait(1);
+  sh(k.repo, "config", "core.fsmonitor", sc);
+  await k.works.measure(1, "cc");
+  expect(fs.existsSync(mark)).toBe(false);
+});
