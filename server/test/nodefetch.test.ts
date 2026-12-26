@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
 import { makeNodeFetch } from "../src/util/nodefetch.ts";
+import net from "node:net";
 
 const BIG = Buffer.alloc(8 * 1024 * 1024);
 for (let i = 0; i < BIG.length; i++) BIG[i] = i % 253;
@@ -71,4 +72,12 @@ describe("nodefetch", () => {
     ac.abort();
     await expect(slowRead(r)).rejects.toThrow();
   });
+});
+
+it("代理答应了隧道、之后一声不吭：超时信号管用", async () => {
+  const socks: net.Socket[] = [];
+  const p = http.createServer(); p.on("connect", (_q, s) => { socks.push(s as net.Socket); s.on("error", () => {}); s.write("HTTP/1.1 200 OK\r\n\r\n"); });
+  await new Promise<void>((r) => p.listen(0, "127.0.0.1", r));
+  await expect(makeNodeFetch(() => `http://127.0.0.1:${(p.address() as any).port}`)("https://github.com/x", { signal: AbortSignal.timeout(200) })).rejects.toThrow();
+  socks.forEach((s) => s.destroy()); p.close();
 });

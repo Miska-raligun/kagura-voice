@@ -24,6 +24,10 @@ function tunnel(proxy: URL, target: URL, signal?: AbortSignal): Promise<tls.TLSS
       if (res.statusCode !== 200) { socket.destroy(); reject(new Error(`代理拒绝连接：HTTP ${res.statusCode}`)); return; }
       const s = tls.connect({ socket, servername: target.hostname }, () => resolve(s));
       s.once("error", reject);
+      // signal 只管 CONNECT 那个请求，握手卡住（代理节点挂了）要自己收
+      const stop = () => { s.destroy(); reject(signal!.reason ?? new Error("已取消")); };
+      if (signal?.aborted) stop();
+      else { signal?.addEventListener("abort", stop, { once: true }); s.once("secureConnect", () => signal?.removeEventListener("abort", stop)); }
     });
     req.once("error", reject);
     req.end();
