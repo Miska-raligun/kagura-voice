@@ -275,3 +275,13 @@ describe("响度补偿", () => {
     expect(normalizeLoudness(silent)).toBe(silent);
   });
 });
+
+it.each([["JSON 报错", "application/json", '{"error":{"message":"quota exceeded"}}'], ["网页", "text/html", "<html></html>"], ["空的", "audio/wav", ""]])("OpenAI 兼容合成：200 但回的是%s，报错、不存缓存", async (_n, ct, body) => {
+  const s = http.createServer((q, r) => { q.resume(); r.setHeader("content-type", ct); r.end(body); });
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-"));
+  const h = new SpeechHub({ asrKey: "a", asrSecret: "a", ttsKey: "a", ttsSecret: "a" }, dir, { asr: "o", tts: "o", providers: [{ id: "o", kind: "openai", base_url: `http://127.0.0.1:${(s.address() as any).port}`, api_key: "k" }] } as any);
+  await expect(h.synthesize("你好呀")).rejects.toThrow();
+  expect(fs.readdirSync(dir, { recursive: true }).filter((f) => String(f).endsWith(".wav"))).toEqual([]);
+  s.close();
+});

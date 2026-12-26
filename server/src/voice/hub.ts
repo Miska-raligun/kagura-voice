@@ -125,7 +125,10 @@ async function synthOther(p: SpeechProvider, text: string, voice: string): Promi
       headers: { "Content-Type": "application/json", ...(p.api_key ? { Authorization: `Bearer ${p.api_key}` } : {}) },
       body: JSON.stringify({ model: p.model || "tts-1", voice: voice || p.voice || "alloy", input: text, response_format: "wav", ...(p.speed ? { speed: p.speed } : {}) }),
     }, 60_000, `${p.id} 合成`);
-    return toPcm16k(Buffer.from(await r.arrayBuffer()));
+    const buf = Buffer.from(await r.arrayBuffer());
+    // 有的兼容服务出错也回 200：不拦的话报错文字会被当成裸 PCM，存进缓存一直播噪音
+    if (!buf.length || /json|html/.test(r.headers.get("content-type") ?? "")) throw new Error(`${p.id} 合成返回的不是声音: ${buf.subarray(0, 200).toString()}`);
+    return toPcm16k(buf);
   }
   if (p.kind === "minimax") {
     const base = trimSlash(p.base_url || MINIMAX_BASE);
