@@ -78,3 +78,10 @@ it("编辑文件时外面要求重新加载（整理记忆做完了）：有没�
   content = "又整理过"; refresh(); await until(() => root.textContent).toContain("被改过");
   expect(box()).toBe("主人正在写的");
 });
+
+it("编辑文件：接口出错时显示原因", async () => {
+  serve({ "GET /agents/main/file": () => fail("磁盘坏了") });
+  const { FileEditor } = await load("../admin-ui/pages/agents.tsx");
+  const root = mount(FileEditor, { id: "main", path: "SOUL.md" });
+  await until(() => root.textContent).toContain("磁盘坏了");
+});

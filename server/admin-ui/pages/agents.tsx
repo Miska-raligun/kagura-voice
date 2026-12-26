@@ -139,7 +139,8 @@ export function FileEditor({ id, path, budget, budgets, onBudget, src, onSaved, 
   // base：打开时文件的版本，保存时带回去；这期间文件被改过（她记了新的、整理过）服务端就不覆盖（409）
   const [base, setBase] = useState("");
   const [stale, setStale] = useState(false);
-  useEffect(() => { setText(null); setStale(false); api(url).then((r) => { setText(r.content); setOrig(r.content); setBase(r.version ?? ""); }); }, [url, ver]);
+  const [err, setErr] = useState("");
+  useEffect(() => { setText(null); setStale(false); setErr(""); api(url).then((r) => { setText(r.content); setOrig(r.content); setBase(r.version ?? ""); }).catch((e) => setErr(String(e?.message ?? e))); }, [url, ver]);
   // 给外面用的「重新加载」（整理记忆做完、恢复默认）：有没保存的字就不动，文件真变了只提示。
   // 调用的人拿到的可能是好几次渲染之前的函数，所以现状放 ref
   const now = useRef({ dirty: false, base });
@@ -148,7 +149,7 @@ export function FileEditor({ id, path, budget, budgets, onBudget, src, onSaved, 
     if (!now.current.dirty) return setVer((v) => v + 1);
     void api(url).then((r) => { if ((r.version ?? "") !== now.current.base) setStale(true); }).catch(toastErr);
   };
-  if (text === null) return <div class="muted">加载中…</div>;
+  if (text === null) return err ? <Err msg={err} /> : <div class="muted">加载中…</div>;
   const n = chars(text.trim());
   return (
     <>
