@@ -274,3 +274,17 @@ it("两个扩展共用的模块加载时抛错：两个都报加载失败（以�
   const r = await new Extensions(g, { list: () => [], get: () => undefined } as any).reloadAll();
   expect(r.map((x) => x.error.includes("dep 坏了"))).toEqual([true, true]);
 });
+
+it("MCP：重新加载还没做完又来一次：以最后一次的配置为准", async () => {
+  const dir = tmpdir("mcp"), m = new McpManager(path.join(dir, "mcp.json"), { cwd: dir });
+  const cfg = (p: string) => ({ command: process.execPath, args: [FIXTURE], env: { ECHO_PREFIX: p } });
+  const save = (s: any) => m.writeConfigText(JSON.stringify({ mcpServers: s }));
+  try {
+    await save({ e: cfg("1"), z: cfg("1") });
+    const off = (m as any).disconnect.bind(m); let first = true;         // 第一个断得慢一点，让两次确实撞上
+    (m as any).disconnect = async (s: any) => { const slow = first; first = false; await off(s); if (slow) await new Promise((r) => setTimeout(r, 300)); };
+    await Promise.all([save({ e: cfg("2"), z: cfg("2") }), save({ e: cfg("3") })]);
+    expect(m.status().map((s) => s.name)).toEqual(["e"]);
+    expect(text(await m.tools()(scopeOf(true), { id: "main" } as any)[0].execute("1", { text: "x" }))).toBe("3x");
+  } finally { await m.closeAll(); }
+});

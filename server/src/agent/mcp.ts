@@ -245,6 +245,15 @@ export class McpManager {
 
   /** 按配置（重新）连：配置没变的保持连接，变了的重连，删掉的断开 */
   async reload() {
+    // 断旧的要等，一次没断完又来一次的话，前一次会接着把已经删掉的建回来：对配置这一段排队做；连接不用排
+    const run = this.reloading.then(() => this.applyConfig());
+    this.reloading = run.then(() => {}, () => {});
+    await Promise.all(await run);
+  }
+  private reloading: Promise<void> = Promise.resolve();
+
+  /** 按现在的配置断掉多余的、建好新的，返回正在连的 */
+  private async applyConfig(): Promise<Promise<void>[]> {
     this.configErrors = [];
     const want = new Map<string, { cfg: McpServerConfig; source: string }>();
     for (const [n, c] of this.extra) want.set(n, c);
@@ -262,7 +271,7 @@ export class McpManager {
       this.servers.set(name, s);
       if (s.state !== "disabled") jobs.push(this.connect(s));
     }
-    await Promise.all(jobs);
+    return jobs;
   }
 
   private connect(s: Server): Promise<void> {
