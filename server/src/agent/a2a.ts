@@ -345,14 +345,15 @@ export class A2A {
    * 要说的按消息来源转达（announce）。可信度、调用链照发起时的带上
    */
   async wake(caller: RunScope, text: string, o: { purpose?: string; call?: number } = {}) {
-    const r = await this.rt.run({
+    // 从发起那一轮的上下文里跳出来：不然算嵌套调用，会话正忙时等锁有上限、等不到就丢，还会跟着早已结束的那一轮一起被取消
+    const r = await outsideScope(() => this.rt.run({
       agentId: caller.agentId, sessionKey: caller.sessionKey, kind: caller.kind as any, channel: caller.channel,
       deviceId: caller.deviceId, spokenTo: caller.channel === "device" ? caller.deviceId : undefined, purpose: o.purpose ?? "event", origin: caller.origin,
       lineage: { hop: caller.hop, chain: [], trusted: caller.trusted },
       trace: caller.trace, a2aCall: o.call,       // 发起方收到结果这一轮还算这串调用里的一步
       text,
       keepIf: (t) => !SILENT_RE.test(t),
-    });
+    }));
     if (r.text && !SILENT_RE.test(r.text)) await this.announce(caller, r.text);
   }
 }

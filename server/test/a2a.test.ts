@@ -6,6 +6,7 @@ import { makeRuntime } from "./helpers.ts";
 import { A2A } from "../src/agent/a2a.ts";
 import { Skills, parseFrontMatter } from "../src/agent/skills.ts";
 import { Memories } from "../src/agent/tools/memory.ts";
+import { runScope } from "../src/agent/scope.ts";
 
 function setup(cfg = { enabled: true, maxHops: 3, perPairPerMin: 10 }) {
   const env = makeRuntime();
@@ -251,4 +252,20 @@ describe("a2a 会话", () => {
     expect(calls[1].parent).toBe(calls[0].id);
     expect(calls[0].parent).toBeNull();
   });
+});
+
+it("后台的事做完、发起的会话正忙：结果排队交回，不因为等得久就丢掉", async () => {
+  const { rt, fake, reg, root } = makeRuntime();
+  const a2a = new A2A(path.join(root, "wake.sqlite"), rt, reg, { enabled: true, maxHops: 3, perPairPerMin: 10 });
+  rt.lockWaitMs.a2a = 1;                                     // 嵌套调用等锁的上限：后台交回不该受它管
+  let back!: Promise<unknown>;
+  // 工具里起的后台活带着这一轮的上下文（AsyncLocalStorage），做完时这个会话正在跑这一轮
+  rt.addTools(() => [{ name: "bg", label: "bg", description: "bg", parameters: { type: "object", properties: {} }, execute: async () => {
+    back = a2a.wake(runScope()!, "BUILD_OK").then(() => "交回了", (e) => e.message);
+    return { content: [{ type: "text", text: "在跑了" }], details: {} };
+  } } as any]);
+  fake.queue.push({ tool_calls: [{ name: "bg" }], then: "好" } as any, "NO_REPLY");
+  await rt.run({ agentId: "main", sessionKey: "main:main", kind: "main", channel: "device", text: "编译", trusted: true });
+  expect(await back).toBe("交回了");
+  expect(fake.calls.at(-1).message).toContain("BUILD_OK");
 });
