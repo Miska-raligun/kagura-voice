@@ -108,15 +108,17 @@ async function readLines(r: Response, on: (o: any) => void) {
  * 订阅会话的实时过程（服务端 Runtime.watchLive）：不管这一轮是网页发的、飞书 / 设备来的、还是 heartbeat / 待办，
  * 打开会话就能看到思考、工具调用和结果、正在生成的回复；中途切走再回来也接得上。断了 2 秒后重连。
  */
-function useLive(base: string, onEnd: () => Promise<void>): LiveRun | null {
+function useLive(base: string, onEnd: () => Promise<void>): [LiveRun | null, boolean] {
   const [run, setRun] = useState<LiveRun | null>(null);
+  // 知不知道她现在忙不忙（刚打开页面、还没连上时不知道，排着的先别发）
+  const [known, setKnown] = useState(false);
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
   useEffect(() => {
     const ac = new AbortController();
     let cur: LiveRun | null = null;
     let raf = 0;
-    const flush = () => { raf = 0; setRun(cur ? { ...cur, messages: [...cur.messages], partial: { ...cur.partial }, tools: [...cur.tools] } : null); };
+    const flush = () => { raf = 0; setKnown(true); setRun(cur ? { ...cur, messages: [...cur.messages], partial: { ...cur.partial }, tools: [...cur.tools] } : null); };
     const later = () => { if (!raf) raf = requestAnimationFrame(flush); };
     // 这一轮落盘了：先把历史重新拉回来再收起实时那块，免得中间空一下
     const finish = (err?: string) => {
@@ -127,6 +129,7 @@ function useLive(base: string, onEnd: () => Promise<void>): LiveRun | null {
       endRef.current().finally(() => { if (!cur || cur === was) flush(); });
     };
     const handle = (e: any) => {
+      if (e.type === "idle") setKnown(true);
       if (e.type === "start") { cur = e.run; later(); }
       else if (e.type === "idle") { if (cur) finish(); }
       else if (e.type === "end") finish(e.error);
@@ -151,7 +154,7 @@ function useLive(base: string, onEnd: () => Promise<void>): LiveRun | null {
     })();
     return () => { ac.abort(); if (raf) cancelAnimationFrame(raf); };
   }, [base]);
-  return run;
+  return [run, known];
 }
 
 /** 删除会话；正在回复的问一句，停掉再删。返回 false = 主人不删了 */
@@ -164,12 +167,16 @@ async function removeSession(agent: string, skey: string, base: string): Promise
   throw new Error("它还没停下来，过一会儿再删");
 }
 
+interface Queued { id: number; text: string; images: Img[]; files: Att[] }
+/** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
+const queues = new Map<string, Queued[]>();
+
 function Conversation({ agent, skey, onChange }: { agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const isExternal = !!agents?.find((a) => a.id === agent)?.external;
-  const run = useLive(base, async () => { await reload(); setPending(null); onChange(); });
+  const [run, known] = useLive(base, async () => { await reload(); setPending(null); onChange(); });
   // 刚发出去、这一轮还没开始（排队 / 整理上下文）时先把自己说的话摆上
   const [pending, setPending] = useState<any>(null);
   const [sending, setSending] = useState(false);
@@ -216,15 +223,21 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
 
   // 排队：她还在回复（网页发的、飞书 / 设备来的都算）时发的消息先排在页面上，这一轮结束后按顺序发出；排着的能撤回。
   // 排在页面上而不是直接丢给服务端排队，是为了能撤回、能看见
-  const [queue, setQueue] = useState<{ id: number; text: string; images: Img[]; files: Att[] }[]>([]);
+  const qkey = `${agent}|${skey}`;
+  const [queue, setQ] = useState<Queued[]>(() => queues.get(qkey) ?? []);
+  const setQueue = (f: Queued[] | ((q: Queued[]) => Queued[])) => {
+    const next = typeof f === "function" ? f(queues.get(qkey) ?? []) : f;
+    if (next.length) queues.set(qkey, next); else queues.delete(qkey);
+    setQ(next);
+  };
   const busyNow = sending || !!run;
-  useEffect(() => { setQueue([]); }, [skey]);
+  useEffect(() => { setQ(queues.get(qkey) ?? []); }, [qkey]);
   useEffect(() => {
-    if (busyNow || !queue.length) return;
+    if (busyNow || !known || !queue.length) return;
     const [next, ...rest] = queue;
     setQueue(rest);
     send(next.text, next.images, next.files);
-  }, [busyNow, queue]);
+  }, [busyNow, known, queue]);
   const enqueue = (text: string, images: Img[], files: Att[], front = false) => {
     const item = { id: Date.now() + Math.random(), text, images, files };
     if (!busyNow && !queue.length) send(text, images, files);

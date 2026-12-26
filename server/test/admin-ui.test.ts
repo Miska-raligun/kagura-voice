@@ -124,3 +124,18 @@ describe("勾选框：服务端没存成", () => {
   it("谁可以找谁", () => run("a2a", "A2A", { "GET /agents": () => [{ id: "a", name: "甲" }, { id: "b", name: "乙" }], "GET /a2a/conversations": () => [], "GET /a2a": () => ({ matrix: [{ from: "a", allow: [] }], settings: {} }), "PUT /a2a/allow": () => fail("存不了") }, boxIn("乙")));
   it("白名单里的「主人」", () => run("channels", "Channels", { "GET /agents": () => [], "GET /channels": () => ({ accounts: [], bindings: [], pairings: [], allowed: [{ account: "fs", user: "ou_1", name: "小明", owner: false }] }), "PUT /channels/fs/allowed": () => fail("存不了") }, boxIn("小明"), {}));
 });
+
+it("网页聊天：她在回复时排了一条，切到别的页面再回来：还排着", async () => {
+  const live = `GET /agents/main/sessions/${encodeURIComponent("main:webchat:h7")}/live`;
+  Object.assign(globalThis, { requestAnimationFrame: (f: any) => setTimeout(f, 5), cancelAnimationFrame: clearTimeout });
+  const calls = serve({ ...chatRoutes("main:webchat:h7"), [live]: () => ndjson({ type: "start", run: { purpose: "chat", channel: "webchat", since: 0, messages: [], partial: { thinking: "", text: "" }, tools: [] } }) });
+  const root = mount(Sessions, { arg: "main|main:webchat:h7" });
+  await until(() => all(root, "button", "停止").length).toBe(1);
+  type(all(root, "textarea")[0], "顺便查下天气"); await until(() => all(root, "button", "排队发送")[0]?.disabled).toBe(false);
+  all(root, "button", "排队发送")[0].click(); await until(() => root.textContent).toContain("排队中");
+  render(null, root); await sleep(20);
+  const again = mount(Sessions, { arg: "main|main:webchat:h7" });
+  await until(() => again.textContent).toContain("顺便查下天气");
+  await until(() => again.textContent).toContain("排队中");
+  expect(calls.filter((c) => c.method === "POST" && c.path === "/chat")).toEqual([]);
+});
