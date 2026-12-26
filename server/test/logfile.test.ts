@@ -58,3 +58,15 @@ describe("死因留痕", () => {
     expect(run(d, probe).stdout).toContain("上次=正常");
   });
 });
+
+it("运行中 logs 目录没了、滚动时重开失败：日志不写进后来打开的别的文件，之后接着记", () => {
+  const d = tmpdir("log");
+  const r = run(d, `const fs = await import("node:fs"); initLogFile(dir, { maxBytes: 200 });
+    fs.rmSync(dir + "/logs", { recursive: true }); fs.writeFileSync(dir + "/logs", "占着");
+    console.log("x".repeat(300));
+    const fd = fs.openSync(dir + "/other.db", "w"); console.log("别写到那里去"); fs.closeSync(fd);
+    fs.rmSync(dir + "/logs"); console.log("好了之后");`);
+  expect(r.status, r.all).toBe(0);
+  expect(fs.readFileSync(path.join(d, "other.db"), "utf8")).toBe("");
+  expect(log(d)).toContain("好了之后");
+});

@@ -8,6 +8,7 @@ import v8 from "node:v8";
 // 同步写（fs.writeSync）：以前用写入流，进程被强行结束 / 原生崩溃时缓冲里排着的最后几行来不及落盘，日志就停在「出事之前好一阵」，
 // 看起来像「什么都没记」。日志量不大，同步写的代价可以忽略
 let fd: number | null = null;
+let closed = false;
 let logPath = "";
 let logDir = "";
 let written = 0;
@@ -48,16 +49,19 @@ export function initLogFile(dataDir: string, opts: { maxBytes?: number; keep?: n
   } catch { return; }
 
   const line = (tag: string, args: unknown[]) => {
-    if (fd === null) return;
+    if (closed) return;
     const t = new Date();
     const ts = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")} `
       + `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}:${String(t.getSeconds()).padStart(2, "0")}`;
     try {
+      // 上次滚动后没打开成：再试一次
+      if (fd === null) { fs.mkdirSync(logDir, { recursive: true }); fd = fs.openSync(logPath, "a"); written = fs.fstatSync(fd).size; }
       const buf = Buffer.from(`${ts}${tag} ${util.format(...(args as any[]))}\n`);
       fs.writeSync(fd, buf);
       written += buf.length;
       // 运行中也滚动（以前只在启动时滚，常年不重启的话一个文件越长越大）
-      if (written > maxBytes) { fs.closeSync(fd); rotate(logDir, logPath); fd = fs.openSync(logPath, "a"); written = 0; }
+      // 关掉就先置空：重开失败时那个编号会被后来打开的文件（数据库……）用上，接着写就写坏了它
+      if (written > maxBytes) { const old = fd; fd = null; fs.closeSync(old); rotate(logDir, logPath); fd = fs.openSync(logPath, "a"); written = 0; }
     } catch { /* 忽略 */ }
   };
 
@@ -68,7 +72,7 @@ export function initLogFile(dataDir: string, opts: { maxBytes?: number; keep?: n
   console.warn = (...a: any[]) => { orig.warn(...a); line(" WARN", a); };
   console.error = (...a: any[]) => { orig.error(...a); line(" ERROR", a); };
   console.debug = (...a: any[]) => { orig.debug(...a); line(" DEBUG", a); };
-  process.on("exit", () => { try { if (fd !== null) fs.closeSync(fd); } catch { /* 已关 */ } fd = null; });
+  process.on("exit", () => { try { if (fd !== null) fs.closeSync(fd); } catch { /* 已关 */ } fd = null; closed = true; });
 }
 
 /**
