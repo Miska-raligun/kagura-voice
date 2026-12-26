@@ -131,3 +131,10 @@ describe("设备文件上传", () => {
     expect((await up()).status).toBe(200);
   });
 });
+
+it("临时照片：放了一小时以上的清掉（/chat-vision 传来的不登记，以前永远不删）；刚拍的留着", () => {
+  const at = (n: string, h: number) => { const p = path.join(ctx.dirs.visionTmp, n); fs.writeFileSync(p, "x"); fs.utimesSync(p, Date.now() / 1000 - h * 3600, Date.now() / 1000 - h * 3600); return p; };
+  const old = at("oc_vision_a.jpg", 2), fresh = at("oc_vision_b.jpg", 0), other = at("user_presence.txt", 9);
+  ctx.cleanupPhotoResults();
+  expect([old, fresh, other].map((p) => fs.existsSync(p))).toEqual([false, true, true]);
+});

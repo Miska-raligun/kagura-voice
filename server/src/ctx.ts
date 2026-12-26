@@ -213,6 +213,14 @@ export class Ctx {
         if (v.image_path) { try { fs.unlinkSync(v.image_path); } catch { /* 已删 */ } }
       }
     }
+    // /chat-vision 传来的、重启前拍的不在上面的表里：按时间清
+    try {
+      for (const f of fs.readdirSync(this.dirs.visionTmp)) {
+        if (!/^oc_vision_\w+\.jpg$/.test(f)) continue;
+        const p = path.join(this.dirs.visionTmp, f);
+        if (t - fs.statSync(p).mtimeMs / 1000 > 3600) fs.unlinkSync(p);
+      }
+    } catch { /* 目录没了 / 正被删 */ }
   }
 
   /** 登记一条 pending 记录并通过 MQTT 下发拍照命令，返回 request_id。调用方需先确认 MQTT 可用 */
