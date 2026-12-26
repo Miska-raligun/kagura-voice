@@ -158,7 +158,7 @@ export class Runtime {
     return [...this.running.entries()].map(([key, r]) => {
       const [agent, session] = [key.slice(0, key.indexOf("|")), key.slice(key.indexOf("|") + 1)];
       const w = this.waitsFor.get(key);
-      return { key, agent, session, purpose: r.purpose, channel: r.channel, stage: r.stage, tool: r.tool, secs: Math.round((t - r.since) / 1000),
+      return { key, agent, session, purpose: r.purpose, channel: r.channel, stage: r.stage, tool: r.tool, since: r.since, secs: Math.round((t - r.since) / 1000),
         queued: this.sessions.queued.get(key) ?? 0, waiting_for: w ? w.slice(w.indexOf("|") + 1) : "", cancelling: r.cancelled };
     }).sort((a, b) => b.secs - a.secs);
   }

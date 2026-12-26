@@ -80,6 +80,8 @@ export class Watchdog {
         st.strikes++;
         console.log(`[watchdog] 👀 ${r.key} 跑了 ${Math.round(r.secs / 60)} 分钟，像在兜圈子（${st.strikes}/${STRIKES}）：${verdict.why}`);
         if (st.strikes < STRIKES) continue;
+        // 判断要几秒，这期间可能已经换了一轮：别把新的一轮停了
+        if (this.rt.activeRuns().find((x) => x.key === r.key)?.since !== r.since) continue;
         if (this.rt.haltRun(r.key, `${WATCHDOG_TAG}（${verdict.why}）`)) {
           halted.push(r.key);
           health.record({ kind: "watchdog", ok: true, agent: r.agent, session: r.session, purpose: r.purpose, ms: r.secs * 1000, detail: { why: verdict.why } });

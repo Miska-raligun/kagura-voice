@@ -222,3 +222,15 @@ describe("近况编号", () => {
     expect(plain).not.toContain("read_ref");
   });
 });
+
+it("监工判断要几秒：这期间那一轮结束、同一会话换了新的一轮，不叫停新的", async () => {
+  const mk = (n: number, mins: number) => ({ key: "main|main:main", agent: "main", session: "main:main", purpose: "chat", channel: "device", stage: "", tool: "", since: Date.now() - mins * 60_000, secs: mins * 60, queued: 0, waiting_for: "", cancelling: false, n });
+  let cur = mk(1, 10), asked = 0;
+  const halted: number[] = [];
+  const rt: any = { activeRuns: () => [cur], agents: { get: () => ({}) }, liveOf: () => ({ messages: [{ role: "assistant", content: [{ type: "text", text: "x" }] }] }), haltRun: () => { halted.push(cur.n); return true; } };
+  const models: any = { resolve: () => ({}), cheapRef: () => "", quick: async () => { if (++asked === 2) cur = mk(2, 0); return { content: [{ type: "text", text: "兜圈子：重复" }] }; } };
+  const w = new Watchdog(rt, models, () => true, { afterMs: 1000, everyMs: 0 });
+  await w.tick(); await w.tick();
+  expect(asked).toBe(2);
+  expect(halted).toEqual([]);
+});
