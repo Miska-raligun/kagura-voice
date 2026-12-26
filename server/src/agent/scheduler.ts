@@ -152,6 +152,7 @@ export class Scheduler {
     // 间隔任务锚定在创建时刻：每次都按固定的格点触发，不会因为运行耗时越漂越晚
     if (j.schedule.kind === "every" && !j.schedule.anchor) j.schedule.anchor = t;
     j.next_run = j.enabled ? computeNext(j.schedule, t) : null;
+    if (j.enabled && j.schedule.kind === "at" && j.next_run === null) throw new Error("这个时间已经过去了");
     this.save(j);
     return j;
   }

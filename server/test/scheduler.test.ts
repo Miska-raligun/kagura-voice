@@ -225,3 +225,10 @@ it("失败待重试时关机，半天后开机：同样按错过处理，排到�
   expect(await s2.tick(t + 1)).toEqual([]);
   expect(s2.get(j.id)!.next_run).toBeGreaterThan(t);
 });
+
+it("一次性任务的时间已经过了：当场报错，不建一条永远不会响的", () => {
+  const env = makeRuntime();
+  const s = new Scheduler(path.join(env.root, "system.sqlite"), env.rt, env.reg, { deliver: async () => "", busy: () => false });
+  expect(() => s.add({ agent: "main", name: "x", schedule: { kind: "at", at: Date.now() / 1000 - 600 }, message: "x" })).toThrow(/已经过去/);
+  expect(s.list()).toEqual([]);
+});
