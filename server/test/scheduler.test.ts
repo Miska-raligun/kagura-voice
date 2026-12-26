@@ -7,6 +7,7 @@ import { parseCron, nextCron, inActiveHours, parseDuration } from "../src/agent/
 import { Scheduler, computeNext, MISS_WINDOW } from "../src/agent/scheduler.ts";
 import { cronTools, parseAt } from "../src/agent/tools/cron.ts";
 import { importOpenClaw, convertSchedule } from "../src/agent/import-openclaw.ts";
+import { AgentRegistry } from "../src/agent/registry.ts";
 
 const TZ = "Asia/Shanghai";
 const sh = (s: string) => Date.parse(s + "+08:00");          // 上海墙上时间 → 毫秒
@@ -194,4 +195,22 @@ describe("从 OpenClaw 导入", () => {
     expect(importOpenClaw(oc, reg, sched).jobs.skipped.filter((s) => s.reason === "已导入过").length).toBe(2);
     expect(convertSchedule({ kind: "at", at: "2026-10-24T08:00:00+08:00" })).toEqual({ kind: "at", at: sh("2026-10-24T08:00") / 1000 });
   });
+});
+
+it("agent.json 坏了重启：任务留着、先不跑；修好再重启照旧。真删掉的 agent 才清任务", async () => {
+  const env = makeRuntime();
+  const db = path.join(env.root, "system.sqlite"), host = { deliver: async () => "", busy: () => false };
+  const s = new Scheduler(db, env.rt, env.reg, host);
+  const j = s.add({ agent: "mio", name: "早报", schedule: { kind: "cron", expr: "0 8 * * *" }, message: "早报" });
+  const f = path.join(env.root, "agents/mio/agent.json"), good = fs.readFileSync(f, "utf8");
+  fs.writeFileSync(f, good.slice(0, 40));
+  const reg2 = new AgentRegistry(path.join(env.root, "agents"));
+  reg2.load(null);
+  const s2 = new Scheduler(db, env.rt, reg2, host);
+  s2.syncHeartbeats();
+  expect(s2.get(j.id)).toBeTruthy();
+  expect(await s2.tick(j.next_run! + 1)).toEqual([]);
+  fs.rmSync(path.dirname(f), { recursive: true });
+  s2.syncHeartbeats();
+  expect(s2.get(j.id)).toBeUndefined();
 });

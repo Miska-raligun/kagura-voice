@@ -164,6 +164,9 @@ export class AgentRegistry {
     console.log(`[agent] 已加载 ${this.agents.size} 个: ${this.list().map((a) => `${a.id}(${a.name})`).join(", ")}`);
   }
 
+  /** 盘上有这个 agent（可能因为 agent.json 坏了没加载成）：和「删掉了」是两回事 */
+  onDisk(id: string) { return AGENT_ID_RE.test(id) && fs.existsSync(path.join(this.root, id, "agent.json")); }
+
   private listDirs() {
     return fs.readdirSync(this.root, { withFileTypes: true })
       .filter((d) => d.isDirectory() && AGENT_ID_RE.test(d.name) && fs.existsSync(path.join(this.root, d.name, "agent.json")))

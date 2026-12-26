@@ -215,8 +215,11 @@ export class Scheduler {
         catch (e: any) { console.log(`[scheduler] ⚠️  ${a.id} heartbeat 配置无效: ${e.message}`); }
       }
     }
-    // agent 被删掉了：它的任务一并清掉
-    for (const j of this.list()) if (!this.agents.get(j.agent)) this.remove(j.id);
+    // agent 被删掉了：它的任务一并清掉。只是 agent.json 一时读不出来（写到一半断电、手改漏了逗号）的留着，修好还能用
+    for (const j of this.list()) if (!this.agents.get(j.agent)) {
+      if (!this.agents.onDisk(j.agent)) this.remove(j.id);
+      else console.log(`[scheduler] ⚠️  ${j.agent} 没加载成，它的任务「${j.name}」先停着`);
+    }
   }
 
   // ── 运行 ──
@@ -243,7 +246,7 @@ export class Scheduler {
   async tick(t = nowS()): Promise<string[]> {
     const started: string[] = [];
     for (const j of this.list()) {
-      if (!j.enabled || this.running.has(j.id)) continue;
+      if (!j.enabled || this.running.has(j.id) || !this.agents.get(j.agent)) continue;
       const due = j.retry_at !== null ? j.retry_at <= t : j.next_run !== null && j.next_run <= t;
       if (!due) continue;
       started.push(j.id);
