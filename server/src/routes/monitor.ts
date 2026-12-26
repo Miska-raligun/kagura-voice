@@ -13,9 +13,17 @@ import MONITOR_HTML from "../../../web/monitor.html";
 
 const unauthorized = () => json({ error: "invalid or missing X-Api-Token" }, 401);
 
+/** 别的网站的网页发来的（设成「全部设备受信」时也不能算主人） */
+const foreignSite = (req: Req) => {
+  if (req.header("Sec-Fetch-Site") === "cross-site") return true;
+  const o = req.header("Origin");
+  if (!o) return false;
+  try { return new URL(o).host !== req.header("Host"); } catch { return true; }
+};
+
 export function registerMonitor(r: Router, ctx: Ctx) {
   /** 提示词是请求里带来的：本机、带对了口令（先过 tokenOk）、配对过的手机、受信设备发的才算主人的，能动高风险工具 */
-  const fromOwner = (req: Req, dev: string) => isLocal(req) || !!ctx.cfg.apiToken || !!ctx.clients?.fromReq(req) || ctx.deviceTrusted(req, dev);
+  const fromOwner = (req: Req, dev: string) => isLocal(req) || !!ctx.cfg.apiToken || !!ctx.clients?.fromReq(req) || (!foreignSite(req) && ctx.deviceTrusted(req, dev));
   /** 页面本身不校验 token，数据接口才校验（否则没地方填 token） */
   r.get("/monitor", () => bytes(Buffer.from(MONITOR_HTML, "utf8"), "text/html; charset=utf-8"));
 
@@ -134,7 +142,8 @@ export function registerMonitor(r: Router, ctx: Ctx) {
     if (!ctx.tokenOk(req)) return unauthorized();
     const data = req.json() ?? {};
     try {
-      return json(ctx.schedules.add(data.time ?? "", validateDeviceId(data.device_id ?? "cores3"), data.prompt ?? ""), 201);
+      const dev = validateDeviceId(data.device_id ?? "cores3");
+      return json(ctx.schedules.add(data.time ?? "", dev, data.prompt ?? "", true, undefined, fromOwner(req, dev)), 201);
     } catch (e: any) {
       return json({ error: e.message }, 400);
     }
@@ -148,7 +157,7 @@ export function registerMonitor(r: Router, ctx: Ctx) {
     const fields: Record<string, any> = {};
     for (const k of ["time", "prompt", "enabled", "device_id"]) if (k in data) fields[k] = data[k];
     try {
-      const item = ctx.schedules.update(sid, fields);
+      const item = ctx.schedules.update(sid, fields, fromOwner(req, ctx.schedules.get(sid)?.device_id ?? ""));
       return item ? json(item) : json({ error: "unknown schedule id" }, 404);
     } catch (e: any) {
       return json({ error: e.message }, 400);

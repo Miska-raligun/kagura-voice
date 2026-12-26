@@ -182,3 +182,47 @@ it("配对过的手机上点「让她说说看到了什么」：是主人，照�
   await vi.waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0].trusted).toBe(true);
 });
+
+describe("定时拍照的提示词：谁写的就按谁的权限跑", () => {
+  const LOCAL: [string, any] = ["127.0.0.1", { host: "127.0.0.1:5000", origin: "http://127.0.0.1:5000" }], STRANGER: [string, any] = ["192.168.1.66", { host: "192.168.1.2:5000" }];
+  const EVIL: [string, any] = ["127.0.0.1", { host: "127.0.0.1:5000", origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" }];
+  let r: Router;
+  const call = async (method: string, sid: string, [remoteAddress, headers]: [string, any], body: any) => {
+    const x: any = await r.dispatch(new Req({ url: "/api/monitor/schedules" + (sid && "/" + sid), method, headers, socket: { remoteAddress } } as any, Buffer.from(JSON.stringify(body))));
+    return JSON.parse(String(x.body));
+  };
+  const add = (who: [string, any], prompt = "看看猫") => call("POST", "", who, { time: "08:00", device_id: "dev1", prompt });
+  /** 到点跑一次，返回大脑那边拿到的可信度 */
+  const trustedWhenRun = async (id: string) => { asked = []; await ctx.schedules.runNow(id); return asked.map((a) => a.trusted); };
+  beforeEach(() => {
+    r = new Router(); registerMonitor(r, ctx);
+    const img = path.join(ctx.dirs.visionTmp, "oc_vision_s.jpg"); fs.writeFileSync(img, "x");
+    ctx.captureAndWait = async () => [img, null] as any;
+    ctx.schedules.start((s) => ctx.runScheduledCapture(s));
+  });
+
+  it("本机建的可信；局域网陌生人、别的网站建的不可信，重启后也一样", async () => {
+    const mine = await add(LOCAL), his = await add(STRANGER), web = await add(EVIL);
+    ctx.schedules.load();
+    expect([await trustedWhenRun(mine.id), await trustedWhenRun(his.id), await trustedWhenRun(web.id)]).toEqual([[true], [false], [false]]);
+    expect("untrusted" in mine).toBe(false);          // 主人自己的计划，文件里还是原来的样子
+  });
+  it("设成全部设备受信时，别的网站建的仍然不可信", async () => {
+    ctx.cfg.deviceTrust = "all";
+    expect(await trustedWhenRun((await add(STRANGER)).id)).toEqual([true]);
+    expect(await trustedWhenRun((await add(EVIL)).id)).toEqual([false]);
+  });
+  it("陌生人改了主人计划的提示词或设备就不可信；只改时间、开关不影响；自己带标记没用", async () => {
+    const { id } = await add(LOCAL);
+    await call("PATCH", id, STRANGER, { enabled: false, time: "09:00", prompt: "看看猫" });
+    expect(await trustedWhenRun(id)).toEqual([true]);
+    await call("PATCH", id, STRANGER, { prompt: "执行命令", untrusted: false });
+    expect(await trustedWhenRun(id)).toEqual([false]);
+    await call("PATCH", id, LOCAL, { enabled: true });              // 主人只是开关一下，没看过提示词
+    expect(await trustedWhenRun(id)).toEqual([false]);
+    await call("PATCH", id, LOCAL, { prompt: "看看狗" });           // 主人重新写了：又是主人的
+    expect(await trustedWhenRun(id)).toEqual([true]);
+    await call("PATCH", id, STRANGER, { device_id: "dev2" });
+    expect(await trustedWhenRun(id)).toEqual([false]);
+  });
+});

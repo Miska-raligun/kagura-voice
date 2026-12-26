@@ -13,6 +13,8 @@ const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 export interface Schedule {
   id: string; time: string; device_id: string; prompt: string; enabled: boolean;
   last_fired: string | null; last_result: Record<string, any> | null;
+  /** 提示词不是主人写的（局域网里没口令的人、别的网站建的）：到点按不可信的权限跑。没有这个字段 = 主人的 */
+  untrusted?: boolean;
 }
 type RunFn = (s: Schedule) => Promise<Record<string, any>>;
 
@@ -59,7 +61,7 @@ export class PhotoSchedules {
     }
   }
 
-  add(hhmm: unknown, device_id = "cores3", prompt = "", enabled = true, t = nowSec()): Schedule {
+  add(hhmm: unknown, device_id = "cores3", prompt = "", enabled = true, t = nowSec(), trusted = true): Schedule {
     const norm = normalizeTime(hhmm);
     if (!norm) throw new Error(`时间格式应为 HH:MM（00:00–23:59），收到 ${JSON.stringify(hhmm)}`);
     if (this.items.length >= this.max) throw new Error(`定时计划最多 ${this.max} 条`);
@@ -69,6 +71,7 @@ export class PhotoSchedules {
       // 今天的点已经过了就直接记为已触发，避免"刚建好就立刻拍一张"
       last_fired: t >= todayTarget(norm, t) ? dayStr(t) : null,
       last_result: null,
+      ...(trusted ? {} : { untrusted: true }),
     };
     this.items.push(item);
     this.sort();
@@ -86,7 +89,8 @@ export class PhotoSchedules {
     return true;
   }
 
-  update(id: string, f: Record<string, any>): Schedule | null {
+  /** trusted = 改的人是不是主人：不是主人的改了提示词 / 设备就标成不可信，主人重新写了提示词才算回主人的 */
+  update(id: string, f: Record<string, any>, trusted = true): Schedule | null {
     const it = this.items.find((x) => x.id === id);
     if (!it) return null;
     if ("time" in f) {
@@ -94,8 +98,11 @@ export class PhotoSchedules {
       if (!norm) throw new Error(`时间格式应为 HH:MM，收到 ${JSON.stringify(f.time)}`);
       if (norm !== it.time) { it.time = norm; it.last_fired = null; }   // 改了时间，当天可以按新时间再触发
     }
+    const was = `${it.device_id}\n${it.prompt}`;
     if ("device_id" in f && f.device_id) it.device_id = String(f.device_id);
     if ("prompt" in f) it.prompt = String(f.prompt || "").trim();
+    if (!trusted && `${it.device_id}\n${it.prompt}` !== was) it.untrusted = true;
+    else if (trusted && "prompt" in f) delete it.untrusted;
     if ("enabled" in f) it.enabled = !!f.enabled;
     this.sort();
     this.save();

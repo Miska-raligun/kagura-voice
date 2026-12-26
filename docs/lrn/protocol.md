@@ -57,6 +57,8 @@
   `_send_push` 播报。发给 agent 的 prompt 必须带 `_SCHEDULE_SPEAK_HINT` 拦住
   cores3-speak，否则服务端和 agent 各播一遍。当天去重靠 `last_fired`；
   `MISS_WINDOW=900` 保证服务端晚启动时不补拍白天错过的计划。
+  提示词是建计划的人写的，没设口令时局域网里谁都能建，所以可信度跟着计划存（`photo_schedules.json` 的 `untrusted: true`，没有 = 主人的，2026-12-26）：
+  不是主人建的、或者改过提示词 / 设备的，到点传 `trusted: false`；主人重新写了提示词才去掉。谁算主人只看 `monitor.ts` 的 `fromOwner`，新加带提示词的接口也用它。
 - **边生成边播（M9，新服务端 + 内置 agent 才有，LRN 2026-10-23）**：设备请求带 `X-Stream: 1`
   （`chat._want_stream`，只在内存流式播放可用时带；`cfg.STREAM_REPLY=False` 关掉）→ 服务端
   `server/src/speech/stream-reply.ts` 边收模型逐字输出边切句、每句合成、立刻写进响应：一个 WAV 头

@@ -510,6 +510,7 @@ function renderSchedules(list) {
         "</span>" +
       "</div>" +
       '<p class="prompt">' + esc(s.prompt || "（不限定，让它自己发挥）") + "</p>" +
+      (s.untrusted ? '<p class="prompt">⚠️ 不是主人本人建的（没口令、也不是本机）：她只看图说话，用不了记忆和工具。在服务端本机的监控页点「改」重新保存一次提示词就认</p>' : "") +
       '<div class="last">' + fmtLast(s.last_result) + "</div>";
     el.querySelector('[data-act="toggle"]').onclick = () =>
       patchSchedule(s.id, { enabled: !s.enabled });

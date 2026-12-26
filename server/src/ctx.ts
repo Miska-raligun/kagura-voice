@@ -335,7 +335,7 @@ export class Ctx {
         snapshot: this.saveSnapshot(null, { ts: started, device_id: dev, time: label, prompt, reply: "", error: err }),
       };
     }
-    return this.describeAndSpeak(img!, dev, prompt, true, label, started);
+    return this.describeAndSpeak(img!, dev, prompt, !s.untrusted, label, started);
   }
 
   /** 包住一次设备对话：期间 activeChats 计数 +1 */
