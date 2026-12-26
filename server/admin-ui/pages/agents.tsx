@@ -1,5 +1,5 @@
 // Agents：新建/复制/删除；基本信息、人设文件（带字数预算）、工具与技能白名单、heartbeat、通信权限
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, chars, enc, go } from "../api.ts";
 import { Btn, Card, Empty, Err, Field, Input, Select, Split, Tabs, TextArea, Toggle, confirmDo, toast, toastErr, useLoad } from "../ui.tsx";
 import { ExternalTab, NewExternal } from "./external.tsx";
@@ -140,6 +140,14 @@ export function FileEditor({ id, path, budget, budgets, onBudget, src, onSaved, 
   const [base, setBase] = useState("");
   const [stale, setStale] = useState(false);
   useEffect(() => { setText(null); setStale(false); api(url).then((r) => { setText(r.content); setOrig(r.content); setBase(r.version ?? ""); }); }, [url, ver]);
+  // 给外面用的「重新加载」（整理记忆做完、恢复默认）：有没保存的字就不动，文件真变了只提示。
+  // 调用的人拿到的可能是好几次渲染之前的函数，所以现状放 ref
+  const now = useRef({ dirty: false, base });
+  now.current = { dirty: text !== null && text !== orig, base };
+  const refresh = () => {
+    if (!now.current.dirty) return setVer((v) => v + 1);
+    void api(url).then((r) => { if ((r.version ?? "") !== now.current.base) setStale(true); }).catch(toastErr);
+  };
   if (text === null) return <div class="muted">加载中…</div>;
   const n = chars(text.trim());
   return (
@@ -153,7 +161,7 @@ export function FileEditor({ id, path, budget, budgets, onBudget, src, onSaved, 
           if (!v || !(nb > 0)) return;
           try { await api("/config", { method: "PUT", body: { prompt_budgets: { ...budgets, [path]: nb } } }); toast(`注入上限改成 ${nb}，下一轮对话生效`); onBudget?.(); } catch (e) { toastErr(e); }
         }}>改上限</Btn>}
-        {actions?.(() => setVer(ver + 1))}
+        {actions?.(refresh)}
         <Btn small kind="ghost" title="以前的版本，可以看改动、恢复" onClick={() => go("history", src ? `global|shared_persona/${path}` : `agent-${id}|${path}`)}>历史</Btn>
         <span class="grow" />
         {stale ? <span class="over">文件在你打开后被改过，没保存</span> : text !== orig && <span class="muted">未保存</span>}

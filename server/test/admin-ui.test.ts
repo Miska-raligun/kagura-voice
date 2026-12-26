@@ -62,3 +62,19 @@ it("网页聊天：服务端没收下（请求体过大 / 断网），写的字�
   await sleep(50);
   await until(() => all(root, "textarea")[0].value).toBe("写了半天的一段话");
 });
+
+it("编辑文件时外面要求重新加载（整理记忆做完了）：有没保存的字就不冲掉，提示文件变了；没动过的照常刷新", async () => {
+  let content = "旧的", refresh!: () => void;
+  serve({ "GET /agents/main/file": () => ({ content, version: content }) });
+  const { FileEditor } = await load("../admin-ui/pages/agents.tsx");
+  const root = mount(FileEditor, { id: "main", path: "MEMORY.md", actions: (r: any) => { refresh ??= r; return null; } });
+  const box = () => all(root, "textarea")[0]?.value;
+  await until(box).toBe("旧的");
+  content = "整理过的"; refresh(); await until(box).toBe("整理过的");
+  type(all(root, "textarea")[0], "主人正在写的"); await until(() => root.textContent).toContain("未保存");
+  refresh(); await sleep(50);
+  expect(box()).toBe("主人正在写的");
+  expect(root.textContent).not.toContain("被改过");                 // 内容没变就不吓人
+  content = "又整理过"; refresh(); await until(() => root.textContent).toContain("被改过");
+  expect(box()).toBe("主人正在写的");
+});
