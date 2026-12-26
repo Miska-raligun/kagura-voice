@@ -489,7 +489,7 @@ export class Runtime {
     }
 
     const content: any[] = [];
-    if (!req.noTurnContext) content.push({ type: "text", text: turnContext(req.localTime, this.presence()) });
+    if (!req.noTurnContext) content.push({ type: "text", text: turnContext(req.localTime, scope.trusted ? this.presence() : "") });
     if (req.images?.length) {
       if (model.input.includes("image")) content.push(...req.images);
       else content.push({ type: "text", text: "[用户发来了图片，但当前模型不支持看图，请如实告诉用户]" });
