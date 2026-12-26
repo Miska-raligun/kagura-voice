@@ -1,7 +1,7 @@
 // 渠道：添加飞书 / QQ 账号（填凭据、测试连接）、在线状态、配对审批、白名单、聊天 → agent 绑定、群聊规则
 import { useState } from "preact/hooks";
 import { api, enc, fmtTime } from "../api.ts";
-import { Badge, Btn, Card, Empty, Err, Field, Input, Select, Toggle, confirmDo, toast, useInterval, useLoad } from "../ui.tsx";
+import { Badge, Btn, Card, Empty, Err, Field, Input, Select, Toggle, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
 
 const KIND_LABEL: Record<string, string> = { feishu: "飞书 / Lark", qq: "QQ 官方机器人", onebot: "QQ（OneBot，非官方）" };
 const CRED_FIELDS: Record<string, [string, string, string][]> = {
@@ -91,7 +91,7 @@ function Allowed({ d, done }: { d: any; done: () => void }) {
       <table><thead><tr><th>账号</th><th>用户</th><th>主人</th><th>加入时间</th><th></th></tr></thead>
         <tbody>{d.allowed.map((x: any) => (
           <tr><td>{x.account}</td><td>{x.name || x.user} <small class="muted">{x.user}</small></td>
-            <td><input type="checkbox" checked={!!x.owner} onChange={async (e) => { await api(`/channels/${enc(x.account)}/allowed`, { method: "PUT", body: { user: x.user, name: x.name, owner: (e.target as HTMLInputElement).checked } }); done(); }} /></td>
+            <td><input type="checkbox" checked={!!x.owner} onChange={async (e) => { try { await api(`/channels/${enc(x.account)}/allowed`, { method: "PUT", body: { user: x.user, name: x.name, owner: (e.target as HTMLInputElement).checked } }); } catch (x) { toastErr(x); } done(); }} /></td>
             <td>{fmtTime(x.since)}</td>
             <td><Btn small kind="ghost" onClick={confirmDo("移出白名单？", async () => { await api(`/channels/${enc(x.account)}/allowed/${enc(x.user)}`, { method: "DELETE" }); done(); })}>移除</Btn></td></tr>))}</tbody></table>
     </Card>

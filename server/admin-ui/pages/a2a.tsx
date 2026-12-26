@@ -2,7 +2,7 @@
 // 设置与「谁可以找谁」放在下面。路由：#/a2a、#/a2a/<会话 id>
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, enc, fmtTime, go } from "../api.ts";
-import { Badge, Btn, Card, Empty, Err, Field, Input, Toggle, toast, useInterval, useLoad, usePage } from "../ui.tsx";
+import { Badge, Btn, Card, Empty, Err, Field, Input, Toggle, toast, toastErr, useInterval, useLoad, usePage } from "../ui.tsx";
 import { Avatar, avatarUrl } from "./common.tsx";
 
 export function A2A({ arg }: { arg: string }) {
@@ -52,7 +52,10 @@ function Rules({ agents }: { agents: any[] }) {
   const [d, reload, err] = useLoad(() => api("/a2a?limit=1"));
   if (!d) return <Err msg={err} />;
   const allow = new Map<string, string[]>(d.matrix.map((m: any) => [m.from, m.allow]));
-  const toggle = async (from: string, to: string, v: boolean) => { await api("/a2a/allow", { method: "PUT", body: { from, to, allow: v } }); reload(); };
+  const toggle = async (from: string, to: string, v: boolean) => {
+    try { await api("/a2a/allow", { method: "PUT", body: { from, to, allow: v } }); } catch (e) { toastErr(e); }
+    reload();
+  };
   return (
     <>
       <Settings s={d.settings} done={reload} />

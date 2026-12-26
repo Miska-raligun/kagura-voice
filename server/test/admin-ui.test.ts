@@ -109,3 +109,18 @@ it("设置 → 语音：没填完的服务商面板开着，把空着的模型�
   expect(field.all().find((e) => e.localName === "input")!.value).toBe("t");
   expect(panel().open).toBe(true);
 });
+
+describe("勾选框：服务端没存成", () => {
+  const run = async (page: string, name: string, routes: any, find: (r: El) => El | undefined, props: any = { arg: "" }) => {
+    const mod = await load(`../admin-ui/pages/${page}.tsx`), toasts = mount(ui.Toasts), calls = serve(routes), root = mount(mod[name], props);
+    await until(() => !!find(root)).toBe(true);
+    const box = find(root)!, before = calls.length;
+    box.checked = !box.checked; box.fire("change");
+    await until(() => toasts.textContent).toContain("存不了");
+    await until(() => calls.slice(before).some((c) => c.method === "GET")).toBe(true);        // 重新读一遍，勾回到真实状态
+  };
+  const boxIn = (text: string) => (r: El) => all(r, "tr", text).at(-1)?.all().find((e) => e.localName === "input");
+  it("定时任务的启用", () => run("jobs", "Jobs", { "GET /jobs": () => [{ id: "j", name: "早报", agent: "main", schedule: { kind: "every", every_secs: 60 }, enabled: true, delivery: "none" }], "PATCH /jobs/j": () => fail("存不了") }, boxIn("早报")));
+  it("谁可以找谁", () => run("a2a", "A2A", { "GET /agents": () => [{ id: "a", name: "甲" }, { id: "b", name: "乙" }], "GET /a2a/conversations": () => [], "GET /a2a": () => ({ matrix: [{ from: "a", allow: [] }], settings: {} }), "PUT /a2a/allow": () => fail("存不了") }, boxIn("乙")));
+  it("白名单里的「主人」", () => run("channels", "Channels", { "GET /agents": () => [], "GET /channels": () => ({ accounts: [], bindings: [], pairings: [], allowed: [{ account: "fs", user: "ou_1", name: "小明", owner: false }] }), "PUT /channels/fs/allowed": () => fail("存不了") }, boxIn("小明"), {}));
+});

@@ -69,7 +69,8 @@ function JobTable({ jobs, reload }: { jobs: any[]; reload: () => void }) {
               <td>{j.enabled ? fmtTime(j.retry_at ?? j.next_run) : "—"}</td>
               <td>{j.last_status ? <Badge s={j.last_status} /> : "—"}{j.fail_count > 0 && <small class="over"> ×{j.fail_count}</small>}</td>
               <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={j.enabled} onChange={async (e) => {
-                await api(`/jobs/${enc(j.id)}`, { method: "PATCH", body: { enabled: (e.target as HTMLInputElement).checked } }); reload();
+                try { await api(`/jobs/${enc(j.id)}`, { method: "PATCH", body: { enabled: (e.target as HTMLInputElement).checked } }); } catch (x) { toastErr(x); }
+                reload();
               }} /></td>
             </tr>))}</tbody></table>
         {pager}
