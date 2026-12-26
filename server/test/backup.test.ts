@@ -287,3 +287,14 @@ describe("备份包里的 JSON 坏了", () => {
     expect(fs.readdirSync(t).filter((f) => f.startsWith(".import-"))).toEqual([expect.stringMatching(/^\.import-failed-/)]);
   });
 });
+
+it("记忆存档（MEMORY.archive.md）跟着记忆走：只勾人设分享给别人时不带", () => {
+  const d = tmpdir(), ws = path.join(d, "agents/main/workspace");
+  fs.mkdirSync(ws, { recursive: true });
+  fs.writeFileSync(path.join(d, "agents/main/agent.json"), '{"name":"a"}');
+  for (const f of ["SOUL.md", "MEMORY.md", "MEMORY.archive.md"]) fs.writeFileSync(path.join(ws, f), "x");
+  const names = (part: string) => unzip(exportBackup(d, [`agent:main:${part}`], { secrets: false, version: "1" }).buf).map((e) => path.posix.basename(e.name)).filter((n) => n.endsWith(".md"));
+  expect(names("profile")).toEqual(["SOUL.md"]);
+  expect(names("memory").sort()).toEqual(["MEMORY.archive.md", "MEMORY.md"]);
+  expect(itemOf("agents/main/workspace/MEMORY.archive.md")).toBe("agent:main:memory");
+});

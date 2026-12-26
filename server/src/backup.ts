@@ -25,6 +25,8 @@ type AgentPart = (typeof AGENT_PARTS)[number];
 export interface CatalogItem { id: string; label: string; group: string; bytes: number; secret?: boolean; default: boolean; note?: string }
 export interface Manifest { format: number; app: "kagura"; version: string; createdAt: string; host: string; secrets: boolean; items: { id: string; label: string; files: number; bytes: number }[] }
 
+/** 工作目录顶层算「记忆」、不算「人设」的文件 */
+const MEM_FILES = ["MEMORY.md", "MEMORY.archive.md"];
 const exists = (p: string) => fs.existsSync(p);
 const isDir = (p: string) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 /** 目录下所有文件（相对路径，/ 分隔），跳过回收站和临时目录 */
@@ -79,10 +81,10 @@ function filesOf(dataDir: string, id: string): { files: string[]; sqlite: string
     const [, aid, part] = m;
     const base = `agents/${aid}`, ws = agentWs(dataDir, aid);
     const wsDir = (sub: string, skip?: (r: string) => boolean) => walk(path.join(ws, sub), skip).map((f) => `${base}/workspace/${sub ? sub + "/" : ""}${f}`);
-    const topMd = isDir(ws) ? fs.readdirSync(ws).filter((f) => f.endsWith(".md") && f !== "MEMORY.md" && fs.statSync(path.join(ws, f)).isFile()) : [];
+    const topMd = isDir(ws) ? fs.readdirSync(ws).filter((f) => f.endsWith(".md") && !MEM_FILES.includes(f) && fs.statSync(path.join(ws, f)).isFile()) : [];
     switch (part as AgentPart) {
       case "profile": return { files: [...file(`${base}/agent.json`), ...topMd.map((f) => `${base}/workspace/${f}`)], sqlite: [] };
-      case "memory": return { files: [...file(`${base}/workspace/MEMORY.md`), ...wsDir("memory"), ...wsDir("topics"), ...file(`${base}/recall_eval.json`)], sqlite: [] };
+      case "memory": return { files: [...MEM_FILES.flatMap((f) => file(`${base}/workspace/${f}`)), ...wsDir("memory"), ...wsDir("topics"), ...file(`${base}/recall_eval.json`)], sqlite: [] };
       case "skills": return { files: [...wsDir("skills"), ...wsDir("extensions")], sqlite: [] };
       case "sessions": return { files: [], sqlite: file(`${base}/agent.sqlite`) };
       case "files": return {
@@ -233,8 +235,8 @@ export function itemOf(rel: string): string | null {
   const m = /^agents\/([^/]+)\/(.+)$/.exec(rel);
   if (m) {
     const [, aid, rest] = m;
-    const part = rest === "agent.json" || /^workspace\/[^/]+\.md$/.test(rest) && rest !== "workspace/MEMORY.md" ? "profile"
-      : rest === "workspace/MEMORY.md" || rest.startsWith("workspace/memory/") || rest.startsWith("workspace/topics/") || rest === "recall_eval.json" ? "memory"
+    const part = rest === "agent.json" || /^workspace\/[^/]+\.md$/.test(rest) && !MEM_FILES.includes(rest.slice(10)) ? "profile"
+      : MEM_FILES.some((f) => rest === `workspace/${f}`) || rest.startsWith("workspace/memory/") || rest.startsWith("workspace/topics/") || rest === "recall_eval.json" ? "memory"
       : rest.startsWith("workspace/skills/") || rest.startsWith("workspace/extensions/") ? "skills"
       : rest === "agent.sqlite" ? "sessions" : "files";
     return `agent:${aid}:${part}`;
