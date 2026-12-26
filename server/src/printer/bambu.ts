@@ -113,20 +113,21 @@ export function colorName(hex: string): string {
 }
 
 /** 增量并进上一份：对象递归并；元素带 id 的数组按 id 并（AMS 的料槽）；其它数组、标量直接换 */
-export function merge(base: any, delta: any): any {
+export function merge(base: any, delta: any, key = ""): any {
   if (Array.isArray(delta)) {
     const byId = Array.isArray(base) && delta.every((x) => x && typeof x === "object" && "id" in x) && base.every((x: any) => x && typeof x === "object" && "id" in x);
     if (!byId) return delta;
     const out = base.map((x: any) => ({ ...x }));
     for (const d of delta) {
       const i = out.findIndex((x: any) => String(x.id) === String(d.id));
-      if (i >= 0) out[i] = merge(out[i], d); else out.push(d);
+      // 料槽只剩一个 id = 料拔掉了：整项换掉，不然旧的料名、颜色一直留着
+      if (i >= 0) out[i] = key === "tray" && Object.keys(d).length === 1 ? d : merge(out[i], d); else out.push(d);
     }
     return out;
   }
   if (delta && typeof delta === "object") {
     const out: any = base && typeof base === "object" && !Array.isArray(base) ? { ...base } : {};
-    for (const [k, v] of Object.entries(delta)) out[k] = merge(out[k], v);
+    for (const [k, v] of Object.entries(delta)) out[k] = merge(out[k], v, k);
     return out;
   }
   return delta;

@@ -818,3 +818,11 @@ it("3mf 里谎报大小的条目：不会解出超过上限的内容", () => {
   let n = 0; try { n = readZipEntry(f, "Metadata/slice_info.config")?.length ?? 0; } catch { /* 报错也行 */ }
   expect(n).toBeLessThanOrEqual(16 * 1048576);
 });
+
+it("料槽从有料变空（完整状态里只剩 id）：不再说有料；别的槽、增量里只带一部分字段的不受影响", () => {
+  const empty = structuredClone(FULL); empty.ams.ams[0].tray[1] = { id: "1" } as any;
+  const raw = merge(merge({}, FULL), empty);
+  expect(parseStatus(raw).trays.map((t) => t.slot)).toEqual([1, 4]);
+  const part = merge(raw, { ams: { ams: [{ id: "0", tray: [{ id: "0", remain: 70 }] }] } });
+  expect(parseStatus(part).trays.map((t) => [t.slot, t.type, t.remain])).toEqual([[1, "PLA Basic", 70], [4, "PLA", null]]);
+});
