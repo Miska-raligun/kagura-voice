@@ -20,10 +20,11 @@
 - **能指挥外部编程 agent**（1.0.0-rc.61 起）：Claude Code、Codex、Gemini CLI 等从列表里选、填项目目录就能接进来（Windows 版也可以用装在 WSL 里的）；对她说「让 Codex 修一下这个 bug」，它执行命令、改文件前先问你批准；还能把一件活分给 1～4 个外部 agent 在各自副本里并行做、挑一份合并。注：发布说明注明真实外部 agent 完整干一次活、以及 WSL 方式，都还没在真实环境完整验证过
 - **模型自己选**：DeepSeek、通义、Kimi、智谱、Claude、GPT、Gemini、本机 Ollama……都由你自己填，不预设
 - **本机管理界面**：浏览器打开就能改人设、看对话、管定时任务、接 IM，不用碰配置文件
+- **1.0.0-rc.67 修复版**：没有新功能，修了 118 个 bug（语音提醒时间、停直播后摄像头真的停、工具不重复执行、手机/网页聊天、打印机、代理、记忆整理等）；安全上堵住没设口令时借监控页越权操作，升级后请到监控页检查有没有不认识的定时拍照计划（旧计划仍按本人算）。设备经反向代理连入不再自动受信，确需此用法的配置见发布说明
 
 ## 下载安装
 
-到 [Releases](https://github.com/Miska-raligun/kagura-voice/releases) 下载：
+最新版 [1.0.0-rc.67](https://github.com/Miska-raligun/kagura-voice/releases/tag/v1.0.0-rc.67)（预发布），到 [Releases](https://github.com/Miska-raligun/kagura-voice/releases) 下载：
 
 | 系统 | 文件 | 怎么装 |
 |---|---|---|

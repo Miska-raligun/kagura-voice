@@ -16,10 +16,11 @@ A Chinese AI companion that runs on your own computer: the server thinks, rememb
 - **Small online updates** (since 1.0.0-rc.64): updates normally download only the changed code (under ~2MB) and restart automatically, rolling back if the new version fails to start
 - **Your model, your choice**: DeepSeek, Qwen, Kimi, GLM, Claude, GPT, Gemini, local Ollama — bring your own API key
 - **Local admin UI**: edit personas, view conversations, manage schedules and IM channels in the browser
+- **1.0.0-rc.67 is a bug-fix release**: no new features, 118 bugs fixed (voice-reminder times, cameras actually stopping after a livestream, tools not running twice, phone/web chat, printer, proxy, memory tidying, and more); it also closes a hole where, with no passcode set, the monitor page could be borrowed to act with your permissions — after upgrading, check the monitor page for scheduled-photo plans you don't recognize (existing plans still count as yours). Devices connecting through a reverse proxy are no longer trusted automatically; see the release notes if you rely on that setup
 
 ## Download
 
-Grab the latest build from [Releases](https://github.com/Miska-raligun/kagura-voice/releases): Windows installer, Debian/Ubuntu `.deb`, Linux AppImage, and optional CoreS3 firmware.
+Latest: [1.0.0-rc.67](https://github.com/Miska-raligun/kagura-voice/releases/tag/v1.0.0-rc.67) (pre-release). Grab it from [Releases](https://github.com/Miska-raligun/kagura-voice/releases): Windows installer, Debian/Ubuntu `.deb`, Linux AppImage, and optional CoreS3 firmware.
 
 ## Privacy
 
