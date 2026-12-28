@@ -1,7 +1,8 @@
 // 看改动 + 逐行写意见：点行号写，攒着一次发回去
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Btn } from "../ui.tsx";
-import { canNote, clampRange, locate, makeNote, parsePatch, where, type Note } from "../notes.ts";
+import { api, enc } from "../api.ts";
+import { Btn, Card, Err, Input, confirmDo, useLoad } from "../ui.tsx";
+import { RESULT_INTRO, canNote, clampRange, compose, locate, makeNote, parsePatch, parseText, where, type Note } from "../notes.ts";
 
 const keyOf = (id: string, agent: string) => `kagura-notes-${id}-${agent}`;
 const read = (k: string): Note[] => { try { const v = JSON.parse(localStorage.getItem(k) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -18,10 +19,69 @@ export function useNotes(id: string, agent: string): [Note[], (fn: (old: Note[])
 
 /** 正在写的那条。text 直接改在对象上：每打一个字都重画几千行会卡 */
 export interface Draft { note: Note; text: string; old?: string }
+/**
+ * 一处能批注的地方的全部状态：攒着的、正在写的、发送。发送失败都留着。
+ * send 收到拼好的消息，成功才清掉发出去的那几条
+ */
+export function useReview(id: string, agent: string, send: (text: string, n: number) => Promise<unknown>, intro?: (n: number) => string) {
+  const [notes, setNotes] = useNotes(id, agent), [draft, setDraft] = useState<Draft | null>(null), [extra, setExtra] = useState("");
+  /** 正在写的先记下：换一行、发送的时候都不能丢 */
+  const keep = () => {
+    let all = notes;
+    if (draft?.text.trim()) {
+      const n = { ...draft.note, text: draft.text.trim() };
+      all = notes.some((x) => x.id === n.id) ? notes.map((x) => (x.id === n.id ? n : x)) : [...notes, n];
+      setNotes(() => all);
+    }
+    setDraft(null);
+    return all;
+  };
+  const submit = async () => {
+    const all = keep();
+    if (!all.length) return;
+    await send(compose(all, extra, intro), all.length);
+    const ids = new Set(all.map((n) => n.id));
+    setNotes((old) => old.filter((n) => !ids.has(n.id)));
+    setExtra("");
+  };
+  const props = { notes, draft, open: (x: Draft) => { keep(); setDraft(x); }, save: () => { keep(); }, cancel: () => setDraft(null), remove: (n: string) => setNotes((old) => old.filter((x) => x.id !== n)) };
+  /** wait = 现在不能发，按钮上写原因 */
+  const bar = (label: string, wait = "", hint = "点行号写意见，拖动可以选多行；写完一起发给它。") => notes.length || draft
+    ? <div class="notes-bar"><b>{notes.length} 条意见</b><Input value={extra} onInput={setExtra} placeholder="还有什么要一起说的（可不填）" />
+      <Btn small kind="primary" disabled={!!wait} onClick={submit}>{wait || label}</Btn>
+      <Btn small kind="ghost" disabled={!notes.length} onClick={confirmDo(`清空这 ${notes.length} 条意见？`, () => setNotes(() => []))}>清空</Btn></div>
+    : <small class="muted">{hint}</small>;
+  /** 有意见、但现在列表里已经没有的文件 */
+  const gone = (files: string[]) => [...new Set(notes.map((n) => n.file))].filter((f) => !files.includes(f)).map((f) => <div class="note" key={f}>
+    <div><small class="muted">{f}，现在没有改动了</small>{notes.filter((n) => n.file === f).map((n) => <div class="pre">{n.text}</div>)}</div>
+    <div class="actions"><a onClick={() => setNotes((old) => old.filter((n) => n.file !== f))}>删</a></div></div>);
+  return { notes, props, bar, gone };
+}
+
+const REPLY = "你的回复";
+/** 自己的 agent 做完的一件事：回复按行批注，它在那个会话里改过的文件看改动、批注 */
+export function ResultReview(p: { id: string; agent: string; text: string; session: string; since?: number; until?: number; label: string; hint?: string; wait?: string; send: (text: string, n: number) => Promise<unknown> }) {
+  const [d, , err] = useLoad(() => api(`/history/session?key=${enc(p.session)}&since=${Math.floor(p.since ?? 0)}&until=${Math.ceil(p.until ?? 0)}`), [p.session, p.since, p.until]);
+  const [cur, setCur] = useState(REPLY);
+  const v = useReview(p.id, p.agent, p.send, RESULT_INTRO);
+  const files: any[] = d?.files ?? [], name = (f: any) => f.path as string, f = files.find((x) => name(x) === cur);
+  const [t, , perr] = useLoad(async () => ({ of: cur, text: f ? (await api(`/history/diff?root=${enc(f.root)}&commit=${f.to}&from=${f.from}&path=${enc(f.path)}`)).patch as string : "" }), [cur, f?.from, f?.to]);
+  const tab = (k: string, label = k) => { const n = v.notes.filter((x) => x.file === k).length; return <a class={(f ? cur : REPLY) === k ? "on" : ""} title={k} onClick={() => setCur(k)}><span>{label}</span>{n > 0 && <small><span class="cnt" title="意见">{n}</span></small>}</a>; };
+  return <Card title="看结果、写意见">
+    <Err msg={err || perr || (d?.error ? `看不了改过的文件：${d.error}` : "")} />
+    {v.bar(p.label, p.wait, p.hint)}
+    {d && v.gone([REPLY, ...files.map(name)])}
+    <div class="diff">
+      <div class="diff-files">{tab(REPLY, "回复")}{files.map((x) => tab(name(x)))}</div>
+      {!f ? <NotedPatch key={REPLY} file={REPLY} text={p.text} plain {...v.props} /> : t?.of === cur ? <NotedPatch key={cur} file={cur} text={t.text} {...v.props} /> : <pre />}
+    </div>
+  </Card>;
+}
+
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-export function NotedPatch(p: { file: string; text: string; notes: Note[]; draft: Draft | null; open: (d: Draft) => void; save: () => void; cancel: () => void; remove: (id: string) => void }) {
-  const lines = useMemo(() => parsePatch(p.text), [p.text]);
+export function NotedPatch(p: { file: string; text: string; /** 普通文字，不是改动 */ plain?: boolean; notes: Note[]; draft: Draft | null; open: (d: Draft) => void; save: () => void; cancel: () => void; remove: (id: string) => void }) {
+  const lines = useMemo(() => (p.plain ? parseText(p.text) : parsePatch(p.text)), [p.text, p.plain]);
   const [sel, setSel] = useState<[number, number] | null>(null);
   const drag = useRef<number | null>(null), last = useRef<number | null>(null), cur = useRef(sel);
   const pick = (a: number, b: number) => { cur.current = clampRange(lines, a, b); setSel(cur.current); };
@@ -54,7 +114,7 @@ export function NotedPatch(p: { file: string; text: string; notes: Note[]; draft
     <div class="actions"><a onClick={() => p.open({ note: n, text: n.text, old: n.text })}>改</a><a onClick={() => p.remove(n.id)}>删</a></div></div>;
   return <div class="noted">
     {lost.map((n) => card(n, true))}{d && !dAt && box}
-    <div class="code">{lines.map((l, i) => <>
+    <div class={`code ${p.plain ? "plain" : ""}`}>{lines.map((l, i) => <>
       <div class={`ln ${l.kind} ${marked.has(i) ? "has" : ""} ${on && i >= on[0] && i <= on[1] ? "sel" : ""}`}>
         {canNote(l) ? <span class="no" title="点一下写意见，拖动选多行" onMouseDown={(e) => {
           if (e.button) return;

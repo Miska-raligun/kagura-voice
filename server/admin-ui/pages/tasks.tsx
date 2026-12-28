@@ -1,6 +1,7 @@
 // 待办：白天记下、夜间静默时段执行的活。改开始时间 / 内容、立即执行、撤销、重新排队；静默时段与汇报时间设置
 import { useState } from "preact/hooks";
 import { api, enc, fmtTime, go, money } from "../api.ts";
+import { ResultReview } from "./diffnotes.tsx";
 import { Badge, Btn, Card, Empty, Err, Field, Input, Select, TextArea, Toggle, confirmDo, toast, toastErr, useInterval, useLoad, usePage } from "../ui.tsx";
 
 const STATUS: Record<string, [string, string]> = {
@@ -129,6 +130,8 @@ function TaskDetail({ t, d, reload }: { t: any; d: any; reload: () => void }) {
   const [edit, setEdit] = useState(false);
   if (edit) return <TaskForm t={t} done={() => { setEdit(false); reload(); }} />;
   const act = (path: string, msg: string, body: any = {}) => async () => { try { await api(path, { body }); toast(msg); reload(); } catch (e) { toastErr(e); } };
+  const session = t.work ? `${t.worker}:work:${t.work}` : `${t.worker ?? t.agent}:task:${t.id}`;
+  const canReview = !t.work && !!t.result && !!t.started && ["done", "partial", "failed"].includes(t.status);
   return (
     <>
       <div class="titlebar"><h3>{t.title} <small class="muted">{t.id}</small></h3>
@@ -138,8 +141,9 @@ function TaskDetail({ t, d, reload }: { t: any; d: any; reload: () => void }) {
           {t.status === "queued" && <Btn kind="primary" onClick={act(`/tasks/${enc(t.id)}/run`, "开始执行")}>立即执行</Btn>}
           {(t.status === "queued" || t.status === "running") && <Btn kind="danger" onClick={act(`/tasks/${enc(t.id)}/cancel`, "已撤销")}>撤销</Btn>}
           {t.status === "partial" && <Btn kind="primary" onClick={act(`/tasks/${enc(t.id)}/requeue`, "接着上次的进度，排到静默时段", { resume: true })}>继续做</Btn>}
+          {t.feedback && (t.status === "failed" || t.status === "cancelled") && <Btn kind="primary" onClick={act(`/tasks/${enc(t.id)}/revise`, "接着按意见改", { text: t.feedback })}>按意见再试</Btn>}
           {(t.status === "partial" || t.status === "failed" || t.status === "cancelled") && <Btn onClick={act(`/tasks/${enc(t.id)}/requeue`, "已重新排队，从头开始", { resume: false })}>{t.status === "partial" ? "重新开始" : "重新排队"}</Btn>}
-          {t.started && <Btn kind="ghost" onClick={() => go("sessions", `${t.worker ?? t.agent}|${t.work ? `${t.worker}:work:${t.work}` : `${t.worker ?? t.agent}:task:${t.id}`}`)}>执行过程</Btn>}
+          {t.started && <Btn kind="ghost" onClick={() => go("sessions", `${t.worker ?? t.agent}|${session}`)}>执行过程</Btn>}
           {t.work && <Btn onClick={() => go("works", String(t.work))}>看改动</Btn>}
           {t.status !== "running" && <Btn kind="ghost" onClick={confirmDo("删除这件待办？", async () => { await api(`/tasks/${enc(t.id)}`, { method: "DELETE" }); reload(); go("tasks"); })}>删除</Btn>}
         </div></div>
@@ -151,10 +155,13 @@ function TaskDetail({ t, d, reload }: { t: any; d: any; reload: () => void }) {
           <dt>汇报到</dt><dd><code>{t.origin || "—"}</code>{t.reported && t.delivered && <small class="muted"> 已送达 {t.delivered}</small>}</dd>
           {t.tokens_in > 0 && <><dt>用量</dt><dd>{t.tokens_in}/{t.tokens_out} token · {money(t.cost)}</dd></>}
           <dt>要做什么</dt><dd class="pre">{t.detail}</dd>
-          {t.result && <><dt>结果</dt><dd class="pre">{t.result}</dd></>}
+          {t.feedback && <><dt>你的意见</dt><dd class="pre clip">{t.feedback}</dd></>}
+          {t.result && !canReview && <><dt>结果</dt><dd class="pre">{t.result}</dd></>}
           {t.error && <><dt>{t.status === "failed" ? "失败原因" : t.status === "partial" ? "为什么没做完" : "备注"}</dt><dd class="pre over">{t.error}</dd></>}
         </dl>
       </Card>
+      {canReview && <ResultReview id={`task-${t.id}`} agent={t.agent} text={t.result} session={session} label="让它按意见改" hint="点行号写意见，拖动可以选多行；写完一起发，它接着原来的过程马上改。"
+        send={async (text, n) => { await api(`/tasks/${enc(t.id)}/revise`, { body: { text } }); toast(d.busy ? `${n} 条意见记下了，排在正在做的那件后面` : `${n} 条意见发过去了，正在改`); reload(); }} />}
     </>
   );
 }

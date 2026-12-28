@@ -23,6 +23,32 @@ function setup(hostPatch: Partial<TaskHost> = {}) {
 }
 
 describe("待办", () => {
+  it("看过结果写意见：接着原来的会话马上改，意见和原来的要求都带上；改完意见清掉、再汇报一次", async () => {
+    let n = 0;
+    const { q, runs } = setup({ run: async () => ({ text: `第 ${++n} 版\n状态：完成`, meta: {}, toolCalls: [], usage: { input: 1, output: 1, cost: 0 } }) as any });
+    const t = q.add({ agent: "main", title: "写周报", detail: "写到 week.md" });
+    expect(() => q.revise(t.id, "改")).toThrow();                 // 还没做过
+    q.runNow(t.id); await q.idle();
+    q.get(t.id);
+    expect(() => q.revise(t.id, "  ")).toThrow("要写清楚");
+    q.revise(t.id, "第 2 行太啰嗦"); await q.idle();                // 白天也马上做
+    expect(runs).toHaveLength(2);
+    expect(runs[1].sessionKey).toBe(runs[0].sessionKey);
+    expect(runs[1].text).toContain("第 2 行太啰嗦"); expect(runs[1].text).toContain("写到 week.md");
+    expect(q.get(t.id)).toMatchObject({ status: "done", result: "第 2 版", reported: false });
+    expect(q.get(t.id)!.feedback).toBeUndefined();
+  });
+  it("按意见改的时候失败了：意见还在，能再试；从头开始就不带了", async () => {
+    let fail = false;
+    const { q, runs } = setup({ run: async () => { if (fail) throw new Error("模型挂了"); return { text: "好\n状态：完成", meta: {}, toolCalls: [], usage: { input: 1, output: 1, cost: 0 } } as any; } });
+    const t = q.add({ agent: "main", title: "x", detail: "y" });
+    q.runNow(t.id); await q.idle();
+    fail = true; q.revise(t.id, "标题换掉"); await q.idle();
+    expect(q.get(t.id)).toMatchObject({ status: "failed", feedback: "标题换掉", result: "好" });
+    fail = false; expect(q.requeue(t.id, { resume: false }).feedback).toBeUndefined(); q.runNow(t.id); await q.idle();
+    expect(runs.at(-1).text).not.toContain("标题换掉");
+  });
+
   it("没定时间的只在静默时段自动做；定了时间的到点就做；一次只做一件", async () => {
     const { q, runs } = setup();
     const a = q.add({ agent: "main", title: "修 bug", detail: "修好登录页", origin: "feishu:fs:u1" });

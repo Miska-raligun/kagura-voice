@@ -494,6 +494,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
   post("/api/admin/tasks/<id>/run", (req) => json(tq().runNow(req.params.id)));
   post("/api/admin/tasks/<id>/cancel", (req) => json(tq().cancel(req.params.id)));
+  post("/api/admin/tasks/<id>/revise", (req) => json(tq().revise(req.params.id, String(req.json()?.text ?? ""))));
   post("/api/admin/tasks/<id>/requeue", (req) => { const d = req.json() ?? {}; return json(tq().requeue(req.params.id, { resume: typeof d.resume === "boolean" ? d.resume : undefined })); });
   del("/api/admin/tasks/<id>", (req) => { tq().remove(req.params.id); return json({ status: "ok" }); });
   put("/api/admin/tasks-settings", (req) => json(tq().setSettings(req.json() ?? {})));

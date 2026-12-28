@@ -125,6 +125,7 @@ th { white-space:nowrap; }
 .ellip { display:inline-block; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
 tbody tr:last-child td, tbody tr:last-child th { border-bottom:0; }
 th { color:var(--faint); font-weight:600; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+tr.link { cursor:pointer; } tr.link:hover td { background:var(--hover); }
 table.hover tr:hover td { background:var(--hover); cursor:pointer; } tr.on td { background:var(--sel); }
 td .btn { margin-right:4px; } td input:not([type=checkbox]) { min-width:70px; }
 .clip { max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .pre { white-space:pre-wrap; }
@@ -381,6 +382,7 @@ span.who { display:inline-flex; align-items:center; }
 .ln { display:flex; width:max-content; min-width:100%; } .ln .tx { white-space:pre; }
 .ln .no { flex:none; width:46px; padding-right:8px; margin-right:6px; text-align:right; color:var(--faint); cursor:pointer; user-select:none; position:sticky; left:0; background:var(--panel); border-right:1px solid var(--line); }
 .ln .no.off { cursor:default; } .ln .no:not(.off):hover { color:var(--bg); background:var(--accent); } .ln.has .no { color:var(--accent); font-weight:600; } .ln.sel .no { color:var(--bg); background:var(--accent); }
+.noted .code.plain { font:13.5px/1.7 system-ui, sans-serif; } .plain .ln { width:auto; } .plain .ln .tx { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; }
 .note { position:sticky; left:0; box-sizing:border-box; display:flex; justify-content:space-between; gap:10px; max-width:640px; margin:4px 0 8px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:6px; background:var(--panel2); font:13px/1.5 system-ui, sans-serif; }
 .noted .code .note { margin-left:52px; max-width:min(640px, calc(100% - 60px)); left:52px; } .note .pre { overflow-wrap:anywhere; } .note .was { max-height:120px; overflow:auto; opacity:.7; } .note .actions { flex:none; align-items:flex-start; } .note.edit { flex-direction:column; } .note.edit textarea { width:100%; box-sizing:border-box; }
 .notes-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; } .notes-bar input { flex:1; min-width:160px; } .cnt { padding:0 6px; border-radius:9px; background:var(--accent); color:var(--bg); }

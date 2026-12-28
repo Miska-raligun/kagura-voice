@@ -3,8 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, enc, fmtTime, go } from "../api.ts";
 import { Badge, Btn, Card, Empty, Err, Field, Input, Select, TextArea, confirmDo, toast, toastErr, useInterval, useLoad, usePage } from "../ui.tsx";
 import { Patch } from "./common.tsx";
-import { NotedPatch, clearNotes, useNotes, type Draft } from "./diffnotes.tsx";
-import { compose } from "../notes.ts";
+import { NotedPatch, clearNotes, useReview } from "./diffnotes.tsx";
 import { renderMarkdown } from "../md.ts";
 
 const ST: Record<string, [string, string]> = { running: ["running", "在做"], done: ["ok", "做完了"], failed: ["error", "失败"], stopped: ["deferred", "停了"], merged: ["ok", "已合并"], dropped: ["skipped", "已丢弃"] };
@@ -105,45 +104,18 @@ function Diff({ id, r, sent }: { id: string; r: any; sent: () => Promise<void> }
   const base = `/works/${id}/${enc(r.agent)}/diff`, live = isOpen(r);
   // 它又做完一轮就重新取；不靠换 key 重建，正在写的意见不能丢
   const [d, reload, err] = useLoad(() => api(base), [r.finished, r.status]);
-  const [cur, setCur] = useState(""), [extra, setExtra] = useState("");
-  const [notes, setNotes] = useNotes(id, r.agent), [draft, setDraft] = useState<Draft | null>(null);
+  const [cur, setCur] = useState("");
+  const v = useReview(id, r.agent, async (text, n) => { await api(`/works/${id}/${enc(r.agent)}/continue`, { body: { text } }); toast(`${n} 条意见发给 ${r.name} 了`); await sent(); });
   const files: any[] = d?.files ?? [], file = files.some((f) => f.path === cur) ? cur : files[0]?.path || "";
   const [p, , perr] = useLoad(async () => ({ file, text: d && file ? (await api(`${base}?tree=${d.tree}&file=${enc(file)}`)).patch as string : "" }), [d?.tree, file]);
-  const count = (f: string) => notes.filter((n) => n.file === f).length;
-  const gone = [...new Set(notes.map((n) => n.file))].filter((f) => d && !files.some((x) => x.path === f));
-  /** 正在写的先记下：换一行、发送的时候都不能丢 */
-  const keep = () => {
-    let all = notes;
-    if (draft?.text.trim()) {
-      const n = { ...draft.note, text: draft.text.trim() };
-      all = notes.some((x) => x.id === n.id) ? notes.map((x) => (x.id === n.id ? n : x)) : [...notes, n];
-      setNotes(() => all);
-    }
-    setDraft(null);
-    return all;
-  };
-  const send = async () => {
-    const all = keep();
-    if (!all.length) return;
-    await api(`/works/${id}/${enc(r.agent)}/continue`, { body: { text: compose(all, extra) } });
-    const ids = new Set(all.map((n) => n.id));
-    setNotes((old) => old.filter((n) => !ids.has(n.id)));
-    setExtra("");
-    toast(`${all.length} 条意见发给 ${r.name} 了`);
-    await sent();
-  };
+  const count = (f: string) => v.notes.filter((n) => n.file === f).length;
   return <Card title={`${r.name} 的改动`} actions={live && <Btn small onClick={reload}>刷新</Btn>}>
     <Err msg={err || perr} />
-    {live && (notes.length || draft ? <div class="notes-bar"><b>{notes.length} 条意见</b><Input value={extra} onInput={setExtra} placeholder="还有什么要一起说的（可不填）" />
-      <Btn small kind="primary" disabled={r.busy || !notes.length && !draft} title={r.busy ? "它还在做，等做完再发" : ""} onClick={send}>{r.busy ? "等它做完再发" : `一起发给 ${r.name}`}</Btn>
-      <Btn small kind="ghost" disabled={!notes.length} onClick={confirmDo(`清空这 ${notes.length} 条意见？`, () => setNotes(() => []))}>清空</Btn></div>
-      : files.length > 0 && <small class="muted">点行号写意见，拖动可以选多行；写完一起发给它。</small>)}
-    {gone.map((f) => <div class="note"><div><small class="muted">{f}，现在没有改动了</small>{notes.filter((n) => n.file === f).map((n) => <div class="pre">{n.text}</div>)}</div>
-      <div class="actions"><a onClick={() => setNotes((old) => old.filter((n) => n.file !== f))}>删</a></div></div>)}
+    {live && (files.length > 0 || v.notes.length > 0) && v.bar(`一起发给 ${r.name}`, r.busy ? "等它做完再发" : "")}
+    {live && d && v.gone(files.map((f) => f.path))}
     {d && !files.length ? <Empty>没有改动</Empty> : <div class="diff">
       <div class="diff-files">{files.map((f) => <a class={f.path === file ? "on" : ""} title={f.path} onClick={() => setCur(f.path)}><span>{f.path}</span><small>{count(f.path) > 0 && <span class="cnt" title="意见">{count(f.path)}</span>} {f.binary ? "二进制" : <><span class="plus">+{f.add}</span> <span class="minus">−{f.del}</span></>}</small></a>)}</div>
-      {!p || p.file !== file ? <pre /> : live ? <NotedPatch file={file} text={p.text} notes={notes} draft={draft} open={(x) => { keep(); setDraft(x); }} save={keep} cancel={() => setDraft(null)}
-        remove={(n) => setNotes((old) => old.filter((x) => x.id !== n))} /> : <Patch text={p.text} />}
+      {!p || p.file !== file ? <pre /> : live ? <NotedPatch file={file} text={p.text} {...v.props} /> : <Patch text={p.text} />}
     </div>}
   </Card>;
 }

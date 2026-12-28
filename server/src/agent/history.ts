@@ -377,6 +377,23 @@ export class FileHistory {
     }));
     return out.sort((a, b) => b.ts - a.ts).slice(0, limit);
   }
+  /** 一个会话改过的文件（待办、定时任务跑完看改动用）：每个文件从它第一次改之前到最后一次改之后。since / until = 秒 */
+  async bySession(session: string, since = 0, until = Infinity): Promise<{ root: string; path: string; from: string; to: string }[]> {
+    const out: { root: string; path: string; from: string; to: string }[] = [];
+    await Promise.all(this.roots().map((r) => r.id).filter((r) => r !== "settings" && this.exists(r)).map(async (root) => {
+      if (!(await this.hasHead(root))) return;
+      // 正文里就这一行；先让 git 按原文筛，再逐字比对（main:task:1 也会匹配到 main:task:12）
+      const raw = (await this.git(root, ["log", REF, "-F", `--grep=session: ${session}`, "--no-renames", "--name-only", "-z", "--format=%x01%H%x00%at%x00%b%x00"])).toString("utf8");
+      const files = new Map<string, { root: string; path: string; from: string; to: string }>();
+      for (const rec of raw.split("\x01").slice(1)) {                               // 新的在前
+        const [commit, at, body, ...rest] = rec.split("\0");
+        if (/^session: (.+)$/m.exec(body)?.[1] !== session || Number(at) < since || Number(at) > until) continue;
+        for (const p of rest.map((x) => x.replace(/^\n+/, "")).filter(Boolean)) { const f = files.get(p); if (f) f.from = commit; else files.set(p, { root, path: p, from: commit, to: commit }); }
+      }
+      out.push(...files.values());
+    }));
+    return out.sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
   /** 某个版本里这个文件的内容；null = 那时没有 */
   async read(root: string, commit: string, rel: string, before = false): Promise<Buffer | null> {
     this.known(root); this.commitId(commit);
@@ -386,9 +403,10 @@ export class FileHistory {
     return this.git(root, ["cat-file", "blob", `${rev}:${rel}`]);
   }
   private async parent(root: string, commit: string) { return (await this.git(root, ["rev-list", "--parents", "-n1", commit])).toString().trim().split(" ")[1] ?? ""; }
-  async diff(root: string, commit: string, rel: string): Promise<string> {
-    this.known(root); this.commitId(commit);
-    const s = (await this.git(root, ["diff", "--no-color", "--no-renames", (await this.parent(root, commit)) || EMPTY_TREE, commit, "--", rel])).toString("utf8");
+  /** from = 从那一版之前比起（连着几次改动合成一份看）；不给就只看 commit 这一版 */
+  async diff(root: string, commit: string, rel: string, from = commit): Promise<string> {
+    this.known(root); this.commitId(commit); this.commitId(from);
+    const s = (await this.git(root, ["diff", "--no-color", "--no-renames", (await this.parent(root, from)) || EMPTY_TREE, commit, "--", rel])).toString("utf8");
     return s.length > 300_000 ? `${s.slice(0, 300_000)}\n…（太长，后面的没显示）` : s;
   }
 

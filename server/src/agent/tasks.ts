@@ -41,6 +41,8 @@ export interface Task {
   resume?: boolean;
   /** 交给哪个外部 agent 做（agent 是谁的待办、谁来汇报）；work = 它在哪个外部任务（单独副本）里做 */
   worker?: string; work?: number;
+  /** 主人看过结果后的意见，这次就是来改这些的；做完清掉 */
+  feedback?: string;
 }
 
 /** 每次执行最多催几轮「接着做」（不算第一轮） */
@@ -244,9 +246,20 @@ export class TaskQueue {
     const resume = opts.resume ?? t.status === "partial";
     // 重新开始：外部任务开一个新的副本（旧的留着，主人自己决定丢不丢）
     if (!resume && !t.work) this.host.reset?.(t.worker ?? t.agent, sessionKeyOf(t));
-    const n: Task = { ...t, status: "queued", run_at: null, started: null, finished: null, result: resume ? t.result : "", error: "", attempts: 0, reported: false, delivered: "", resume, work: resume ? t.work : undefined, updated: nowS() };
+    const n: Task = { ...t, status: "queued", run_at: null, started: null, finished: null, result: resume ? t.result : "", error: "", attempts: 0, reported: false, delivered: "", resume, work: resume ? t.work : undefined, feedback: resume ? t.feedback : undefined, updated: nowS() };
     this.save(n);
     return n;
+  }
+
+  /** 主人看过结果有意见：接着原来的会话改，马上做（不等静默时段） */
+  revise(id: string, text: string): Task {
+    const t = this.need(id), feedback = String(text ?? "").trim();
+    if (!feedback) throw new Error("要写清楚哪里要改");
+    if (feedback.length > 100_000) throw new Error("意见太长了，分几次发");
+    if (t.work) throw new Error("它在外部任务的副本里做的，去「看改动」里写意见");
+    if (!t.started) throw new Error("还没做过，直接改待办的内容就行");
+    this.save({ ...this.requeue(id, { resume: true }), feedback });
+    return this.runNow(id);
   }
 
   remove(id: string) {
@@ -327,7 +340,9 @@ export class TaskQueue {
       + "额度够用，不用省着，也别做到一半停下来汇报计划——想清楚了就直接动手：改文件、跑命令、出产物。快到上限系统会提醒你。）";
     try {
       if (t.worker && !t.work) { const work = await this.host.prepare?.(t); if (this.get(id)?.status === "cancelled") return; if (work) { t = { ...t, work }; this.save(t); } }
-      const first = t.resume
+      const first = t.resume && t.feedback
+        ? `[待办「${t.title}」做完后主人看过了] ${t.feedback}\n\n（之前的过程都在上面，在原来的结果上改，别从头重做。原来的要求：${t.detail}）\n${budget}\n\n${FINISH_RULE}`
+        : t.resume
         ? `[继续待办「${t.title}」] 上次没做完，接着往下做（之前的过程都在上面）。${t.detail ? `\n原来的要求：${t.detail}` : ""}\n${budget}\n\n${FINISH_RULE}`
         : `[待办「${t.title}」] ${t.detail}\n\n`
           + "（这是主人之前交代、安排在现在执行的待办。主人多半不在旁边：能自己判断的就直接做完，别停下来等确认；"
@@ -392,7 +407,7 @@ export class TaskQueue {
         : verdict.v === "blocked" ? `需要你决定：${verdict.why || "见汇报"}`
         : verdict.v === "none" ? `催了 ${rounds} 轮也没给出「完成」的结论，可能没做完` : "";
       if (!done && guardContinues >= MAX_GUARD_CONTINUES) console.log(`[tasks] 🔋 「${t.title}」续了 ${guardContinues} 轮额度还没做完，先停下（这件事可能太大，拆小一点或明晚接着做）`);
-      this.save({ ...this.get(id)!, status: done ? "done" : "partial", result: body, error: why, resume: false, finished: nowS(), updated: nowS(),
+      this.save({ ...this.get(id)!, status: done ? "done" : "partial", result: body, error: why, resume: false, feedback: undefined, finished: nowS(), updated: nowS(),
         tokens_in: usage.input, tokens_out: usage.output, cost: usage.cost });
       console.log(done ? `[tasks] ✅ 「${t.title}」做完了` : `[tasks] ⏸️  「${t.title}」${why}`);
     } catch (e: any) {

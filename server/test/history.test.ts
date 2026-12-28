@@ -133,6 +133,19 @@ describe("版本记录", () => {
     expect(await t.file_history({ path: path.join(k.root, "config.json") })).toContain("没有版本记录");
   });
 
+  it("一个会话改过的文件合成一份看：从第一次改之前到最后一次改之后；别的会话的、时间范围外的不算", async () => {
+    put("a.md", "一\n"); await history.sweepAll();
+    const step = async (text: string, session: string, f = "a.md") => { put(f, text); await history.sweep("agent-main", "main", "执行命令", session); };
+    await step("二\n", "main:task:1"); await step("三\n", "main:task:1"); await step("新\n", "main:task:1", "b.md");
+    await step("别人\n", "main:task:12", "c.md");
+    const fs1 = await history.bySession("main:task:1");
+    expect(fs1.map((f) => f.path)).toEqual(["a.md", "b.md"]);
+    const d = await history.diff(fs1[0].root, fs1[0].to, "a.md", fs1[0].from);
+    expect(d).toContain("-一\n+三"); expect(d).not.toContain("二");
+    expect(await history.bySession("main:task:1", Date.now() / 1000 + 60)).toEqual([]);
+    expect(await history.bySession("main:task:1", 0, 1)).toEqual([]);
+  });
+
   it("记忆写入、执行命令的一轮都记到她和那个会话头上", async () => {
     await history.sweepAll();
     k.rt.addTools(new Memories(k.rt, null).tools());

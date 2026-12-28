@@ -1,6 +1,7 @@
 // 定时任务：列表 + 新建向导（at/every/cron、会话、投递、活跃时段）；立即运行；运行历史；从 OpenClaw 导入
 import { useState } from "preact/hooks";
 import { api, enc, fmtTime, go, money } from "../api.ts";
+import { ResultReview } from "./diffnotes.tsx";
 import { Badge, Btn, Card, Empty, Err, Field, Input, Select, TextArea, Toggle, confirmDo, toast, toastErr, useInterval, useLoad, usePage } from "../ui.tsx";
 
 export function scheduleText(s: any) {
@@ -161,10 +162,28 @@ function JobForm({ j, done }: { j?: any; done: () => void }) {
   );
 }
 
+/** 每次运行都是全新上下文，意见只发回那个会话下次就忘了：在网页对话里说，让它顺手把任务的指令改好 */
+async function reviseJob(j: any, run: any, text: string) {
+  const lasting = j.kind === "heartbeat" ? "以后每次都适用的，写进你的 HEARTBEAT.md（在原来的基础上改，别丢掉原来的内容）"
+    : j.schedule?.kind === "at" ? "" : `以后每次都适用的，用 cron_update 改任务 ${j.id} 的 message（在下面这份原来的指令上改，别丢掉原来的要求）`;
+  const msg = `关于定时任务「${j.name}」（编号 ${j.id}）${fmtTime(run.started)} 那次：${text}\n\n先按意见把这次的重做给我看。${lasting ? `${lasting}；只针对这一次内容的不用写进去。改了指令的话把新的贴出来给我确认。` : ""}`
+    + (j.message ? `\n\n原来的指令：\n${j.message}` : "") + `\n\n那次的完整输出：\n${run.output}`;
+  const session = `${j.agent}:webchat:${Date.now().toString(36)}`;
+  const r = await fetch("/api/admin/chat?stream=1", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent: j.agent, session, text: msg }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`);
+  void r.text().then((t) => { const e = t.trim().split("\n").map((l) => { try { return JSON.parse(l); } catch { return {}; } }).find((x) => x.type === "error"); if (e) toastErr(new Error(e.error)); }).catch(() => {});
+  go("sessions", `${j.agent}|${session}`);
+}
+
 function JobDetail({ j, reload }: { j: any; reload: () => void }) {
   const [edit, setEdit] = useState(false);
   const [runs, reloadRuns] = useLoad(() => api<any[]>(`/jobs/${enc(j.id)}/runs`), [j.id]);
   const [runPage, runPager] = usePage(runs ?? [], 20);
+  const [open, setOpen] = useState(0);
+  const [agents] = useLoad(() => api<any[]>("/agents"));
+  // 陌生人建的任务，内容可能是他写的：不往你自己的对话里带。外部 agent 改不了我们的定时任务
+  const canReview = !j.untrusted && agents?.some((a) => a.id === j.agent && !a.external);
+  const shown = canReview && runs?.find((r) => r.id === open);
   if (edit) return <JobForm j={j} done={() => { setEdit(false); reload(); }} />;
   return (
     <>
@@ -186,11 +205,15 @@ function JobDetail({ j, reload }: { j: any; reload: () => void }) {
       <Card title="运行历史">
         {runs?.length ? <table><thead><tr><th>时间</th><th>结果</th><th>输出</th><th>token</th><th>费用</th><th>投递</th></tr></thead>
           <tbody>{runPage.map((r: any) => (
-            <tr><td>{fmtTime(r.started)}</td><td><Badge s={r.status} /></td>
+            <tr class={canReview && r.output ? "link" : ""} onClick={() => canReview && r.output && setOpen(open === r.id ? 0 : r.id)}><td>{fmtTime(r.started)}</td><td><Badge s={r.status} /></td>
               <td class="pre clip">{r.error || r.output}</td><td>{r.tokens_in}/{r.tokens_out}</td><td>{money(r.cost)}</td><td><code>{r.delivered || "—"}</code></td></tr>))}</tbody></table>
           : <Empty>暂无记录</Empty>}
         {runPager}
+        {canReview && runs?.some((r) => r.output) && !shown && <small class="muted">点一条记录，看它改了哪些文件、逐行写意见。</small>}
       </Card>
+      {shown && <ResultReview key={shown.id} id={`run-${shown.id}`} agent={j.agent} text={shown.output} session={j.kind === "heartbeat" ? `${j.agent}:heartbeat` : j.session === "main" ? `${j.agent}:main` : `${j.agent}:cron:${j.id}`}
+        since={shown.started} until={(shown.finished ?? shown.started) + 5} label="开个对话让它改" hint="点行号写意见，拖动可以选多行。发出去会开一个新对话：这次的重做，以后都适用的由它改进任务的指令里。"
+        send={(text) => reviseJob(j, shown, text)} />}
     </>
   );
 }

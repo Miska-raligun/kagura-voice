@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "./helpers.ts";
-import { clampRange, compose, locate, makeNote, parsePatch } from "../admin-ui/notes.ts";
+import { clampRange, compose, locate, makeNote, parsePatch, parseText, RESULT_INTRO } from "../admin-ui/notes.ts";
 
 // 用真的 git 出改动，和 external/git.ts 的 patch 同样的参数
 function diff(before: string, after: string) {
@@ -64,5 +64,10 @@ describe("看改动时逐行写意见", () => {
     expect(t).toContain("| -line3\n意见：别删");
     expect(t).toContain("…（还有 8 行）"); expect(t).not.toContain("new-line13");
     expect(t).toContain("另外：跑一下测试");
+  });
+  it("她的回复也能按行批注；内容像改动也不当改动解析", () => {
+    const ls = parseText("标题\n\n- 一条\n@@ -1 +1 @@"), n = makeNote("1", "你的回复", ls, [2, 2], "展开");
+    expect(ls.map((l) => l.now)).toEqual([1, 2, 3, 4]);
+    expect(compose([n], "", RESULT_INTRO)).toContain("1. 你的回复 第 3 行\n| - 一条\n意见：展开");
   });
 });
