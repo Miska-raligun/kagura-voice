@@ -42,6 +42,7 @@ import { initLogFile, installCrashLogging, uncleanLastRun } from "./util/logfile
 import { history } from "./agent/history.ts";
 import { health } from "./agent/health.ts";
 import { startTray } from "./tray.ts";
+import { appWindowExe } from "./util/appwindow.ts";
 import { isGuiProcess, messageBox } from "./util/wingui.ts";
 import { waitForOldProcess, takeRestartNotice, restartSelf } from "./util/restart.ts";
 import { gracefulExit, onShutdown } from "./util/shutdown.ts";
@@ -86,7 +87,7 @@ async function main() {
   closeAsk();
   if (pf === "already-running") {
     // 托盘版：多半是已经在跑的时候又点了开始菜单——那就把管理界面打开
-    if (GUI && !process.argv.includes("--no-browser")) openUrl(`http://localhost:${cfg.adminPort || cfg.port}/admin`);
+    if (GUI && !process.argv.includes("--no-browser")) openAdmin(cfg);
     process.exit(0);
   }
   if (pf === "exit") throw new Error("端口被占用，没有启动。");
@@ -270,7 +271,16 @@ function maybeOpenAdmin(cfg: ReturnType<typeof loadConfig>, setupNeeded: boolean
   // 托盘版没有终端（stdout 不是 TTY）也要能在第一次启动时打开管理界面
   if (cfg.fakeProviders || process.argv.includes("--no-browser") || (!process.stdout.isTTY && !GUI) || fs.existsSync(marker)) return;
   try { fs.writeFileSync(marker, new Date().toISOString()); } catch { return; }
-  openUrl(`http://localhost:${cfg.adminPort || cfg.port}/admin${setupNeeded ? "#/settings/wizard" : ""}`);
+  openAdmin(cfg, setupNeeded ? "#/settings/wizard" : "");
+}
+
+/** 打开管理界面：有自己的窗口程序就用它，没有或起不来就开浏览器 */
+function openAdmin(cfg: ReturnType<typeof loadConfig>, page = "") {
+  const url = `http://localhost:${cfg.adminPort || cfg.port}/admin${page}`, app = appWindowExe();
+  if (!app) return openUrl(url);
+  const p = spawn(app, page ? [`--page=${page}`] : [], { detached: true, stdio: "ignore" });
+  p.on("error", (e) => { console.log(`[window] ⚠️  窗口打不开，改用浏览器: ${e.message}`); openUrl(url); });
+  p.unref();
 }
 
 /** 用系统浏览器打开（WSL 里借 Windows 的 cmd.exe） */

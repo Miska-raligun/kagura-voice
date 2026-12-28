@@ -9,6 +9,7 @@
 //   以上是换整个程序（50MB）。发布里有对得上的代码包（kagura-app-*，不到 2MB）就只换代码，三种安装都一样：下载 → 试跑 → 重启（util/appupdate.ts）
 import fs from "node:fs";
 import path from "node:path";
+import { APP_WINDOW } from "./appwindow.ts";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { gracefulExit } from "./shutdown.ts";
@@ -84,6 +85,8 @@ export function windowsUpdateScript(setup: string, exe: string, log: string, por
     `$log = ${psq(log)}`,
     "function Log($m) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) }",
     "Log 'script-start'",
+    // 正开着窗口的，装完还给它开回来（安装时会被关掉）
+    "$window = Get-Process -Name 'KaguraApp' -ErrorAction SilentlyContinue",
     // 安装包要管理员权限：这里会弹「用户账户控制」。选了「否」会抛错——服务端还在跑，记一笔就走
     `try { $p = Start-Process -FilePath ${psq(setup)} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/KAGURAPORT=${Math.trunc(port)}' -PassThru -ErrorAction Stop }`,
     "catch { Log ('uac-declined ' + $_.Exception.Message); exit 1 }",
@@ -100,6 +103,7 @@ export function windowsUpdateScript(setup: string, exe: string, log: string, por
     "Start-Sleep -Seconds 1",
     `Start-Process -FilePath ${psq(exe)} -ArgumentList '--tray','--no-browser'`,
     "Log 'relaunched'",
+    `if ($window) { try { Start-Process -FilePath ${psq(path.win32.join(path.win32.dirname(exe), APP_WINDOW))} } catch { Log ('window ' + $_.Exception.Message) } }`,
   ].join("\r\n");
 }
 

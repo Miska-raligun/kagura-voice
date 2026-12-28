@@ -1,13 +1,14 @@
-// Windows 托盘图标：打开管理页面 / 打开日志 / 重启服务端 / 退出。
+// Windows 托盘图标：打开 Kagura / 打开日志 / 重启服务端 / 退出。
 // 用 PowerShell + WinForms 的 NotifyIcon 实现，单文件可执行里不需要额外原生依赖；
 // 托盘进程和主进程分开，主进程重启/退出都不影响图标存在（退出菜单会先调 /api/admin/quit 再自己关）。
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { appWindowExe } from "./util/appwindow.ts";
 
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-export function trayScript(port: number, exe: string, url: string, logDir: string): string {
+export function trayScript(port: number, exe: string, url: string, logDir: string, app = ""): string {
   const logPath = `${logDir}\\tray.log`;
   return `
 $ErrorActionPreference = 'Continue'
@@ -24,6 +25,9 @@ if (-not $created) { L 'another tray alive, exit'; exit }
 $exe = ${psQuote(exe)}
 $url = ${psQuote(url)}
 $logDir = ${psQuote(logDir)}
+$app = ${psQuote(app)}
+# 有自己的窗口就用窗口，打不开再用浏览器
+function OpenAdmin { if ($app) { try { Start-Process $app; return } catch { L ('window err: ' + $_.Exception.Message) } }; Start-Process $url }
 $port = ${port}
 # 安装目录里的 icon.ico（神乐的图标）优先；没有再取 exe 自己的图标
 $icoFile = Join-Path (Split-Path $exe) 'icon.ico'
@@ -38,8 +42,8 @@ $ni.Text = 'Kagura 语音助手'
 $ni.Visible = $true
 L 'visible'
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$open = $menu.Items.Add('打开管理页面')
-$open.add_Click({ Start-Process $url })
+$open = $menu.Items.Add('打开 Kagura')
+$open.add_Click({ OpenAdmin })
 $openLog = $menu.Items.Add('打开日志文件夹')
 $openLog.add_Click({ Start-Process explorer.exe $logDir })
 $restart = $menu.Items.Add('重启服务端')
@@ -54,8 +58,8 @@ $quit.add_Click({
   [System.Windows.Forms.Application]::Exit()
 })
 $ni.ContextMenuStrip = $menu
-$ni.add_DoubleClick({ Start-Process $url })
-try { $ni.ShowBalloonTip(5000, 'Kagura', '已启动。右键托盘图标可以打开管理页面、重启或退出。', 'Info'); L 'balloon' } catch { L ('balloon err: ' + $_.Exception.Message) }
+$ni.add_DoubleClick({ OpenAdmin })
+try { $ni.ShowBalloonTip(5000, 'Kagura', '已启动。双击托盘图标打开，右键可以重启或退出。', 'Info'); L 'balloon' } catch { L ('balloon err: ' + $_.Exception.Message) }
 # 服务端被别的途径关掉（/api/admin/quit、任务管理器）时，图标也别一直挂着
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 5000
@@ -78,7 +82,7 @@ export function startTray(port: number, dataDir: string) {
   const exe = process.execPath;
   const url = `http://127.0.0.1:${port}/admin`;
   const logDir = `${dataDir}\\logs`;
-  const script = trayScript(port, exe, url, logDir);
+  const script = trayScript(port, exe, url, logDir, appWindowExe(exe));
   try {
     // 写成 UTF-16（带 BOM）的 .ps1，再用 Start-Process 起一个独立隐藏进程。
     // 直接把 -EncodedCommand 交给 spawn 时，子进程会在当前会话里被带走/静默退出（实测 code=0 什么都不做）。

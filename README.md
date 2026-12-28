@@ -26,7 +26,7 @@
 
 | 系统 | 文件 | 怎么装 |
 |---|---|---|
-| Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 双击安装。会自动放行防火墙、可选开机自启，装完打开设置向导。平时在右下角托盘运行，不占窗口 |
+| Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 双击安装。会自动放行防火墙、可选开机自启，装完打开她自己的窗口，停在设置向导（不用开浏览器）。关掉窗口还在右下角托盘运行 |
 | Debian / Ubuntu | `kagura_x.y.z_amd64.deb` | `sudo apt install ./kagura_*.deb`，再 `systemctl --user enable --now kagura` |
 | 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | `chmod +x` 后运行 |
 | CoreS3 固件（可选） | `kagura-device-x.y.z.zip` | 有 CoreS3 才需要：按包里的「烧录说明.md」上传到设备 |

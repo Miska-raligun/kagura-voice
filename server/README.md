@@ -11,7 +11,7 @@ GitHub Releases 下载对应安装包（打 `v*` tag 时由 `.github/workflows/r
 
 | 系统 | 文件 | 装完 |
 |---|---|---|
-| Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 自动加防火墙规则（程序级、所有网络类型）、可选开机自启；装完启动并打开管理界面 |
+| Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 自动加防火墙规则（程序级、所有网络类型）、可选开机自启；装完打开 Kagura 自己的窗口 |
 | Debian/Ubuntu | `kagura_x.y.z_amd64.deb` | `systemctl --user enable --now kagura`（数据 `~/.local/share/kagura`） |
 | 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | 终端里运行即可 |
 | 设备固件 | `kagura-device-x.y.z.zip` | 按包内「烧录说明.md」上传 |
@@ -311,7 +311,8 @@ Blender 不在默认位置（Windows 的 `C:\Program Files\Blender Foundation\` 
 
 ### Windows 托盘与日志
 
-开始菜单的「Kagura 服务端」和开机自启用的是 `kagura-tray.exe`：不开控制台窗口，右下角托盘图标右键可以打开管理页面、日志文件夹、
+桌面和开始菜单的「Kagura」是 `KaguraApp.exe`：一个独立窗口，里面就是管理界面（用系统自带的 WebView2 显示，没有就退回浏览器），
+服务端没在跑会先拉起来，关掉窗口不影响她。服务端本身是 `kagura-tray.exe`（开机自启的也是它）：不开控制台窗口，右下角托盘图标双击开窗口，右键可以打开窗口、日志文件夹、
 重启、退出。要看实时输出就用「Kagura 服务端（显示窗口，排障用）」。日志始终写在 `<数据目录>/logs/kagura.log`（5MB 滚动，留 3 份）。
 
 ### 在线更新、导出 / 导入、识别档位

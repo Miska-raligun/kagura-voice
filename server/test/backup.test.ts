@@ -251,6 +251,9 @@ describe("在线更新：Windows 安装脚本", () => {
     expect(ps).toContain("'--tray','--no-browser'");
     expect(ps).toContain("'/KAGURAPORT=5000'");                                      // 安装包先按这个端口请服务端自己退出（断开飞书长连接）
     expect(windowsUpdateScript("a", "b", "c", 5077)).toContain("'/KAGURAPORT=5077'");
+    // 更新前开着窗口的，装完开回来：要在安装包关掉它之前看
+    expect(ps.indexOf("Get-Process -Name 'KaguraApp'")).toBeLessThan(ps.indexOf("/VERYSILENT"));
+    expect(ps).toMatch(/if \(\$window\) .*'C:\\Program Files\\Kagura\\KaguraApp\.exe'/);
     expect(ps).not.toMatch(/-Wait/);                                                    // 用 WaitForExit，先取句柄才读得到退出码
     expect(ps).toContain("$null = $p.Handle");
   });

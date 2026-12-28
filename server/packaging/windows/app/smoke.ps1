@@ -1,0 +1,63 @@
+# 桌面窗口冒烟（发版 CI 用，对着装好的程序跑）。用法：smoke.ps1 <安装目录> <截图和日志放哪>
+param($app, $out)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $out | Out-Null
+$exe = Join-Path $app 'KaguraApp.exe'
+$data = Join-Path ([IO.Path]::GetTempPath()) 'kagura-window-smoke'
+Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $data | Out-Null
+# 端口写在 config.json 里（带 BOM，和记事本存的一样）：窗口得自己读对
+[IO.File]::WriteAllText("$data\config.json", '{"port": 5394}', (New-Object Text.UTF8Encoding $true))
+$env:KAGURA_DATA_DIR = $data; $env:KAGURA_MQTT_PORT = '11394'; $env:KAGURA_STREAM_PORT = '15398'; $env:KAGURA_DISC_PORT = '15399'
+$env:KAGURA_FAKE_PROVIDERS = '1'; $env:KAGURA_NO_TRAY = '1'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9394'
+$base = 'http://127.0.0.1:5394'
+function Up { try { (Invoke-RestMethod "$base/health" -TimeoutSec 2).app -eq 'kagura' } catch { $false } }
+function Pages { try { @(Invoke-RestMethod 'http://127.0.0.1:9394/json' -TimeoutSec 2 | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' }) } catch { @() } }
+function Until($what, $sec, $cond) { for ($i = 0; $i -lt $sec * 2; $i++) { if (& $cond) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; throw "没等到：$what" }
+function Shot($name) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+    [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $b.Size); $bmp.Save((Join-Path (Resolve-Path $out) "$name.png"))
+  } catch { Write-Host "截图失败：$_" }
+}
+$p = $null
+try {
+  if (Up) { throw '测试端口上已经有服务端了' }
+  $p = Start-Process $exe -PassThru
+  Until '服务端被窗口拉起来' 60 { Up }
+  Until '窗口里打开了管理界面，第一次停在设置向导' 60 { @(Pages | Where-Object { $_.url -like "$base/admin*#/settings/wizard" }).Count -eq 1 }
+  Until '窗口标题是 Kagura' 10 { $p.Refresh(); $p.MainWindowTitle -eq 'Kagura' }
+  Start-Sleep 3; Shot 'open'
+
+  $second = Start-Process $exe -PassThru
+  Until '第二次点：新进程自己退出' 15 { $second.HasExited }
+  if ($p.HasExited -or (Pages).Count -ne 1) { throw '第二次点之后窗口不对' }
+
+  Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
+  Until '服务端退了' 20 { -not (Up) }
+  Start-Sleep 25; Shot 'server-gone'
+  if ($p.HasExited) { throw '服务端退出把窗口也带走了' }
+  $tray = Start-Process (Join-Path $app 'kagura-tray.exe') -ArgumentList '--tray', '--no-browser' -PassThru
+  Until '服务端又起来' 30 { Up }
+  Start-Sleep 8; Shot 'server-back'
+
+  if (-not $p.CloseMainWindow()) { throw '窗口关不掉' }
+  Until '窗口进程退出' 15 { $p.HasExited }
+  if (-not (Up)) { throw '关窗口把服务端也关了' }
+  if (-not (Test-Path "$env:LOCALAPPDATA\Kagura\window.txt")) { throw '窗口位置没存' }
+
+  # 没有 WebView2 的电脑：指到一个空目录，效果一样
+  $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $data 'no-webview2'
+  $p = Start-Process $exe -PassThru
+  Until '没有 WebView2：退回浏览器，自己退出' 30 { $p.HasExited }
+  if (-not (Select-String -Path "$data\logs\window.log" -Pattern 'fallback' -Quiet)) { throw '没有走退回' }
+  Shot 'fallback'
+} finally {
+  Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER -ErrorAction SilentlyContinue
+  Write-Host '--- window.log'; Get-Content "$data\logs\window.log" -Encoding utf8 -ErrorAction SilentlyContinue
+  Copy-Item "$data\logs\*.log" $out -ErrorAction SilentlyContinue
+  try { Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null } catch {}
+  if ($p -and -not $p.HasExited) { Stop-Process $p -Force }
+}

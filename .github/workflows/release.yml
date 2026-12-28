@@ -123,6 +123,9 @@ jobs:
           node -e 'const fs=require("fs"),f="smoke/bad.cjs",m="const __kagura_import_meta_url";const s=fs.readFileSync(f,"utf8");if(!s.includes(m))process.exit(1);fs.writeFileSync(f,s.replace(m,()=>`if(!process.argv.includes("--version"))setTimeout(()=>{throw new Error("SMOKE-BOOM")},3000);\n`+m))'
           node scripts/app-pack.mjs smoke/good.cjs 99.0.1 smoke/feed
           node scripts/app-pack.mjs smoke/bad.cjs 99.0.2 smoke/feed
+      - name: 编译桌面窗口（KaguraApp.exe）
+        shell: pwsh
+        run: server\packaging\windows\app\build.ps1
       - name: 打安装包（Inno Setup）
         shell: pwsh
         run: |
@@ -156,6 +159,12 @@ jobs:
           Invoke-RestMethod -Method Post http://127.0.0.1:5390/api/admin/quit -TimeoutSec 5 | Out-Null
           Start-Sleep 3
           if (-not $p.HasExited) { Stop-Process $p -Force; throw "退出命令没生效" }
+      - name: 桌面窗口冒烟：服务端没在跑也能打开、第二次点不多开、关窗口不关服务端、没有 WebView2 时退回浏览器
+        shell: pwsh
+        run: server\packaging\windows\app\smoke.ps1 "$env:ProgramFiles\Kagura" server\dist\window-smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: window-smoke, path: server/dist/window-smoke, if-no-files-found: ignore, retention-days: 14 }
       - name: 对安装好的程序跑契约测试（OpenClaw 模式 + 内置 agent 模式）
         run: |
           pip install "paho-mqtt==1.6.1" pytest requests

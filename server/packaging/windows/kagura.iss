@@ -3,7 +3,7 @@
 ; 产物：server\dist\Kagura-Setup-<版本>.exe
 ;
 ; 安装时做三件事（§9）：放可执行文件；加防火墙入站规则（设备要从局域网连进来）；
-; 可选开机自启（启动文件夹里放一个最小化运行的快捷方式）。装完自动启动并打开管理界面的首次设置向导。
+; 可选开机自启（启动文件夹里放一个最小化运行的快捷方式）。装完打开 Kagura 的窗口（KaguraApp.exe，服务端由它拉起），第一次会停在设置向导。
 ; 数据不在安装目录：在 %APPDATA%\Kagura，卸载不删（人设、记忆、对话都在那里）。
 
 #ifndef AppVersion
@@ -49,8 +49,21 @@ Name: "firewall"; Description: "允许局域网里的设备连接（添加 Windo
 Source: "{#Root}\dist\kagura.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 托盘版：同一个程序，可执行文件头标成「图形界面」，启动不开控制台窗口（scripts/gui-exe.mjs 生成）
 Source: "{#Root}\dist\kagura-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 桌面窗口：管理界面的壳（packaging/windows/app/build.ps1 编译）。拆成小文件放在一起，不自解压
+Source: "{#Root}\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\dist\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\packaging\windows\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+
+[InstallDelete]
+; 老版本的快捷方式（打开浏览器的那种），换成上面的窗口版
+Type: files; Name: "{group}\Kagura 服务端.lnk"
+Type: files; Name: "{group}\Kagura 管理界面.lnk"
+Type: files; Name: "{autodesktop}\Kagura 管理界面.lnk"
+
+[UninstallDelete]
+; 窗口的网页缓存和位置（不是她的数据，那些在 %APPDATA%\Kagura）
+Type: filesandordirs; Name: "{localappdata}\Kagura\WebView2"
+Type: files; Name: "{localappdata}\Kagura\window.txt"
 
 [INI]
 Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5000/admin"
@@ -58,12 +71,12 @@ Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "IconFile"
 Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "IconIndex"; String: "0"
 
 [Icons]
-Name: "{group}\Kagura 服务端"; Filename: "{app}\kagura-tray.exe"; Parameters: "--tray"; IconFilename: "{app}\icon.ico"
+Name: "{group}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\icon.ico"
 Name: "{group}\Kagura 服务端（显示窗口，排障用）"; Filename: "{app}\kagura.exe"; IconFilename: "{app}\icon.ico"
-Name: "{group}\Kagura 管理界面"; Filename: "{app}\管理界面.url"; IconFilename: "{app}\icon.ico"
+Name: "{group}\用浏览器打开管理界面"; Filename: "{app}\管理界面.url"; IconFilename: "{app}\icon.ico"
 Name: "{group}\使用说明"; Filename: "{app}\使用说明.txt"
 Name: "{group}\卸载 Kagura"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Kagura 管理界面"; Filename: "{app}\管理界面.url"; IconFilename: "{app}\icon.ico"
+Name: "{autodesktop}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\icon.ico"
 Name: "{userstartup}\Kagura"; Filename: "{app}\kagura-tray.exe"; Parameters: "--tray --no-browser"; IconFilename: "{app}\icon.ico"; Tasks: autostart
 
 [Run]
@@ -73,9 +86,10 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Kagura"" dir=in action=allow program=""{app}\kagura.exe"" enable=yes profile=any"; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Kagura Tray"""; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Kagura Tray"" dir=in action=allow program=""{app}\kagura-tray.exe"" enable=yes profile=any"; Flags: runhidden; Tasks: firewall
-Filename: "{app}\kagura-tray.exe"; Parameters: "--tray"; Description: "现在启动 Kagura（在右下角托盘，会打开管理界面）"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\KaguraApp.exe"; Description: "现在打开 Kagura"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM KaguraApp.exe /F"; Flags: runhidden; RunOnceId: "StopKaguraApp"
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM kagura.exe /F"; Flags: runhidden; RunOnceId: "StopKagura"
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM kagura-tray.exe /F"; Flags: runhidden; RunOnceId: "StopKaguraTray"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Kagura Tray"""; Flags: runhidden; RunOnceId: "DelFirewallTray"
@@ -96,7 +110,10 @@ begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -WindowStyle Hidden -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:' + Port + '/api/admin/quit -TimeoutSec 5 | Out-Null; Start-Sleep -Seconds 3 } catch {}"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
-  // 还没退的（老版本、卡住的）照旧强制结束
+  // 窗口正常关（不加 /F，让它存下位置），还没退的（老版本、卡住的）照旧强制结束
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM KaguraApp.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM KaguraApp.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM kagura-tray.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM kagura.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(1000);

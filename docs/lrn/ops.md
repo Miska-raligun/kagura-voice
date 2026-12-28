@@ -5,11 +5,18 @@
 - **日志与 Windows 托盘（`util/logfile.ts` / `tray.ts`）**：控制台照常输出，同时 tee 到 `<数据目录>/logs/kagura.log`，5MB 滚动、留 3 份。
   `--tray` 用 `Start-Process -WindowStyle Hidden` 起隐藏子进程（**别直接 spawn**：子进程会挂在父控制台上，父进程一退就被关掉；
   且 SEA 的 `process.argv` 有时会多带一次 exe 路径，必须过滤，否则会被当子命令报错）。
-  子进程起服务端后用 PowerShell NotifyIcon 出托盘：打开管理页面 / 打开日志 / 重启 / 退出；退出走 `POST /api/admin/quit`。
+  子进程起服务端后用 PowerShell NotifyIcon 出托盘：打开 Kagura（窗口）/ 打开日志 / 重启 / 退出；退出走 `POST /api/admin/quit`。
   托盘脚本写成 `<数据目录>/logs/tray.ps1`（UTF-16 带 BOM），再用 `Start-Process -File` 起独立隐藏进程——
   **别用 spawn + -EncodedCommand**：实测子进程秒退 code=0、什么都不做；脚本里 `[ref]$created` 前必须先 `$created = $false`，否则 PowerShell 报「无法将 [ref] 应用于不存在的变量」。
   托盘用 `Global\\KaguraTrayMutex` 防重复；定时轮询 `/api/admin/meta`，服务端没了就自己消失。
   隐藏进程设 `KAGURA_NO_PROMPT=1`，preflight 和出错后的「按回车」都不再等待（否则没有窗口时会永久卡住）。
+- **桌面窗口（`KaguraApp.exe`，源码 `packaging/windows/app/`，2026-12，主人「浏览器方式对小白来说还是有点门槛」）**：WinForms + 系统自带的 WebView2，
+  只是 `/admin` 的壳。CI 上用系统自带的 .NET Framework `csc` 编译，**只能写 C# 5**；本地没有 Windows 可以用 `mcs -langversion:5` 先查语法。
+  - 名字不能叫 `Kagura.exe`：Windows 文件名不分大小写，会和 `kagura.exe` 撞上。
+  - 服务端没在跑由它拉起托盘版；关窗口只退出壳，服务端和托盘照旧。服务端没了只盖一层提示，回来了直接揭开、不刷新页面，免得没发出去的字丢了。
+  - 用不了 WebView2 一定要退回（Edge `--app=` → 默认浏览器），别只报错。服务端这边打开窗口走 `util/appwindow.ts`：小更新不带新 exe，文件不在就开浏览器。
+  - 窗口位置和网页缓存放 `%LOCALAPPDATA%\Kagura`，不放数据目录（那里会进备份和导出）。窗口里只放本机服务端的页面，外部链接交给浏览器。
+  - 安装包和更新都要先关它（开着的话 dll 替换不了）；在线更新前开着的，装完由更新脚本开回来。发版 CI 有冒烟（`smoke.ps1`），带截图。
 - **管理界面保存文件要带版本（`routes/admin.ts` 的 `fileVersion` / `staleSave`，2026-11，主人「共享文件是否存在多 agent 的读写并发问题」）**：
   人设 / 记忆文件的编辑框打开以后，她可能 `memory_write` 了、整理改过、别的 agent 改过共享那份；以前保存是整份覆盖，这些就丢了。
   `GET …/file` 返回 `version`（内容 sha1 前 16 位），`PUT` 带回 `base`，对不上就 409（`stale: true`），页面提示「打开之后被改过」、给「重新加载」；
