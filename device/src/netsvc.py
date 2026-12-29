@@ -100,6 +100,9 @@ def _mqtt_callback(topic, msg):
         except Exception as e:
             print("[mqtt] cmd parse error:", e)
             return
+        if cmd.get("action") == "visual":
+            ui.portrait.due = True
+            return
         if cmd.get("action") == "volume":
             # 管理界面调音量：只改一个数、写一个小文件，回调里就地做（入队的话要等空闲，紧跟的试听会按旧音量播）
             hw._volume_set(cmd.get("level"))
@@ -203,6 +206,8 @@ def process_mqtt_queue():
             ui.draw_state("idle")
     if _pending_push:
         _play_push(_pending_push.pop(0))
+    elif ui.portrait.due and not cfg.St.streaming and not cfg.St.sleeping:
+        ui.portrait.sync()
     elif _pending_cmd:
         cmd = _pending_cmd.pop(0)
         action = cmd.get("action")

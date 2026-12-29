@@ -104,7 +104,7 @@ def _wait_until(ready_ms, levels):
                 return True
             if late >= 150:
                 return False
-        if cfg.VISUAL_ENABLED and levels:
+        if (cfg.VISUAL_ENABLED or ui.portrait.active) and levels:
             ui._vis_set_level(levels[step % len(levels)])
             ui.visual_tick()
             step += 1
@@ -830,7 +830,7 @@ def play_wav(data):
     """
     hw._mic_off()
     # 先算包络：播放时按 elapsed 索引，环随语音起伏（不占播放时间）
-    env = _wav_envelope(data) if cfg.VISUAL_ENABLED else []
+    env = _wav_envelope(data) if (cfg.VISUAL_ENABLED or ui.portrait.active) else []
     n = save_wav(data)
     if n < len(data):
         print("play skipped: flash full ({}/{})".format(n, len(data)))

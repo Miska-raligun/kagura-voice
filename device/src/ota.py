@@ -180,13 +180,13 @@ def _fetch_manifest(scope):
         resp.close()
 
 
-def _download(p, n, h, dest):
+def _download(p, n, h, dest, resource=None):
     """下载一个文件到 dest，边写边算 sha256。返回 "" = 成功，否则是错误原因（dest 已删）。"""
     _mkdirs(dest)
     err = ""
     resp = None
     try:
-        resp = urequests.get(cfg.SERVER_BASE + "/device/file?p=" + p, timeout=cfg.REQUEST_TIMEOUT_SHORT)
+        resp = urequests.get(cfg.SERVER_BASE + (resource or "/device/file?p=" + p), timeout=cfg.REQUEST_TIMEOUT_SHORT)
         if resp.status_code != 200:
             err = "http {}".format(resp.status_code)
         else:

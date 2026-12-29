@@ -14,6 +14,7 @@ import ubinascii
 import uos
 
 import cfg
+import portrait
 import hw
 import clock
 
@@ -150,6 +151,8 @@ def _vis_set_level_norm(v):
 def visual_tick(force=False):
     """推进并渲染一帧环形动画。主循环与各轮询循环调用，自带限帧。"""
     global _vis_last, _vis_last_ms, _vis_phase
+    if not force and portrait.tick(_vis_level):
+        draw_state(portrait.owner)
     if not cfg.VISUAL_ENABLED or cfg.St.sleeping or _vis_shades is None:
         return
     now = time.ticks_ms()
@@ -193,7 +196,7 @@ def visual_tick(force=False):
 
 def _vis_wait(duration, levels):
     """等待 duration 秒，其间按 levels（子片 RMS 序列）推进电平动画。"""
-    if not cfg.VISUAL_ENABLED or not levels:
+    if not (cfg.VISUAL_ENABLED or portrait.active) or not levels:
         time.sleep(duration)
         return
     step = duration / len(levels)
@@ -326,6 +329,7 @@ def _ui_invalidate():
     结果就是上一屏画面残留。谁盖了屏幕谁在盖之前调这个。
     """
     global _drawn_key
+    portrait.owner = None
     _drawn_key = None
     _vis_invalidate()
 
@@ -361,7 +365,8 @@ def draw_state(state, force=False):
     # 已知缺图的直接改成 img_bg：要赶在算 key 之前，否则 key 记的是"想画的图"、
     # 屏幕上是"实际画的图"，两者不一致会让缓存判断失去意义。
     # 缺图按**路径**记：同名图在默认目录缺、在角色目录有，是两回事
-    bg_path = img_path(want_bg)
+    portrait.last = portrait.select(state, _vis_level, time.ticks_ms())
+    bg_path = portrait.last or img_path(want_bg)
     if bg_path in _img_missing:
         want_bg = "img_bg"
         bg_path = img_path("img_bg")
@@ -404,9 +409,9 @@ def draw_state(state, force=False):
         img_shown = True
     except Exception as e:
         print("img err:", e)
-        if want_bg != "img_bg":
+        if portrait.last or want_bg != "img_bg":
             _img_missing.add(bg_path)   # 记下来，下次别再白试
-    if not img_shown and want_bg != "img_bg":
+    if not img_shown and (portrait.last or want_bg != "img_bg"):
         try:
             with open(img_path("img_bg"), "rb") as _f:
                 tgt.drawJpg(_f.read(), 0, 0)
@@ -480,7 +485,10 @@ def draw_state(state, force=False):
 
     # ── 7：环形动画切换到新状态（VISUAL_ENABLED=False 时为空操作）──
     # 必须在 push 之后：它直接往屏幕上画，画在画布合成期间会被 push 盖掉
+    level = _vis_level
     _vis_set_state(state, color)
+    if portrait.active and state in ("playing", "broadcast"):
+        _vis_set_level_norm(level)
 
 
 def _mk_canvas(w, h, psram):

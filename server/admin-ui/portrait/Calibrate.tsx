@@ -8,7 +8,7 @@ import {Stage} from "./Stage.tsx";
 const keys=["left","right","mouth","neck"] as const;
 const names=["左眼","右眼","嘴","颈部"];
 const poses={"中性":{eyeOpenL:1,eyeOpenR:1},"闭眼":{eyeOpenL:0,eyeOpenR:0},"开口":{mouthOpen:1},"左转":{headX:-1,gazeX:-1},"右转":{headX:1,gazeX:1},"播放":{}};
-export function Calibrate({skin:s,patch,src,id}:{skin:Skin;patch:(a:Partial<Skin>)=>void;src:(s:string)=>string;id:string}){
+export function Calibrate({skin:s,patch,src,id,onBake}:{onBake:(f:Record<string,string>)=>void;skin:Skin;patch:(a:Partial<Skin>)=>void;src:(s:string)=>string;id:string}){
  const [selected,select]=useState<typeof keys[number]>("left");
  const [history,record]=useState<Rig[]>([]),[redo,forward]=useState<Rig[]>([]);
  const [manual,edit]=useState(false),[zoom,scale]=useState(1);
@@ -41,7 +41,7 @@ export function Calibrate({skin:s,patch,src,id}:{skin:Skin;patch:(a:Partial<Skin
  <Btn onClick={()=>{validateRig(r);edit(false)}}>检查锚点</Btn>
  </div></div>
  <div class="actions">{Object.keys(poses).map(k=><Btn small onClick={()=>{setPose(k as keyof typeof poses);edit(false)}}>{k}</Btn>)}</div>
- <Core key={JSON.stringify([r,s.scene])} s={s} src={src} update={update}/>
+ <Core onBake={onBake} key={JSON.stringify([r,s.scene])} s={s} src={src} update={update}/>
  </>}
  </div>
 }

@@ -66,6 +66,7 @@ def setup():
 
     netsvc.discover_server()
     netsvc.fetch_role()           # 角色专属背景图：要在第一次 draw_state 前定下来
+    ui.portrait.boot()
     ota.boot()                    # 管理界面离线期间传的图，开机补上（没变化就什么都不下）
     diag._boot_report()
     clock.sync_rtc()

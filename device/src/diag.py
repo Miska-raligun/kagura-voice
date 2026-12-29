@@ -242,6 +242,8 @@ def heartbeat_tick():
         "vol": hw._volume,     # 当前音量（0.1~1.0），管理界面的滑块显示它
     }
     payload.update(_ota_info)    # fw / res / fwv：管理界面据此判断设备文件是不是最新
+    import portrait
+    payload.update(portrait.info())
     try:
         payload["rssi"] = wifisetup._wlan.status("rssi")
     except Exception:

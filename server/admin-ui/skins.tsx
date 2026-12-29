@@ -18,7 +18,7 @@ import {
 } from "../src/appearance.ts";
 
 type Assets = Record<string, string>;
-type Draft = {draftId:string; job?:string; skin: Skin; assets: Assets; locks: string[] };
+type Draft = {frames?:Assets;draftId:string; job?:string; skin: Skin; assets: Assets; locks: string[] };
 type Revision = { version: number; skin: Skin };
 const path = (id: string) => "/agents/" + enc(id) + "/skins";
 const drafts = new Map<string, Draft>();
@@ -118,7 +118,7 @@ async function save(id: string, d: Draft, base: number) {
   const assets: Assets = {};
   for (const l of layers) if (d.assets[skin[l]]) assets[skin[l]] = d.assets[skin[l]];
   if(skin.closed&&d.assets[skin.closed]) assets[skin.closed]=d.assets[skin.closed];
-  return api<Revision[]>(path(id), { body: { base, skin, assets } });
+  return api<Revision[]>(path(id), { body: { base, skin, assets,frames:d.frames } });
 }
 export type NewLook = { current: (id: string) => Promise<void> };
 export async function afterCreate(ref: NewLook, id: string) {
@@ -169,7 +169,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
       delete skin.rig;delete skin.closed;
       toast("人物已更换，请重新绑定和校准闭眼帧");
     }
-    change({ ...d, job:undefined, skin, assets });
+    change({ ...d, frames:skin.portrait!==s.portrait||skin.scene!==s.scene||skin.rig!==s.rig?undefined:d.frames,job:undefined, skin, assets });
   };
   const reset = (skin: Skin) => {
     add([]);
@@ -292,7 +292,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
       }else next[slot]=key;
      }
      if(n===seq.current){
-      change({...d,job:undefined,skin:{...s,...next},assets});
+      change({...d,job:undefined,frames:next.scene?undefined:d.frames,skin:{...s,...next},assets});
       toast(result.state==="interrupted"?"结果未知，请先查询服务商，勿重复付费":result.state+" · 请预览后再应用")
      }
      return;
@@ -349,7 +349,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
           catch(e){toastErr(e)}finally{URL.revokeObjectURL(url)}
         }}/></label>
       </div>
-      <Calibrate key={s.portrait} id={id} skin={s} patch={patch} src={k=>source(id,k,d.assets)}/>
+      {d.frames&&<small>已烘焙，应用外观后发布设备包</small>}<Calibrate onBake={frames=>change({...d,frames})} key={s.portrait} id={id} skin={s} patch={patch} src={k=>source(id,k,d.assets)}/>
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>
           {url("scene") && <img class="scene" src={url("scene")} />}

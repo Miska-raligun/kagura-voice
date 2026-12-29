@@ -18,3 +18,9 @@ Linux Chromium SwiftShader 隔离假服务，上传 neutral.png、自动绑定�
 src/visual/jobs.ts、routes/admin.ts、admin-ui/skins.tsx、portrait/drafts.ts、pages/external.tsx。原生与 ACP 复用 Workshop，终端隐藏。原图留本机 IndexedDB，草稿在工坊恢复。选好人物后可本地裁切、取色、绑定。可选原有 KAGURA_IMAGE_BASE、KAGURA_IMAGE_MODEL、KAGURA_IMAGE_PRICE、KAGURA_IMAGE_KEY，确认逐项描述、参考图和次数后提交。服务端 appearance-jobs 记录任务与结果，重启中断不自动重试。草稿与历史皮肤分别管理，v2 JSON 校验图片摘要。取消无法退还在途费用。无外部调用实测。
 
 server 运行 npm run typecheck、tsc -p admin-ui --noEmit、vitest run test/{jobs,skins,visual,admin-ui}.test.ts 通过 20 项，模拟重复、部分失败、取消迟到。限制为原图与草稿仅在同源浏览器保留，任务清理需人工处理，未接供应商账单或任务查询。生成的独立全图仅作状态图，需人工审核对齐。历史最多 32 版。
+
+## 4 · CoreS3
+
+src/visual/core.ts、skins、portrait/Core、device/src/portrait.py 与 app、ui、snd、ota、diag、netsvc。应用时保存离屏 JPEG 清单，服务端限尺寸、解码与去重。只改颜色复用包。固件沿用主循环，独立于音量环，屏幕失效停止；空闲主动拉取，分离代码升级与外观通知。文件哈希校验、首帧离屏试绘和校验双槽。只对声明 visual=1 的新固件开放。
+
+vitest run test/visual-core.test.ts 2 通过。python tools/test_portrait.py 模拟 LCD，A→B→A 三个独立资源下载 3 次，测试息屏、相机、音量、断电和空间不足。python -m compileall -q device/src、python tools/pack_device.py local /tmp 成功。无真机，未部署。RGB565 仅编码和边界测试，未启用裸像素或混合播放，未验证 UIFlow2 批量接口、字节序、音频、内存及 p50/p95。JPEG 约 120 ms 限帧，实机性能未知。未做自动缓存回收。
