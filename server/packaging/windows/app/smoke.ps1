@@ -60,14 +60,16 @@ try {
   if (-not (Up)) { throw '关窗口把服务端也关了' }
   if (-not (Test-Path "$env:LOCALAPPDATA\Kagura\window.txt")) { throw '窗口位置没存' }
 
-  # 没有 WebView2 的电脑：指到一个空目录，效果一样
+  # 没有 WebView2 的电脑：指到一个空目录，效果一样。数据目录也得换新的：
+  # 上一个窗口的 WebView2 浏览器进程可能还活着、共用旧数据目录，那样空目录根本不会被用上
   $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $data 'no-webview2'
+  $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $data 'fresh-webview2-data'
   $p = Start-Process $exe -PassThru
   Until '没有 WebView2：退回浏览器，自己退出' 30 { $p.HasExited }
   if (-not (Select-String -Path "$data\logs\window.log" -Pattern 'fallback' -Quiet)) { throw '没有走退回' }
   Shot 'fallback'
 } finally {
-  Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER -ErrorAction SilentlyContinue
+  Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
   Write-Host '--- window.log'; Get-Content "$data\logs\window.log" -Encoding utf8 -ErrorAction SilentlyContinue
   Copy-Item "$data\logs\*.log" $out -ErrorAction SilentlyContinue
   try { Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null } catch {}
