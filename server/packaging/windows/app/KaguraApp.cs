@@ -222,7 +222,8 @@ class MainWindow : Form {
     };
     core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; if (e.IsUserInitiated) Outside(e.Uri); };
     core.NavigationCompleted += delegate(object s, CoreWebView2NavigationCompletedEventArgs e) {
-      Program.Log("页面 " + (e.IsSuccess ? "ok" : "失败 " + e.WebErrorStatus));
+      // 带上停在哪一页：出问题时看日志就知道，冒烟也靠它确认第一次停在设置向导
+      Program.Log("页面 " + (e.IsSuccess ? "ok " : "失败 " + e.WebErrorStatus + " ") + core.Source);
       if (!e.IsSuccess) return;                              // 服务端刚好没了：Watch 会盖上提示
       loaded = true; misses = 0; cover.Visible = false; web.Focus();
     };

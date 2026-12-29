@@ -15,10 +15,11 @@ Remove-Item Env:KAGURA_FAKE_PROVIDERS -ErrorAction SilentlyContinue
 $env:KAGURA_NO_TRAY = '1'
 # 第一次打开的判定看 WebView2 数据目录在不在，先清掉保证是「第一次」
 Remove-Item "$env:LOCALAPPDATA\Kagura\WebView2" -Recurse -Force -ErrorAction SilentlyContinue
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9394'
 $base = 'http://127.0.0.1:5394'
 function Up { try { (Invoke-RestMethod "$base/health" -TimeoutSec 2).app -eq 'kagura' } catch { $false } }
-function Pages { try { @(Invoke-RestMethod 'http://127.0.0.1:9394/json' -TimeoutSec 2 | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' }) } catch { @() } }
+# 窗口停在哪一页看它自己写的 window.log（页面 ok <url>）。别用 WebView2 远程调试口查：
+# CI 上 --remote-debugging-port 开了也查不到页面，setup_needed 和页面本身都是对的
+function WindowLog { Get-Content "$data\logs\window.log" -Encoding utf8 -ErrorAction SilentlyContinue }
 function Until($what, $sec, $cond) { for ($i = 0; $i -lt $sec * 2; $i++) { if (& $cond) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; throw "没等到：$what" }
 function Shot($name) {
   try {
@@ -33,10 +34,9 @@ try {
   $p = Start-Process $exe -PassThru
   Until '服务端被窗口拉起来' 60 { Up }
   try {
-    Until '窗口里打开了管理界面，第一次停在设置向导' 60 { @(Pages | Where-Object { $_.url -like "$base/admin*#/settings/wizard" }).Count -eq 1 }
+    Until '窗口里打开了管理界面，第一次停在设置向导' 60 { [bool](WindowLog | Select-String -Pattern '页面 ok .*#/settings/wizard' -Quiet) }
   } catch {
-    # 超时先把现场打出来再抛：窗口到底停在哪页、服务端认不认需要设置
-    Write-Host "Pages: $((Pages | ForEach-Object { $_.url }) -join ', ')"
+    # 超时先把现场打出来再抛：服务端认不认需要设置（窗口日志在 finally 里打）
     try { Write-Host "overview setup_needed: $((Invoke-RestMethod "$base/api/admin/overview" -TimeoutSec 5).setup_needed)" } catch { Write-Host "overview 读不到：$_" }
     throw
   }
@@ -45,7 +45,7 @@ try {
 
   $second = Start-Process $exe -PassThru
   Until '第二次点：新进程自己退出' 15 { $second.HasExited }
-  if ($p.HasExited -or (Pages).Count -ne 1) { throw '第二次点之后窗口不对' }
+  if ($p.HasExited -or @(Get-Process KaguraApp -ErrorAction SilentlyContinue).Count -ne 1) { throw '第二次点之后窗口不对' }
 
   Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
   Until '服务端退了' 20 { -not (Up) }
