@@ -83,7 +83,7 @@ function filesOf(dataDir: string, id: string): { files: string[]; sqlite: string
     const wsDir = (sub: string, skip?: (r: string) => boolean) => walk(path.join(ws, sub), skip).map((f) => `${base}/workspace/${sub ? sub + "/" : ""}${f}`);
     const topMd = isDir(ws) ? fs.readdirSync(ws).filter((f) => f.endsWith(".md") && !MEM_FILES.includes(f) && fs.statSync(path.join(ws, f)).isFile()) : [];
     switch (part as AgentPart) {
-      case "profile": return { files: [...file(`${base}/agent.json`), ...topMd.map((f) => `${base}/workspace/${f}`)], sqlite: [] };
+      case "profile": return { files: [...file(`${base}/agent.json`), ...file(`${base}/appearance.json`), ...dir(`${base}/portraits`), ...topMd.map((f) => `${base}/workspace/${f}`)], sqlite: [] };
       case "memory": return { files: [...MEM_FILES.flatMap((f) => file(`${base}/workspace/${f}`)), ...wsDir("memory"), ...wsDir("topics"), ...file(`${base}/recall_eval.json`)], sqlite: [] };
       case "skills": return { files: [...wsDir("skills"), ...wsDir("extensions")], sqlite: [] };
       case "sessions": return { files: [], sqlite: file(`${base}/agent.sqlite`) };
@@ -122,7 +122,7 @@ export function catalog(dataDir: string): CatalogItem[] {
   for (const a of agentIds(dataDir)) {
     const g = `Agent：${a.name}（${a.id}）`;
     items.push(
-      { id: `agent:${a.id}:profile`, group: g, label: "人设与定义（agent.json、SOUL.md、IDENTITY.md、USER.md……）", bytes: size(`agent:${a.id}:profile`), default: true },
+      { id: `agent:${a.id}:profile`, group: g, label: "人设、外观与定义（agent.json、SOUL.md、IDENTITY.md、USER.md……）", bytes: size(`agent:${a.id}:profile`), default: true },
       { id: `agent:${a.id}:memory`, group: g, label: "记忆（MEMORY.md、每日笔记）", bytes: size(`agent:${a.id}:memory`), default: true },
       { id: `agent:${a.id}:skills`, group: g, label: "专属技能与扩展", bytes: size(`agent:${a.id}:skills`), default: true },
       { id: `agent:${a.id}:sessions`, group: g, label: "会话记录与用量统计", bytes: size(`agent:${a.id}:sessions`), default: true, note: "分享给别人时一般不勾" },
@@ -242,7 +242,7 @@ export function itemOf(rel: string): string | null {
   const m = /^agents\/([^/]+)\/(.+)$/.exec(rel);
   if (m) {
     const [, aid, rest] = m;
-    const part = rest === "agent.json" || /^workspace\/[^/]+\.md$/.test(rest) && !MEM_FILES.includes(rest.slice(10)) ? "profile"
+    const part = rest === "agent.json" || rest === "appearance.json" || rest.startsWith("portraits/") || /^workspace\/[^/]+\.md$/.test(rest) && !MEM_FILES.includes(rest.slice(10)) ? "profile"
       : MEM_FILES.some((f) => rest === `workspace/${f}`) || rest.startsWith("workspace/memory/") || rest.startsWith("workspace/topics/") || rest === "recall_eval.json" ? "memory"
       : rest.startsWith("workspace/skills/") || rest.startsWith("workspace/extensions/") ? "skills"
       : rest === "agent.sqlite" ? "sessions" : "files";

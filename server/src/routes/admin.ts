@@ -6,7 +6,9 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readConfigFile } from "../config.ts";
-import { json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
+import { readSkins, saveSkin, imageType, imageService, generate } from "../skins.ts";
+import { localId } from "../appearance.ts";
+import { bytes, json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
 import type { Ctx } from "../ctx.ts";
 import type { AgentSystem } from "../agent/system.ts";
 import { DEFAULT_AGENT_NAME, SOUL_FILES, templates } from "../agent/registry.ts";
@@ -200,6 +202,17 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   }));
   get("/api/admin/models", () => json({ default: models.defaultRef(), cheap: models.cheapRef(), models: models.list() }));
 
+  get("/api/admin/appearance", () => json({ service: imageService() }));
+  post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
+  const skins = "/api/admin/agents/<id>/skins";
+  get(skins, req => json(readSkins(agentOr404(req.params.id).dir)));
+  post(skins, req => json(saveSkin(agentOr404(req.params.id).dir, req.json())));
+  get(skins + "/<image>", req => {
+    if (!localId(req.params.image)) return json({error:"图片不存在"},404);
+    const file = path.join(agentOr404(req.params.id).dir, "portraits", req.params.image);
+    const data = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    return data && imageType(data) ? bytes(data,imageType(data),{"X-Content-Type-Options":"nosniff"}) : json({error:"图片不存在"},404);
+  });
   // ── Agents ──
   get("/api/admin/agents", () => json(registry.list().map((a) => view(a.id))));
   post("/api/admin/agents", (req) => {

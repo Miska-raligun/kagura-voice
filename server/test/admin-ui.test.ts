@@ -138,3 +138,28 @@ it("网页聊天：她在回复时排了一条，切到别的页面再回来：�
   await until(() => again.textContent).toContain("排队中");
   expect(calls.filter((c) => c.method === "POST" && c.path === "/chat")).toEqual([]);
 });
+
+it("角色切换：不同会话保留各自的输入草稿", async () => {
+  const agents = [{id:"main",name:"A"},{id:"other",name:"B"}];
+  const routes: Record<string,()=>unknown> = {"GET /agents":()=>agents};
+  for (const a of agents) {
+    const base="/agents/"+a.id+"/sessions";
+    const key=encodeURIComponent(a.id+":webchat:skin-test");
+    routes["GET "+base]=()=>[];
+    routes["GET "+base+"/"+key]=()=>({messages:[]});
+    routes["GET "+base+"/"+key+"/live"]=()=>ndjson({type:"idle"});
+  }
+  serve(routes);
+  const props=(id:string)=>({arg:id+"|"+id+":webchat:skin-test"});
+  const root=mount(Sessions,props("main"));
+  const box=()=>all(root,"textarea")[0];
+  await until(box).toBeDefined();
+  type(box(),"只给 A 的话");
+  await until(()=>box().value).toBe("只给 A 的话");
+  render(h(Sessions,props("other")),root);
+  await until(()=>box()?.value).toBe("");
+  type(box(),"只给 B 的话");
+  await sleep(30);
+  render(h(Sessions,props("main")),root);
+  await until(()=>box()?.value).toBe("只给 A 的话");
+});

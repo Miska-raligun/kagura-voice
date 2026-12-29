@@ -1,10 +1,11 @@
 // 会话（含网页聊天）：按 agent 浏览所有会话，任意会话都能接着聊；「新对话」开一个新的网页会话；
 // 回复边生成边显示（Markdown 渲染）；可以发图片（选择 / 粘贴 / 拖进来）和文件；压缩、导出、清空上下文、删除。
 // 路由：#/sessions/<agent>|<会话 key>
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc, fmtTime, go, money } from "../api.ts";
 import { ask, Btn, Card, Empty, Err, Pop, SideList, Split, TextArea, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
-import { AgentPicker, Message, useAgentId } from "./common.tsx";
+import { useSkin, TabFace, palette, source } from "../skins.tsx";
+import { SpeakerLabel, Speaker, Message } from "./common.tsx";
 import { renderMarkdown } from "../md.ts";
 import { A2ADock } from "./a2a.tsx";
 
@@ -30,20 +31,50 @@ function sourceOf(agent: string, s: { key: string; channel: string }): { group: 
 }
 const GROUPS: [string, string][] = [["", "全部"], ["main", "主会话"], ["web", "网页"], ["device", "设备"], ["im", "IM"], ["bg", "后台"]];
 
+const recent = new Map<string,string>();
+const scroll = new Map<string,number>();
+const drafts = new Map<string,{text:string;images:Img[];files:Att[]}>();
+function fresh(id:string) { return id+":webchat:"+Date.now().toString(36); }
+function hidden() { try { return localStorage.getItem("kg-hide-art")==="1"; } catch { return false; } }
+
 export function Sessions({ arg }: { arg: string }) {
-  const agent = useAgentId(arg);
-  const key = arg.split("|").slice(1).join("|");
-  const [list, reload, err] = useLoad(() => (agent ? api<any[]>(`/agents/${enc(agent)}/sessions`) : Promise.resolve([])), [agent]);
+  const [agents] = useLoad(()=>api<any[]>("/agents"));
+  const agent = arg.split("|")[0] || agents?.[0]?.id || "";
+  const requested = arg.split("|").slice(1).join("|");
+  const explicit = requested.startsWith(agent+":") ? requested : "";
+  const [hide,setHide] = useState(hidden);
+  const [drawer,open] = useState(false);
+  const skin = useSkin(agent);
+  const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"}>();
+  const name = agents?.find(a=>a.id===agent)?.name || agent;
+  if (agent && (explicit || !recent.has(agent))) recent.set(agent,explicit || fresh(agent));
+  const key = recent.get(agent) || "";
+  const state = mood?.id===key ? mood.state : "idle";
+  const art = skin && source(agent,skin[state] || skin.portrait);
+  const scene = skin && source(agent,skin.scene);
+  useEffect(()=>open(false),[arg]);
+  const [index, reload, err] = useLoad(async () => ({ agent, list:agent ? await api<any[]>(`/agents/${enc(agent)}/sessions`) : [] }), [agent]);
+  const list = index && index.agent===agent ? index.list : [];
   // 飞书、设备、heartbeat 随时会新开会话 / 开始回复：列表每 5 秒刷新一次
   useInterval(reload, 5000);
   const [group, setGroup] = useState("");
   const shown = (list ?? []).filter((s) => !group || sourceOf(agent, s).group === group);
-  const newChat = () => go("sessions", `${agent}|${agent}:webchat:${Date.now().toString(36)}`);
+  const select = (id:string,k:string) => {open(false);go("sessions",id+"|"+k);};
+  const newChat = () => select(agent,fresh(agent));
   return (
-    <>
-      <AgentPicker page="sessions" value={agent} />
-      <Split left={<>
-        <Btn kind="primary" onClick={newChat}>＋ 新对话</Btn>
+    <div class={"studio"+(drawer?" history-open":"")} style={skin?palette(skin):{}}>
+      <div class="stage">
+        <div class="switcher">
+          <div class="cast">{agents?.map(a=><button key={a.id} aria-pressed={agent===a.id}
+            onClick={()=>select(a.id,recent.get(a.id) || fresh(a.id))}>
+            <TabFace id={a.id} name={a.name}/>{a.name}</button>)}</div>
+          <button title="会话历史与定时任务消息" aria-expanded={drawer} onClick={()=>open(!drawer)}>历史</button>
+          <button title="新对话" onClick={newChat}>＋</button>
+          <button class="toggle-art" onClick={()=>{setHide(!hide);try{localStorage.setItem("kg-hide-art",hide?"0":"1");}catch{}}}>{hide?"显示":"隐藏"}立绘</button>
+        </div>
+        {drawer && <button class="veil" aria-label="关闭历史" onClick={()=>open(false)}/>}
+        <Split left={<>
+        <div class="actions"><Btn kind="primary" onClick={newChat}>＋ 新对话</Btn><Btn onClick={()=>open(false)}>关闭</Btn></div>
         <Err msg={err} />
         <div class="chips">{GROUPS.map(([g, l]) => {
           const n = g ? (list ?? []).filter((s) => sourceOf(agent, s).group === g).length : (list ?? []).length;
@@ -53,31 +84,50 @@ export function Sessions({ arg }: { arg: string }) {
           match={(x: any, q) => `${x.title} ${x.key} ${sourceOf(agent, x).label}`.toLowerCase().includes(q)}
           empty={<Empty>暂无会话</Empty>}
           render={(x: any) => (
-            <li class={x.key === key ? "on" : ""} onClick={() => go("sessions", `${agent}|${x.key}`)}>
+            <li class={x.key === key ? "on" : ""} onClick={() => select(agent,x.key)}>
               <b>{x.title || x.key.slice(agent.length + 1)}</b>
               <small>{sourceOf(agent, x).label} · {x.messages} 条 · {fmtTime(x.updated)}{x.busy ? " · 回复中" : ""}</small>
             </li>)} />
+        {drawer && <Inbox key={agent} agent={agent} />}
       </>}>
-        {key ? <Conversation key={key} agent={agent} skey={key} onChange={reload} /> : <Inbox agent={agent} onNew={newChat} />}
+        <Speaker.Provider value={{id:agent,name,skin}}>
+          {key && <Conversation key={key} agent={agent} name={name} skey={key} onChange={reload}
+            mood={state=>setMood({id:key,state})}/>}
+        </Speaker.Provider>
       </Split>
-    </>
+      </div>
+      {!hide && skin && (art || scene) && <figure key={agent} class="portrait">
+        {scene && <img class="scene" src={scene} alt=""/>}
+        {art && <img class="art" src={art} alt={name} onError={e=>{const el=e.currentTarget;const fallback=source(agent,skin.portrait);if(fallback && el.getAttribute("src")!==fallback)el.src=fallback;else el.hidden=true;}}/>}
+        <figcaption><i>✦</i> {skin.name}</figcaption>
+      </figure>}
+    </div>
   );
 }
 
 /** 没选会话时：说明 + 投递到网页聊天的定时任务结果 */
-function Inbox({ agent, onNew }: { agent: string; onNew: () => void }) {
+function Inbox({ agent }: { agent: string }) {
   const [runs] = useLoad(() => api<any[]>("/job-runs?limit=100"));
   const inbox = (runs ?? []).filter((r) => r.delivered === "webchat" && r.agent === agent).slice(0, 10);
   return (
     <>
-      <Card title="会话">
-        <p class="muted">设备、网页、IM、定时任务与 agent 间通信的全部会话。</p>
-        <Btn kind="primary" onClick={onNew}>＋ 新对话</Btn>
-      </Card>
       {inbox.length > 0 && <Card title="定时任务消息">{inbox.map((r) => (
         <div class="msg a"><div class="who">任务 {r.job} · {fmtTime(r.started)}</div><div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(r.output) }} /></div>))}</Card>}
     </>
   );
+}
+
+function Activity({ agent }: {agent:string}) {
+  const [data,reload] = useLoad(()=>api("/overview"));
+  useInterval(reload,10000);
+  const devices = data?.devices?.filter((x:any)=>x.agent===agent && x.online) ?? [];
+  const runs = data?.runs?.filter((x:any)=>x.agent===agent) ?? [];
+  return <div class="activity">
+    {runs.map((r:any)=><a onClick={()=>go("sessions",agent+"|"+r.session)}>
+      {r.stage} · {r.tool || r.purpose} · {r.secs} 秒<progress aria-label="执行中"/></a>)}
+    {devices.map((x:any)=><a onClick={()=>go("devices")}>{x.name || x.id} · 在线</a>)}
+    {data?.setup_needed && <a onClick={()=>go("settings","wizard")}>尚未配置模型 · 打开设置向导 →</a>}
+  </div>;
 }
 
 interface LiveRun { purpose: string; channel: string; since: number; messages: any[]; partial: { thinking: string; text: string }; tools: string[]; trace?: string }
@@ -171,9 +221,9 @@ interface Queued { id: number; text: string; images: Img[]; files: Att[] }
 /** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
 const queues = new Map<string, Queued[]>();
 
-function Conversation({ agent, skey, onChange }: { agent: string; skey: string; onChange: () => void }) {
+function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood:(v:"idle"|"think"|"listen"|"speak")=>void; agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
-  const [s, reload] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
+  const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const isExternal = !!agents?.find((a) => a.id === agent)?.external;
   const [run, known] = useLive(base, async () => { await reload(); setPending(null); onChange(); });
@@ -191,8 +241,11 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
     else if (!run) setDock((d) => (d && d.live ? { ...d, live: false } : d));
   }, [run]);
   // 只在本来就停在最底下时跟着滚：往上翻看之前的消息 / 详情图标时，生成中每来一个字都把人拽回底部，图标从鼠标下溜走、详情一直闪
-  const stick = useRef(true);
-  useEffect(() => { stick.current = true; }, [skey]);
+  const stick = useRef(!scroll.has(skey));
+  useLayoutEffect(() => {
+    if(box.current && scroll.has(skey)) box.current.scrollTop=scroll.get(skey)!;
+  }, [!!s]);
+  useEffect(()=>{mood(run?.partial.text?"speak":run || sending?"think":"idle");},[!!run,!!run?.partial.text,sending]);
   useEffect(() => {
     const el = box.current;
     // 鼠标正停在某个详情图标上 / 详情固定着：先别滚
@@ -249,7 +302,7 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
     catch (e: any) { if (!/已经结束/.test(String(e?.message))) toastErr(e); }
   };
 
-  if (!s) return <div class="muted">加载中…</div>;
+  if (!s) return loadError ? <Err msg={loadError}/> : <div class="muted">加载中…</div>;
   const msgs = (s.messages ?? []).filter((m: any) => !m.compacted || showOld);
   const old = (s.messages ?? []).length - msgs.length;
   // 系统事件（压缩等）按时间穿插：已压缩的消息隐藏时，早于第一条可见消息的事件也不显示
@@ -261,12 +314,13 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
       <Btn small onClick={() => download(`${skey.replace(/:/g, "_")}.json`, JSON.stringify(s, null, 2))}>导出</Btn>
       <Btn small onClick={confirmDo("清空上下文？历史记录保留。", async () => { await api(`${base}/reset`, { body: {} }); toast("已清空上下文"); reload(); })}>清空上下文</Btn>
       <Btn small kind="danger" onClick={confirmDo("永久删除此会话的全部记录？", async () => {
-        try { if (!(await removeSession(agent, skey, base))) return; toast("已删除"); onChange(); go("sessions", agent); } catch (e) { toastErr(e); }
+        try { if (!(await removeSession(agent, skey, base))) return; recent.set(agent,fresh(agent)); drafts.delete(skey); scroll.delete(skey); toast("已删除"); onChange(); go("sessions", agent); } catch (e) { toastErr(e); }
       })}>删除</Btn></>}>
       {s.summary && <details class="summary"><summary><b>较早对话的摘要</b></summary><div>{s.summary}</div></details>}
-      <div class="msgs" ref={box} onScroll={(e) => { const el = e.currentTarget as HTMLDivElement; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+      <div class="msgs" ref={box} onScroll={(e) => { const el = e.currentTarget as HTMLDivElement; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; if(stick.current)scroll.delete(skey);else scroll.set(skey,el.scrollTop); }}>
         {old > 0 && <a class="muted small" onClick={() => setShowOld(true)}>还有 {old} 条已清空 / 已压缩的记录</a>}
-        {!msgs.length && !run && !pending && <Empty>支持粘贴或拖入图片与文件</Empty>}
+        {!msgs.length && !run && !pending && <div class="hello"><h1>{["凌晨好","早上好","下午好","晚上好"][Math.floor(new Date().getHours()/6)]}，<br/>{name} 在这里。<i>✦</i></h1>
+          <p>今天想做点什么？</p><small>支持粘贴或拖入图片与文件</small><Activity agent={agent}/></div>}
         {evs.lead.length > 0 && <div class="turnmeta"><CompactPop events={evs.lead} /></div>}
         {msgs.map((m: any, i: number) => <>
           <Message m={m} agent={agent} />
@@ -275,13 +329,13 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
         {evs.tail.length > 0 && <div class="turnmeta"><CompactPop events={evs.tail} /></div>}
         {pending && !run?.messages.length && <>
           <Message m={{ msg: pending }} agent={agent} />
-          <div class="msg a"><div class="who">助手 <small class="muted">{run ? "整理上下文…" : "排队中…"}</small></div></div>
+          <div class="msg a"><div class="who"><SpeakerLabel/> <small class="muted">{run ? "整理上下文…" : "排队中…"}</small></div></div>
         </>}
         {run && (run.messages.length > 0 || !pending) && <>
           {run.channel !== "webchat" || PURPOSE[run.purpose] ? <div class="muted small">— {PURPOSE[run.purpose] ?? CHANNEL[run.channel] ?? run.channel} 发起的一轮，进行中 —</div> : null}
           {run.messages.map((m) => <Message m={{ msg: m }} agent={agent} />)}
           <div class="msg a">
-            <div class="who">助手 <small class="muted">{run.tools.length ? "执行工具…" : run.partial.text ? "回复中…" : !run.messages.length ? "整理上下文…" : "思考中…"}</small></div>
+            <div class="who"><SpeakerLabel/> <small class="muted">{run.tools.length ? "执行工具…" : run.partial.text ? "回复中…" : !run.messages.length ? "整理上下文…" : "思考中…"}</small></div>
             {run.partial.thinking && <details class="think" open><summary>思考</summary>{run.partial.thinking}</details>}
             {run.tools.map((t) => <div class="tool">🔧 <code>{t}</code> <span class="muted">执行中…</span></div>)}
             {run.partial.text && <div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(run.partial.text) }} />}
@@ -295,7 +349,7 @@ function Conversation({ agent, skey, onChange }: { agent: string; skey: string; 
           </div>))}
       </div>
       {dock && <A2ADock key={dock.trace} trace={dock.trace} live={dock.live} onClose={() => { setDockClosed(dock.trace); setDock(null); setDockSmall(false); }} onSmall={setDockSmall} />}
-      <Composer busy={busyNow} back={back} onSend={(t, im, f) => enqueue(t, im, f)}
+      <Composer skey={skey} focus={v=>{if(!busyNow)mood(v?"listen":"idle");}} busy={busyNow} back={back} onSend={(t, im, f) => enqueue(t, im, f)}
         onInterrupt={(t, im, f) => { enqueue(t, im, f, true); void stop(); }} onStop={stop} />
     </Card>
   );
@@ -453,10 +507,14 @@ async function toImg(file: File): Promise<Img> {
 
 type SendFn = (text: string, images: Img[], files: Att[]) => void;
 /** 输入框。她在回复时：Enter / 「排队发送」先排着；「停止并发送」打断这一轮立刻发；没打字时「停止」只打断 */
-function Composer({ busy, back, onSend, onInterrupt, onStop }: { busy: boolean; back: { text: string; images: Img[]; files: Att[] } | null; onSend: SendFn; onInterrupt: SendFn; onStop: () => void }) {
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<Img[]>([]);
-  const [files, setFiles] = useState<Att[]>([]);
+function Composer({ skey, focus, busy, back, onSend, onInterrupt, onStop }: { skey:string; focus:(v:boolean)=>void; busy: boolean; back: { text: string; images: Img[]; files: Att[] } | null; onSend: SendFn; onInterrupt: SendFn; onStop: () => void }) {
+  const [text, setText] = useState(drafts.get(skey)?.text ?? "");
+  const [images, setImages] = useState<Img[]>(drafts.get(skey)?.images ?? []);
+  const [files, setFiles] = useState<Att[]>(drafts.get(skey)?.files ?? []);
+  useLayoutEffect(()=>{
+    if(text || images.length || files.length) drafts.set(skey,{text,images,files});
+    else drafts.delete(skey);
+  },[text,images,files]);
   const [drag, setDrag] = useState(false);
   // 没发出去的放回来（这期间又写了别的就接在后面）
   useEffect(() => {
@@ -493,13 +551,13 @@ function Composer({ busy, back, onSend, onInterrupt, onStop }: { busy: boolean; 
           el.onchange = () => add([...(el.files ?? [])]);
           el.click();
         }}>📎</Btn>
-        <div class="grow" onPaste={(e: ClipboardEvent) => {
+        <div class="grow" onFocusIn={()=>focus(true)} onFocusOut={()=>focus(false)} onPaste={(e: ClipboardEvent) => {
           const fs = [...(e.clipboardData?.files ?? [])];
           if (fs.length) { e.preventDefault(); add(fs); }
         }} onKeyDown={(e: KeyboardEvent) => {
           if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit((e.ctrlKey || e.metaKey) && busy); }
         }}>
-          <TextArea value={text} onInput={setText} rows={2} placeholder={busy ? "她还在回复：Enter 排队发送 · Ctrl+Enter 停止并发送" : "Enter 发送 · Shift+Enter 换行 · /reset 清空上下文"} />
+          <TextArea value={text} onInput={setText} rows={2} placeholder={busy ? "Enter 排队发送 · Ctrl+Enter 停止并发送" : "输入消息…　Shift+Enter 换行"} />
         </div>
         {busy && (empty
           ? <Btn kind="danger" title="终止这一轮（已经说出口的部分会留下）" onClick={onStop}>■ 停止</Btn>

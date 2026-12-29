@@ -347,3 +347,13 @@ it("镜像给了半截坏数据就断了，GitHub 接着续传校验不过：丢
   expect(st.message).not.toContain("校验失败");
   expect(st.phase).toBe("manual");
 });
+
+it("角色皮肤和图层随人设一起备份", () => {
+  const {d,close}=source();
+  try {
+    const files=["agents/main/appearance.json","agents/main/portraits/"+"a".repeat(64)];
+    for (const f of files) { w(d,f,"test"); expect(itemOf(f)).toBe("agent:main:profile"); }
+    const {buf}=exportBackup(d,["agent:main:profile"],{secrets:false,version:"1"});
+    expect(unzip(buf).map(e=>e.name)).toEqual(expect.arrayContaining(files.map(f=>"data/"+f)));
+  } finally { close(); }
+});

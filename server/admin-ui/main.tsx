@@ -29,7 +29,7 @@ const GROUPS: [string, Page[]][] = [
     ["usage", "用量", "chart", Usage],
   ]],
   ["Agent", [
-    ["agents", "Agents", "bot", Agents],
+    ["agents", "智能体", "bot", Agents],
     ["memory", "记忆", "brain", Memory],
     ["skills", "技能", "book", Skills],
     ["plugins", "扩展 / MCP", "puzzle", Plugins],
@@ -48,14 +48,15 @@ const GROUPS: [string, Page[]][] = [
     ["settings", "设置", "gear", Settings],
   ]],
 ];
+const glyphs:Record<string,string> = {sessions:"chat",agents:"agents",memory:"memory",jobs:"tasks",devices:"devices",plugins:"extensions",settings:"settings"};
 const PAGES = GROUPS.flatMap(([, p]) => p);
 
 /** #/agents/mio → ["agents", "mio"] */
 function useRoute(): [string, string] {
   const parse = (): [string, string] => {
-    let [, page = "overview", ...rest] = location.hash.replace(/^#/, "").split("/");
+    let [, page = "sessions", ...rest] = location.hash.replace(/^#/, "").split("/");
     if (page === "chat") page = "sessions";      // 旧的「网页聊天」页并进了会话页
-    return [page || "overview", decodeURIComponent(rest.join("/"))];
+    return [page || "sessions", decodeURIComponent(rest.join("/"))];
   };
   const [r, set] = useState(parse());
   useEffect(() => { const f = () => set(parse()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
@@ -84,13 +85,18 @@ function App() {
   useEffect(() => { document.title = `${cur[1]} · Kagura`; setMenu(false); }, [page]);
   useEffect(() => { api("/overview").then((d) => setVer(d.version ?? "")).catch(() => {}); }, []);
   return (
-    <div class="app">
+    <div class={page==="sessions" ? "app desktop" : "app"}>
       <aside class={`side ${menu ? "open" : ""}`}>
-        <div class="brand"><div class="logo">K</div><div><b>Kagura</b><small>{ver ? `v${ver}` : "admin"}</small></div></div>
+        <div class="brand"><div class="logo">{page==="sessions"?"✦":"K"}</div><div><b>Kagura</b><small>{ver ? `v${ver}` : "admin"}</small></div></div>
         <nav>
-          {GROUPS.map(([g, pages]) => (
+          {page==="sessions" ? <>
+            {Object.keys(glyphs).map(id=><a class={id===page?"on":""} href={"#/"+id}>
+              <i class={"kg-icon kg-icon-"+glyphs[id]}/>{PAGES.find(p=>p[0]===id)?.[1]}</a>)}
+            <details><summary>更多功能</summary>{PAGES.filter(([id])=>!glyphs[id]).map(([id,label,icon])=>
+              <a href={"#/"+id}><Icon name={icon}/>{label}</a>)}</details>
+          </> : GROUPS.map(([g, pages]) => (
             <div class="nav-group"><span>{g}</span>
-              {pages.map(([id, label, icon]) => <a class={id === cur[0] ? "on" : ""} href={`#/${id}`}><Icon name={icon} />{label}</a>)}
+              {pages.map(([id, label, icon]) => <a class={id === cur[0] ? "on" : ""} href={`#/${id}`}>{glyphs[id] ? <i class={"kg-icon kg-icon-"+glyphs[id]}/> : <Icon name={icon} />}{label}</a>)}
             </div>
           ))}
         </nav>

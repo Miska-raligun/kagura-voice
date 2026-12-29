@@ -52,6 +52,7 @@ Source: "{#Root}\dist\kagura-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 桌面窗口：管理界面的壳（packaging/windows/app/build.ps1 编译）。拆成小文件放在一起，不自解压
 Source: "{#Root}\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\dist\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\dist\tray.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\packaging\windows\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [InstallDelete]

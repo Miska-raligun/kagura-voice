@@ -1,5 +1,6 @@
+import { Workshop, afterCreate } from "../skins.tsx";
 // 外部 agent（Claude Code、Codex……）：添加、连接与登录、等着批准的操作
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, enc, fmtTime, go } from "../api.ts";
 import { TermView } from "./terminal.tsx";
 import { Btn, Card, Empty, Err, Field, Input, Select, TextArea, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
@@ -51,10 +52,12 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
     for (let i = 2; id && list.some((a) => a.id === id); i++) id = `${base}-${i}`;
     set({ ...f, pick: v, id, name: e?.name ?? "" });
   };
+  const look = useRef(async (_id:string) => {});
   const create = async () => {
     const [command, ...args] = splitArgs(f.cmd);
     const r = await api("/external", { body: { id: f.id, name: f.name || f.id, cwd: f.cwd, wsl: f.wsl, env: parseEnv(f.env), delegates: who, ...(f.pick === CUSTOM ? { command, args, terminal: f.how === "terminal" } : { registry_id: f.pick }) } });
     toast("已添加，正在连接");
+    await afterCreate(look,r.id);
     done(r.id);
   };
   const how = cur && (f.wsl ? (cur.launch.npx ? "用 WSL 里的 npx 启动" : cur.launch.uvx ? "用 WSL 里的 uvx 启动" : cur.launch.linux ? "第一次用时下载它的程序" : "它没有能在 WSL 里跑的版本") : cur.launch.npx && cat.node ? `用 npx 启动（${cur.launch.npx.package}）` : cur.launch.uvx && cat.uv ? `用 uvx 启动（${cur.launch.uvx.package}）`
@@ -73,6 +76,7 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
         {!(f.pick === CUSTOM && f.how === "terminal") && <Field label="谁可以派活给它"><div class="chips">{natives.map((a) => <a class={who.includes(a.id) ? "on" : ""} onClick={() => setWho(who.includes(a.id) ? who.filter((x) => x !== a.id) : [...who, a.id])}>{a.name}</a>)}</div></Field>}
         <Field label="环境变量" wide hint="每行一个 名字=值。用 API Key 登录的填在这里；用账号登录的留空"><TextArea rows={2} mono value={f.env} onInput={(v) => set({ ...f, env: v })} /></Field>
       </div>
+      <Workshop id={f.id} name={f.name} create={look}/>
       <Btn kind="primary" onClick={create} disabled={!f.pick || !f.id || !f.cwd || (f.pick === CUSTOM && !f.cmd.trim())}>添加</Btn>
     </Card>
   );

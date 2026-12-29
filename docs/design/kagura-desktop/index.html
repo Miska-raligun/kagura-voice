@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kagura · 角色主题预览</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--kg-bg);color:var(--kg-ink);font:16px/1.7 "Microsoft YaHei",sans-serif;display:flex;min-height:100vh}
+nav{background:#87654509;width:18%;padding:28px 1.4vw;display:flex;flex-direction:column;gap:12px}b,h1{font-family:"Noto Serif CJK SC",serif}b{font-size:2vw;margin:0 0 28px}i{color:var(--kg-accent);font-style:normal}nav span,button{display:flex;align-items:center;gap:12px;border-radius:14px;padding:10px 16px}nav img{width:20px}nav span:first-of-type,button[aria-pressed=true]{background:var(--kg-action);color:white}nav span:first-of-type img{filter:invert(1)}nav span:last-child{margin-top:auto}
+main{flex:1;min-width:0;padding:24px 3vw;display:flex;flex-direction:column}header,footer,section{display:flex;align-items:center;gap:10px}header{padding-bottom:18px;border-bottom:1px solid #8884}button{border:none;cursor:pointer;font:inherit;color:inherit;background:transparent;padding:6px 14px}small{margin-left:auto;opacity:.8}button img,section img{width:36px;height:36px;border-radius:50%;object-fit:cover;object-position:50% 28%}h1{font-size:clamp(28px,3vw,56px);margin:7vh 0 0}p{margin:4px 0 5vh;opacity:.72}article{background:var(--kg-bubble);align-self:flex-end;padding:12px 20px;border-radius:18px 18px 3px 18px}section{margin:28px 0}strong{font-weight:400;padding:12px 18px;background:#fff9;border-radius:3px 18px 18px}aside,footer{border:1px solid #8886;border-radius:18px;padding:18px 22px}aside{margin:0 0 44px 46px;background:#fff6}progress{display:block;width:100%;accent-color:var(--kg-action);margin-top:12px}footer{margin-top:auto;color:var(--kg-action);justify-content:space-between}figure{margin:0;width:min(36vw,64vh);position:relative}figure img{position:absolute;width:100%;height:100%;object-fit:cover;object-position:50% 30%}figcaption{position:absolute;bottom:24px;right:24px;background:#fffffff0;padding:10px 20px;border-radius:30px}
+@media(max-width:980px){nav{display:none}}@media(max-width:720px){figure{display:none}small{font-size:11px}button{padding:6px}aside{margin-left:0}}
+</style>
+<nav><b><i>✦</i> Kagura</b></nav>
+<main><header><button><img src="Kagura.png" alt="">神乐</button><button><img src="rin.png" alt="">凛</button><small>主题预览</small></header>
+<h1></h1><p></p><article></article><section><img alt=""><strong></strong></section><aside><span></span><progress max="100"></progress></aside><footer>输入消息… <span>预览模式</span></footer></main>
+<figure><img alt=""><figcaption></figcaption></figure>
+<script>
+const $=s=>document.querySelector(s), presets={
+  "version": 1,
+  "presets": [
+    {
+      "id": "sunset",
+      "name": "暮色神乐",
+      "description": "珊瑚橙短发、青绿眼睛、四角星发夹与耳麦，暖色夕阳下的吉他工作室",
+      "bg": "#FAF7EF",
+      "ink": "#103534",
+      "action": "#104944",
+      "accent": "#FF6246",
+      "bubble": "#FFE2CD",
+      "portrait": "kagura-active.png",
+      "quiet": "kagura-sunset.png"
+    },
+    {
+      "id": "moon",
+      "name": "月下凛",
+      "description": "银白长发、冰蓝瞳、月牙发夹，安静的深夜工作室，窗外蓝紫色城市灯光",
+      "bg": "#F3F6FC",
+      "ink": "#1B2845",
+      "action": "#374D80",
+      "accent": "#91AEFF",
+      "bubble": "#DCE7FF",
+      "portrait": "rin.png"
+    }
+  ]
+};
+Object.entries({chat:'会话',agents:'智能体',memory:'记忆',tasks:'定时任务',devices:'设备',extensions:'扩展',settings:'设置'}).forEach(([k,v])=>$('nav').insertAdjacentHTML('beforeend','<span><img alt="" src="nav/'+k+'.svg">'+v+'</span>'))
+const buttons=[...document.querySelectorAll('button')];
+function show(i){
+const t=presets.presets[i];for(const k of ['bg','ink','action','accent','bubble'])document.body.style.setProperty('--kg-'+k,t[k]);
+buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+$('figure img').src=t.portrait;$('section img').src=buttons[i].firstChild.src;
+const copy=i?['夜深了，mio。','还有哪段代码想一起看看？','桌面端测试跑完了吗？','还剩两项，跑完我把结果发给你。','Kagura Desktop · 8 / 10','☾　月下凛']:['晚上好，mio。','今天想做点什么？','打印机还要多久？','还有 23 分钟，打完我叫你。','Bambu Lab · 76%','✦　暮色神乐'];
+['h1','p','article','strong','aside span','figcaption'].forEach((s,j)=>$(s).textContent=copy[j]);$('progress').value=i?80:76}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));show(0)
+</script></html>

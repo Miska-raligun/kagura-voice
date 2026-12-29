@@ -20,13 +20,22 @@ export async function buildAdminUi() {
   return { js: r.outputFiles[0].text, css: `${fs.readFileSync(path.join(here, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8")}\n${fs.readFileSync(path.join(ui, "style.css"), "utf8")}` };
 }
 
+const design = path.resolve(here, "../../docs/design/kagura-desktop");
 const adminUi = {
   name: "admin-ui",
   setup(b) {
     b.onResolve({ filter: /^virtual:admin-ui$/ }, () => ({ path: "admin-ui", namespace: "virtual" }));
     b.onLoad({ filter: /.*/, namespace: "virtual" }, async () => {
       const { js, css } = await buildAdminUi();
-      return { contents: `export const js = ${JSON.stringify(js)}; export const css = ${JSON.stringify(css)};`, loader: "js" };
+      const images = Object.fromEntries(fs.readdirSync(design).filter(name => name.endsWith(".png"))
+        .map(name => [name, fs.readFileSync(path.join(design,name),"base64")]));
+      const icons = fs.readdirSync(path.join(design,"nav")).map(name => {
+        const data = fs.readFileSync(path.join(design,"nav",name),"base64");
+        return `.kg-icon-${path.basename(name,".svg")}{--glyph:url(data:image/svg+xml;base64,${data})}`;
+      }).join("");
+      const styles = css + fs.readFileSync(path.join(design,"theme.css"),"utf8") + icons +
+        fs.readFileSync(path.resolve(here,"../admin-ui/desktop.css"),"utf8");
+      return { contents: `export const js = ${JSON.stringify(js)}; export const css = ${JSON.stringify(styles)}; export const images = ${JSON.stringify(images)};`, loader: "js" };
     });
   },
 };

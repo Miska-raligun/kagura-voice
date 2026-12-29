@@ -43,6 +43,8 @@ export { RECENT_HOURS } from "./recent.ts";
 export const IM_CHANNELS = new Set(["feishu", "qq", "onebot"]);
 
 export interface RunRequest {
+  /** 管理界面区分群聊发言者，仅用于历史消息标注。 */
+  groupSenders?: string[];
   agentId: string;
   sessionKey: string;
   kind: SessionKind;
@@ -730,7 +732,7 @@ export class Runtime {
       const li = out.map((m) => m.role).lastIndexOf("assistant");
       // 这条消息从哪来（同一个会话里可能混着设备、飞书、网页的消息，比如主会话）：会话页标在「用户」旁边
       const ui = out.findIndex((m) => m.role === "user");
-      if (ui >= 0) out[ui] = { ...out[ui], ksrc: { channel: req.channel, purpose: scope.purpose, ...(req.deviceId ? { device: req.deviceId } : {}) } } as any;
+      if (ui >= 0) out[ui] = { ...out[ui], ksrc: { channel: req.channel, ...(req.groupSenders ? { senders:req.groupSenders } : {}), purpose: scope.purpose, ...(req.deviceId ? { device: req.deviceId } : {}) } } as any;
       if (li >= 0) out[li] = { ...out[li], kctx: {
         sys: fixedSys, tools: fixedTools, hist: histSize, win: ctxWin, calls: assistants.length, limit, toolCount: lazy ? lazy.visible().length : tools.length,
         // 还收着没摆出来的工具组（按需加载）
@@ -775,7 +777,7 @@ export class Runtime {
     const delta = (kind: "text" | "thinking", d: string) => { if (liveRun) { liveRun.partial[kind] += d; this.liveHub.emit(lockKey, { type: "delta", kind, delta: d }); } };
     const save = () => { if (o.persist) store.append(req.sessionKey, msgs.map((m) => stripImages(m, agent.workspace))); };
     const text = [...(req.extraSystem ?? []), req.text].filter(Boolean).join("\n\n");
-    push({ role: "user", content: [...(req.images ?? []), { type: "text", text }], timestamp: Date.now(), ksrc: { channel: req.channel, purpose: req.purpose ?? "chat" } });
+    push({ role: "user", content: [...(req.images ?? []), { type: "text", text }], timestamp: Date.now(), ksrc: { channel: req.channel, ...(req.groupSenders ? { senders:req.groupSenders } : {}), purpose: req.purpose ?? "chat" } });
     try {
       const r = await this.external.turn({
         agent, store, sessionKey: req.sessionKey, text, images: req.images ?? [], signal: o.signal, origin: req.origin ?? parent?.origin ?? "",

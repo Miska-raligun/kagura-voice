@@ -6,6 +6,7 @@ declare module "*.html" {
 declare module "virtual:admin-ui" {
   export const js: string;
   export const css: string;
+  export const images: Record<string,string>;
 }
 declare module "virtual:device-fw" {
   /** { "src/app.py": base64 } */

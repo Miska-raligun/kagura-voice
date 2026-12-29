@@ -238,6 +238,7 @@ export class ChannelManager {
     try {
       const r = await this.rt.run({
         agentId, sessionKey, kind: ownerMain ? "main" : "chat", channel: m.kind, purpose: "chat",
+        ...(m.chatType === "group" ? { groupSenders:[...new Set(batch.map(x=>x.senderName || x.sender.slice(-6)))] } : {}),
         text, images: batch.flatMap((x) => x.images).map((i) => ({ type: "image" as const, ...i })),
         origin: `${m.kind}:${a.id}:${m.chatId}`,
         // 只有白名单里标了 owner 的人在私聊里说的才可信（能让 agent 执行命令）；群聊、配对的陌生人一律不可信

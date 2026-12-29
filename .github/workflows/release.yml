@@ -12,9 +12,9 @@ on:
   push:
     tags: ["v*"]
     branches: [feat/kagura-agent-server, main]
-    paths: ["server/packaging/**", "server/scripts/**", "tools/pack_device.py", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
+    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "tools/pack_device.py", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
   pull_request:
-    paths: ["server/packaging/**", "server/scripts/**", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
+    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:

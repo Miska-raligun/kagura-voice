@@ -29,8 +29,8 @@ $app = ${psQuote(app)}
 # 有自己的窗口就用窗口，打不开再用浏览器
 function OpenAdmin { if ($app) { try { Start-Process $app; return } catch { L ('window err: ' + $_.Exception.Message) } }; Start-Process $url }
 $port = ${port}
-# 安装目录里的 icon.ico（神乐的图标）优先；没有再取 exe 自己的图标
-$icoFile = Join-Path (Split-Path $exe) 'icon.ico'
+# 安装目录里的 tray.ico（神乐的图标）优先；没有再取 exe 自己的图标
+$icoFile = Join-Path (Split-Path $exe) 'tray.ico'
 $icon = $null
 if (Test-Path $icoFile) { try { $icon = New-Object System.Drawing.Icon($icoFile) } catch { L ('ico err: ' + $_.Exception.Message) } }
 if (-not $icon) { $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) }

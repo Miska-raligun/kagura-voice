@@ -1,3 +1,4 @@
+import { Workshop, afterCreate } from "../skins.tsx";
 // Agents：新建/复制/删除；基本信息、人设文件（带字数预算）、工具与技能白名单、heartbeat、通信权限
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, chars, enc, go } from "../api.ts";
@@ -30,9 +31,11 @@ export function Agents({ arg }: { arg: string }) {
 
 function NewAgent({ list, done }: { list: any[]; done: (id?: string) => void }) {
   const [f, set] = useState({ id: "", name: "", per: "111", copy_from: "", workspace_dir: "" });
+  const look = useRef(async (_id:string) => {});
   const create = async () => {
     await api("/agents", { body: { id: f.id, name: f.name || f.id, per: Number(f.per), copy_from: f.copy_from || undefined, workspace_dir: f.workspace_dir.trim() || undefined } });
     toast("已创建");
+    await afterCreate(look,f.id);
     done(f.id);
   };
   return (
@@ -44,6 +47,7 @@ function NewAgent({ list, done }: { list: any[]; done: (id?: string) => void }) 
         <Field label="复制人设自"><Select value={f.copy_from} onChange={(v) => set({ ...f, copy_from: v })} options={[["", "不复制（模板）"], ...list.map((a) => [a.id, a.name] as [string, string])]} /></Field>
         <Field label="工作目录" hint="留空用默认位置；可以指向已有的工作区"><Input value={f.workspace_dir} placeholder="默认" onInput={(v) => set({ ...f, workspace_dir: v })} /></Field>
       </div>
+      <Workshop id={f.id} name={f.name} create={look}/>
       <Btn kind="primary" onClick={create} disabled={!f.id}>创建</Btn>
     </Card>
   );
@@ -64,6 +68,7 @@ function AgentDetail({ id, onChange }: { id: string; onChange: () => void }) {
           <Btn kind="danger" onClick={confirmDo(`删除 ${a.name}？目录将移至 agents/.trash/${a.workspace_dir ? "（自定义工作目录不会动）" : ""}。`, async () => { await api(`/agents/${enc(id)}`, { method: "DELETE" }); toast("已删除"); onChange(); go("agents"); })}>删除</Btn>
         </div>
       </div>
+      {!a.external?.terminal && <Workshop key={id} id={id} name={a.name}/>}
       {a.external ? <ExternalTab key={a.id} a={a} save={save} /> : <><Tabs value={tab} onChange={setTab} tabs={[["basic", "基本"], ["soul", "人设文件"], ["tools", "工具与技能"], ["heartbeat", "Heartbeat"], ["a2a", "通信权限"]]} />
       {tab === "basic" && <Basic a={a} save={save} />}
       {tab === "soul" && <SoulFiles id={id} />}

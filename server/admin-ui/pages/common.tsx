@@ -1,4 +1,8 @@
 // 页面之间共用的小部件
+import { createContext } from "preact";
+import { useContext } from "preact/hooks";
+import { Face } from "../skins.tsx";
+import type { Skin } from "../../src/appearance.ts";
 import { api, go } from "../api.ts";
 import { Select, useLoad } from "../ui.tsx";
 import { useState } from "preact/hooks";
@@ -20,6 +24,7 @@ export function useAgentId(arg: string) {
 
 /** 用户消息里附的文件：<file name=… path=…>内容</file> 折叠起来，只显示文件名 */
 function UserText({ text }: { text: string }) {
+  text = text.replace(/^\[时间 \d{4}-\d{2}-\d{2} [^\]]*\]\s*/, "");
   const parts: any[] = [];
   const re = /<file name="([^"]*)" path="([^"]*)">\n?([\s\S]*?)\n?<\/file>|\[附件 ([^（\]]+)（([^）]*)）已保存到[^\]]*\]/g;
   let last = 0;
@@ -56,6 +61,12 @@ export function Avatar({ agent, size = 20 }: { agent: { name: string; device_rol
     : <img class="avatar" src={avatarUrl(agent.device_role)} width={size} height={size} alt={ch} onError={() => setBad(true)} />;
 }
 
+export const Speaker = createContext<{id:string;name:string;skin?:Skin} | null>(null);
+export function SpeakerLabel() {
+  const who = useContext(Speaker);
+  return who ? <><Face {...who}/>{who.name}</> : <>助手</>;
+}
+
 export function Message({ m, agent = "" }: { m: any; agent?: string }) {
   const upl = (rel: string) => `/api/admin/agents/${encodeURIComponent(agent)}/uploads?path=${encodeURIComponent(rel)}`;
   const imgRef = (t: string) => /^\[图片 (uploads\/[^\]]+)\]$/.exec(t.trim())?.[1];
@@ -78,17 +89,23 @@ export function Message({ m, agent = "" }: { m: any; agent?: string }) {
         })}
       </div>
     );
-    return (
+    // 只为实际的 printer_status 工具结果显示快照，保留完整原文和时间。
+    const print = !msg.isError && /printer_status$/.test(msg.toolName || "") &&
+      text.match(/^([^\n：]{1,80})：(正在打印|准备中|暂停着)(?:「[^」]*」)?，(100|[0-9]{1,2})%/);
+    return (<>
+      {print && <div class="print-status"><b>{print[1]} · {print[2]} {print[3]}%</b>{time}
+        <progress aria-label="打印进度" value={Number(print[3])} max={100}/></div>}
       <details class={`msg t ${m.compacted ? "old" : ""}`}>
         <summary class="who">🔧 工具结果 {msg.toolName ?? ""}{msg.isError && <small class="over"> 出错</small>}{time}</summary>
         {text && (agent && imgRef(text) ? <a href={upl(imgRef(text)!)} target="_blank"><img class="chatimg" src={upl(imgRef(text)!)} /></a> : <pre class="toolout">{text}</pre>)}
         {parts.filter((c: any) => c.type === "image").map((c: any) => <img class="chatimg" src={`data:${c.mimeType};base64,${c.data}`} />)}
       </details>
-    );
+    </>);
   }
+  const senders = msg.ksrc?.senders;
   return (
     <div class={`msg ${cls} ${m.compacted ? "old" : ""}`}>
-      <div class="who">{msg.role === "user" ? (msg.ksrc?.purpose === "note" ? `她主动说的（${msg.ksrc.tag}）` : "用户") : "助手"}{msg.role === "user" && msg.ksrc && msg.ksrc.purpose !== "note" ? <small class="src">{srcLabel(msg.ksrc)}</small> : null}{time}{m.compacted ? <small>（已压缩）</small> : null}{msg.isError && <small class="over"> 出错</small>}</div>
+      <div class="who">{msg.role === "user" ? (msg.ksrc?.purpose === "note" ? `她主动说的（${msg.ksrc.tag}）` : Array.isArray(senders) && senders.length ? senders.map((name:string)=><span class="group-sender"><Face id="" name={name}/>{name}</span>) : "用户") : <SpeakerLabel/>}{msg.role === "user" && msg.ksrc && msg.ksrc.purpose !== "note" ? <small class="src">{srcLabel(msg.ksrc)}</small> : null}{time}{m.compacted ? <small>（已压缩）</small> : null}{msg.isError && <small class="over"> 出错</small>}</div>
       {parts.map((c: any) => {
         // 运行时自动附在每条消息前的 [时间…] 行，淡化显示
         if (c.type === "text" && /^\[时间 [^\]]*\]$/.test(c.text)) return <div class="muted small">{c.text}</div>;
