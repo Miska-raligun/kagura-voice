@@ -1,3 +1,4 @@
+import {Stage} from "../portrait/Stage.tsx";
 // 会话（含网页聊天）：按 agent 浏览所有会话，任意会话都能接着聊；「新对话」开一个新的网页会话；
 // 回复边生成边显示（Markdown 渲染）；可以发图片（选择 / 粘贴 / 拖进来）和文件；压缩、导出、清空上下文、删除。
 // 路由：#/sessions/<agent>|<会话 key>
@@ -98,7 +99,7 @@ export function Sessions({ arg }: { arg: string }) {
       </div>
       {!hide && skin && (art || scene) && <figure key={agent} class="portrait">
         {scene && <img class="scene" src={scene} alt=""/>}
-        {art && <img class="art" src={art} alt={name} onError={e=>{const el=e.currentTarget;const fallback=source(agent,skin.portrait);if(fallback && el.getAttribute("src")!==fallback)el.src=fallback;else el.hidden=true;}}/>}
+        {art && <Stage key={key} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
         <figcaption><i>✦</i> {skin.name}</figcaption>
       </figure>}
     </div>

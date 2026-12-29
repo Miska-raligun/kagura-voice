@@ -114,6 +114,7 @@ async function save(id: string, d: Draft, base: number) {
   const skin = validateSkin(d.skin);
   const assets: Assets = {};
   for (const l of layers) if (d.assets[skin[l]]) assets[skin[l]] = d.assets[skin[l]];
+  if(skin.closed&&d.assets[skin.closed]) assets[skin.closed]=d.assets[skin.closed];
   return api<Revision[]>(path(id), { body: { base, skin, assets } });
 }
 export type NewLook = { current: (id: string) => Promise<void> };
@@ -290,6 +291,17 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   return (
     <details class="atelier">
       <summary>✦　角色工坊 · {s.name}</summary>
+      <div class="actions">
+        桌面动作<select value={s.motion??"static"} onChange={e=>patch({motion:e.currentTarget.value as Skin["motion"]})}>
+          <option value="static">静态兼容</option><option value="auto">自动</option><option value="sprites">动态插画</option><option value="rig2d">自研动态立绘</option>
+        </select>
+        <label>对齐的闭眼帧<input type="file" accept="image/png,image/jpeg" onChange={async e=>{
+          const f=e.currentTarget.files?.[0]; if(!f)return;
+          const url=URL.createObjectURL(f);
+          try {const data=await raster(url,1440),key=await digest(data);patch({closed:key},{...d.assets,[key]:data})}
+          catch(e){toastErr(e)}finally{URL.revokeObjectURL(url)}
+        }}/></label>
+      </div>
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>
           {url("scene") && <img class="scene" src={url("scene")} />}

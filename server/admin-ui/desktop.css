@@ -97,3 +97,4 @@
 .print-status progress,.activity progress { display:block; width:100%; accent-color:var(--primary); margin-top:8px; }
 .studio .group-sender { display:inline-flex; align-items:center; gap:6px; margin-right:6px; }
 .studio .who .group-sender .kg-face { position:static; width:22px; height:22px; }
+.engine {position:absolute;top:12px;right:12px;z-index:2;border:0;border-radius:20px;background:#ffffffe6;color:#214340;padding:7px 13px;cursor:pointer}

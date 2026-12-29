@@ -27,7 +27,7 @@ const adminUi = {
     b.onResolve({ filter: /^virtual:admin-ui$/ }, () => ({ path: "admin-ui", namespace: "virtual" }));
     b.onLoad({ filter: /.*/, namespace: "virtual" }, async () => {
       const { js, css } = await buildAdminUi();
-      const images = Object.fromEntries(fs.readdirSync(design).filter(name => name.endsWith(".png"))
+      const images = Object.fromEntries(["Kagura.png","kagura-active.png","kagura-sunset.png","rin.png"]
         .map(name => [name, fs.readFileSync(path.join(design,name),"base64")]));
       const icons = fs.readdirSync(path.join(design,"nav")).map(name => {
         const data = fs.readFileSync(path.join(design,"nav",name),"base64");
