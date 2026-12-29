@@ -1,22 +1,24 @@
 name: release
 
-# 打安装包并发布（§9）。本期只发 Windows + Linux（没有 Apple 开发者账号，macOS 只在 server.yml 里编译测试）。
+# 打安装包并发布（§9）。Windows、Linux、macOS（临时签名，未经 Apple 公证）。
 # 两种发布方式（都会先构建 → 在 CI 上装上安装包跑完整契约测试 → 通过才发布）：
 #   - 推 v* tag
 #   - 改 server/packaging/release-version.txt 并推到分支：由本工作流在该提交上创建 v<版本> tag 并发布
 #     （给不能直接推 tag 的环境用，例如只允许推分支的自动化会话）
 # 其它情况（改了打包相关文件 / 手动触发）只构建和验证，产物在 Actions artifact 里。
 # 产物：kagura-app-<版本>-<平台>-node<版本>-s<启动器>.cjs.br（在线更新只换代码用的，不到 2MB，见 server/src/launcher.ts）、
-#       Kagura-Setup-<版本>.exe、Kagura-<版本>-x86_64.AppImage、kagura_<版本>_amd64.deb、kagura-device-<版本>.zip、SHA256SUMS
+#       Kagura-<版本>-macOS-<架构>.zip、Kagura-Setup-<版本>.exe、Kagura-<版本>-x86_64.AppImage、kagura_<版本>_amd64.deb、kagura-device-<版本>.zip、SHA256SUMS
 on:
   push:
     tags: ["v*"]
     branches: [feat/kagura-agent-server, main]
-    paths: ["server/packaging/**", "server/scripts/**", "tools/pack_device.py", ".github/workflows/release.yml"]
+    paths: ["server/packaging/**", "server/scripts/**", "tools/pack_device.py", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
+  pull_request:
+    paths: ["server/packaging/**", "server/scripts/**", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   meta:
@@ -63,6 +65,13 @@ jobs:
           node scripts/make-icon.mjs
           test "$(./dist/kagura --version)" = "$KAGURA_VERSION"
           node scripts/app-pack.mjs dist/kagura.cjs "$KAGURA_VERSION" dist
+      - name: 发布前检查服务端和管理界面
+        if: needs.meta.outputs.publish == 'true'
+        working-directory: server
+        run: |
+          npm run typecheck
+          npx tsc --noEmit -p admin-ui
+          npm test
       - name: 打 deb 与 AppImage
         working-directory: server
         run: bash packaging/linux/build.sh "${{ needs.meta.outputs.ver }}"
@@ -71,6 +80,7 @@ jobs:
       - name: 装上 deb，对安装好的程序跑契约测试（OpenClaw 模式 + 内置 agent 模式）
         run: |
           sudo dpkg -i server/dist/kagura_*_amd64.deb
+          node server/packaging/desktop-smoke.mjs /usr/bin/kagura
           test -L /usr/bin/kagura && test -f /usr/lib/systemd/user/kagura.service
           pip install "paho-mqtt==1.6.1" pytest requests
           cd contract-tests
@@ -83,6 +93,7 @@ jobs:
         run: |
           app=$(ls $PWD/server/dist/Kagura-*-x86_64.AppImage)
           "$app" --version
+          node server/packaging/desktop-smoke.mjs "$app"
           cd contract-tests
           KAGURA_SERVER_CMD="$app" python -m pytest -q test_00_smoke.py
       - uses: actions/upload-artifact@v4
@@ -309,9 +320,58 @@ jobs:
             server/dist/kagura-app-*.cjs.br
           retention-days: 14
 
+  macos:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: server
+    env:
+      KAGURA_VERSION: ${{ needs.meta.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "24.22.1", cache: npm, cache-dependency-path: server/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: 构建原生窗口和内置服务
+        run: |
+          npm ci
+          node scripts/build.mjs src/main.ts dist/kagura.cjs
+          node scripts/sea.mjs dist/kagura.cjs dist/kagura
+          node scripts/make-icon.mjs
+          bash packaging/macos/build.sh "$KAGURA_VERSION"
+      - name: 解压发布包，验证签名、服务和 WKWebView
+        run: |
+          ditto -x -k dist/Kagura-*-macOS-*.zip "$RUNNER_TEMP/desktop"
+          app="$RUNNER_TEMP/desktop/Kagura.app"
+          codesign --verify --deep --strict "$app"
+          bin="$app/Contents/MacOS"
+          test "$("$bin/kagura-server" --version)" = "$KAGURA_VERSION"
+          node packaging/desktop-smoke.mjs "$bin/kagura-server" "$bin/Kagura"
+          echo "KAGURA_SERVER_CMD=$bin/kagura-server" >> "$GITHUB_ENV"
+      - name: 内置服务契约测试
+        working-directory: contract-tests
+        run: |
+          pip install "paho-mqtt==1.6.1" pytest requests
+          python -m pytest -q
+          KAGURA_BRAIN=pi python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: server/dist/Kagura-*-macOS-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
+    permissions:
+      contents: write
     if: needs.meta.outputs.publish == 'true'
-    needs: [meta, linux, windows]
+    needs: [meta, linux, windows, macos]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4

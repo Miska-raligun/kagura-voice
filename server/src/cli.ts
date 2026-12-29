@@ -11,6 +11,7 @@ const HELP = `Kagura 语音服务端 ${VERSION}
 
 用法：
   kagura                         启动服务端（管理界面 http://127.0.0.1:5000/admin）
+  kagura desktop                 Linux 桌面窗口（自动启动或复用服务）
   kagura --no-browser            启动但首次运行不自动打开浏览器
   kagura migrate <旧版目录>       从 Python 版（voice_server.py 所在目录）迁移配置、提醒、定时拍照、快照、TTS 缓存
   kagura import-openclaw [目录]   从 OpenClaw 导入人设、记忆与定时任务（默认 ~/.openclaw；任务导入后默认暂停）
@@ -27,6 +28,13 @@ export async function runCli(argv: string[]): Promise<boolean> {
   const force = argv.includes("--force");
   if (cmd === "--version" || cmd === "-v") { console.log(VERSION); return true; }
   if (cmd === "--help" || cmd === "-h" || cmd === "help") { console.log(HELP); return true; }
+  if (cmd === "desktop-url" || (cmd === "desktop" && process.platform === "linux")) {
+    const { desktopUrl, linuxWindow } = await import("./util/desktop.ts");
+    const url = await desktopUrl();
+    if (cmd === "desktop-url") console.log(url);
+    else await linuxWindow(url);
+    return true;
+  }
   if (cmd === "migrate") {
     if (!rest[0]) throw new Error("用法：kagura migrate <旧版目录>");
     const cfg = loadConfig();

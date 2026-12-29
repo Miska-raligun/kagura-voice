@@ -27,12 +27,16 @@
 | 系统 | 文件 | 怎么装 |
 |---|---|---|
 | Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 双击安装。会自动放行防火墙、可选开机自启，装完打开她自己的窗口，停在设置向导（不用开浏览器）。关掉窗口还在右下角托盘运行 |
-| Debian / Ubuntu | `kagura_x.y.z_amd64.deb` | `sudo apt install ./kagura_*.deb`，再 `systemctl --user enable --now kagura` |
-| 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | `chmod +x` 后运行 |
+| Debian / Ubuntu | `kagura_x.y.z_amd64.deb` | `sudo apt install ./kagura_*.deb`，从应用菜单打开 Kagura |
+| 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | `chmod +x` 后双击打开 |
+| macOS | `Kagura-x.y.z-macOS-arm64.zip` 或 `-x86_64.zip` | Apple 芯片选 arm64，Intel 选 x86_64，解压后将 Kagura.app 拖入「应用程序」 |
 | CoreS3 固件（可选） | `kagura-device-x.y.z.zip` | 有 CoreS3 才需要：按包里的「烧录说明.md」上传到设备 |
 
+Linux 从应用菜单或用 `kagura desktop` 打开，优先使用 Chrome、Chromium 或 Edge 的独立窗口，缺少时使用默认浏览器。deb 如需登录自启，可在首次打开前执行 `systemctl --user enable --now kagura`。macOS 使用系统 WKWebView，当前仅有临时签名，未经 Apple 公证，系统可能阻止首次打开。升级时先退出服务，再替换应用。
+
+关闭窗口后服务继续运行。要完全停止，在管理界面设置中选择「退出服务端」。
+
 > 安装包暂未签名，Windows 可能提示「未知发布者」：点「更多信息 → 仍要运行」。
-> macOS 版暂不发布（代码可以编译，等有开发者账号再签名发布）。
 
 ## 第一次用
 

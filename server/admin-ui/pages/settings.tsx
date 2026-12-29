@@ -532,7 +532,7 @@ function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any
         </div>
         <Btn kind="primary" onClick={() => save(p)}>保存</Btn>
       </Card>
-      <Card title="重启">
+      <Card title="重启与退出">
         <p class="muted">IM 中主人也可发送 <code>/restart</code>。</p>
         <Btn kind="danger" onClick={async () => {
           if (!await ask("重启服务端？进行中的对话会中断。")) return;
@@ -544,6 +544,13 @@ function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any
           }
           toast("未能重新连接，请稍后刷新", "err");
         }}>重启服务端</Btn>
+        <Btn kind="danger" onClick={async () => {
+          if (!await ask("退出后台服务？对话、定时任务和设备连接都会停止，需要重新启动 Kagura。")) return;
+          try {
+            await api("/quit", { body: {} });
+            toast("服务端正在退出，可以关闭窗口了");
+          } catch (e) { toastErr(e); }
+        }}>退出服务端</Btn>
       </Card>
       <Card title="从 OpenClaw 导入"><p class="muted">导入人设、记忆与定时任务。</p><Btn onClick={() => go("jobs")}>打开</Btn></Card>
     </>

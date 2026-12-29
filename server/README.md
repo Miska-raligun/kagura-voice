@@ -12,9 +12,14 @@ GitHub Releases 下载对应安装包（打 `v*` tag 时由 `.github/workflows/r
 | 系统 | 文件 | 装完 |
 |---|---|---|
 | Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 自动加防火墙规则（程序级、所有网络类型）、可选开机自启；装完打开 Kagura 自己的窗口 |
-| Debian/Ubuntu | `kagura_x.y.z_amd64.deb` | `systemctl --user enable --now kagura`（数据 `~/.local/share/kagura`） |
-| 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | 终端里运行即可 |
+| Debian/Ubuntu | `kagura_x.y.z_amd64.deb` | 从应用菜单打开 Kagura（数据 `~/.local/share/kagura`） |
+| 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | 赋予执行权限后双击，终端运行保留前台模式 |
+| macOS | `Kagura-x.y.z-macOS-arm64.zip` 或 `-x86_64.zip` | Apple 芯片选 arm64，Intel 选 x86_64，解压后将 Kagura.app 拖入「应用程序」 |
 | 设备固件 | `kagura-device-x.y.z.zip` | 按包内「烧录说明.md」上传 |
+
+Linux 从应用菜单或用 `kagura desktop` 打开，优先使用 Chrome、Chromium 或 Edge 的独立窗口，缺少时使用默认浏览器。deb 如需登录自启，可在首次打开前执行 `systemctl --user enable --now kagura`。macOS 使用系统 WKWebView，当前仅有临时签名，未经 Apple 公证，系统可能阻止首次打开。升级时先退出服务，再替换应用。
+
+关闭窗口后服务继续运行。要完全停止，在管理界面设置中选择「退出服务端」。
 
 命令行：`kagura --version`、`kagura migrate <旧版目录>`（迁移 Python 版配置/提醒/定时拍照/快照/TTS 缓存）、
 `kagura import-openclaw [目录]`、`kagura --no-browser`。首次在终端或桌面启动、还没配模型时会自动打开管理界面的设置向导。
@@ -445,8 +450,11 @@ node scripts/sea.mjs dist/kagura.cjs dist/kagura      # 再打成单文件可执
 ./dist/kagura
 ```
 
-CI 每次推送都会在 Windows/Linux/macOS 上打出可执行并跑契约测试，产物在 Actions 的
+主分支的服务端改动和相关 PR 会在 Windows/Linux/macOS 上打出可执行并跑契约测试，产物在 Actions 的
 `kagura-<os>` artifact 里，可以直接下载试用。
+
+桌面打包在 `release.yml`。改动打包相关文件的 PR 和手动运行只验证并上传构建产物。推送版本标签或按工作流约定更新 `release-version.txt` 时，Windows、Linux 和两种 macOS 架构全部通过后才生成校验和并发布。
+本地完成上述单文件构建后，运行 `node scripts/make-icon.mjs`，再在目标系统上执行 `bash packaging/linux/build.sh 0.0.1-dev.1` 或 `bash packaging/macos/build.sh 0.0.1-dev.1`。macOS 需要 Xcode 命令行工具。
 
 ## 测试
 

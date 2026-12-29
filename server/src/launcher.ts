@@ -13,7 +13,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 
-export const SHELL = 2;
+export const SHELL = 3;
 /** 还没确认能用的新代码最多试几次；到了就退回自带的 */
 export const MAX_TRIES = 2;
 const KEY = Symbol.for("kagura.app");

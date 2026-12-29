@@ -3,6 +3,7 @@
 #   用法：packaging/linux/build.sh <版本号>     需要先有 dist/kagura（单文件可执行）与 dist/icon.png
 #   产物：dist/kagura_<版本>_amd64.deb、dist/Kagura-<版本>-x86_64.AppImage
 set -euo pipefail
+umask 022
 VER="${1:?版本号}"
 cd "$(dirname "$0")/../.."
 HERE=packaging/linux
@@ -23,6 +24,7 @@ Version: ${VER}
 Section: sound
 Priority: optional
 Architecture: amd64
+Recommends: xdg-utils
 Maintainer: Kagura Voice <noreply@example.com>
 Description: Kagura 语音服务端
  中文 AI 伙伴的服务端：内置 agent 系统、网页 / 手机 / 飞书 / QQ 对话、可选的硬件语音设备（CoreS3）接入与本机管理界面。
@@ -51,10 +53,13 @@ install -Dm755 "$OUT/kagura" "$A/usr/bin/kagura"
 install -Dm644 "$OUT/icon.png" "$A/kagura.png"
 cat > "$A/AppRun" <<'RUN'
 #!/bin/sh
+if [ "$#" -eq 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -t 0 ]; then
+  set -- desktop
+fi
 exec "$APPDIR/usr/bin/kagura" "$@"
 RUN
 chmod 755 "$A/AppRun"
-# 在终端里运行：能看到日志，首次启动自动打开管理界面
+# 桌面双击打开窗口，终端保留前台服务模式
 cat > "$A/kagura.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
@@ -62,7 +67,7 @@ Name=Kagura
 Comment=Kagura 语音服务端
 Exec=kagura
 Icon=kagura
-Terminal=true
+Terminal=false
 Categories=Utility;
 DESK
 TOOL="${APPIMAGETOOL:-$(mktemp -d)/appimagetool}"
