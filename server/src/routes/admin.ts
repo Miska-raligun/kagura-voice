@@ -1,3 +1,4 @@
+import {installModel,runtime as cubismRuntime} from "../visual/model.ts";
 import {Follow} from "../visual/follow.ts";
 import {Jobs} from "../visual/jobs.ts";
 // 管理接口 /api/admin/*（§7 的后端；页面在 M8）。**只允许本机访问**：来源不是 127.0.0.1 / ::1 一律 403。
@@ -215,6 +216,16 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   r.get("/device/visual/<id>/<hash>",req=>bytes(follow.target(req.params.id,req.params.hash) as Buffer,"image/jpeg"));
   r.post("/device/visual/<id>",req=>{
    try{return json(follow.ack(req.params.id,req.json()))}catch{return json({error:"stale selection"},409)}
+  });
+  const modelUpload="/api/admin/appearance/model";
+  r.localLimits.set(modelUpload,32*1024*1024);
+  post(modelUpload,req=>json(installModel(agentOr404(req.query.get("agent")||"").dir,req.body)));
+  get("/api/admin/appearance/runtime",()=>bytes(cubismRuntime(),"application/javascript",{"Cache-Control":"no-store"}));
+  get("/api/admin/agents/<id>/models/<model>/<file>",req=>{
+    const {model,file,id}=req.params;
+    if(!localId(model)||!(file==="index"||localId(file)))return json({},404);
+    const f=path.join(agentOr404(id).dir,"models",model,file==="index"?"index.json":file);
+    return bytes(fs.readFileSync(f),file==="index"?"application/json":"application/octet-stream",{"X-Content-Type-Options":"nosniff"})
   });
   const jobs = new Jobs(path.join(ctx.cfg.dataDir,"appearance-jobs"));
   post("/api/admin/appearance/jobs", req=>json(jobs.start(req.json())));

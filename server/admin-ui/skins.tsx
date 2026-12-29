@@ -1,3 +1,5 @@
+import {Models} from "./portrait/model.tsx";
+import {Stage} from "./portrait/Stage.tsx";
 import {foreground} from "./portrait/follow.ts";
 import {localDraft} from "./portrait/drafts.ts";
 import {bind,surface,picture} from "./portrait/rig.ts";
@@ -166,8 +168,8 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   const patch = (next: Partial<Skin>, assets = d.assets) => {
     const skin = { ...s, ...next };
     for (const k of [...layers, ...colors]) if (locked(k)) skin[k] = s[k];
-    if(skin.portrait!==s.portrait && !next.rig && (s.rig||s.closed)){
-      delete skin.rig;delete skin.closed;
+    if(skin.portrait!==s.portrait && !next.rig && (s.rig||s.closed||s.model)){
+      delete skin.model;delete skin.mapping;delete skin.rig;delete skin.closed;
       toast("人物已更换，请重新绑定和校准闭眼帧");
     }
     change({ ...d, frames:skin.portrait!==s.portrait||skin.scene!==s.scene||skin.rig!==s.rig?undefined:d.frames,job:undefined, skin, assets });
@@ -342,7 +344,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
       </div>
       <div class="actions">
         桌面动作<select value={s.motion??"static"} onChange={e=>patch({motion:e.currentTarget.value as Skin["motion"]})}>
-          <option value="static">静态兼容</option><option value="auto">自动</option><option value="sprites">动态插画</option><option value="rig2d">自研动态立绘</option>
+          <option value="cubism">标准 Live2D</option><option value="static">静态兼容</option><option value="auto">自动</option><option value="sprites">动态插画</option><option value="rig2d">自研动态立绘</option>
         </select>
         <label>对齐的闭眼帧<input type="file" accept="image/png,image/jpeg" onChange={async e=>{
           const f=e.currentTarget.files?.[0]; if(!f)return;
@@ -351,6 +353,8 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
           catch(e){toastErr(e)}finally{URL.revokeObjectURL(url)}
         }}/></label>
       </div>
+      {!create&&<Models s={s} id={id} patch={patch}/>}
+      {!s.rig&&s.motion&&<div class="rig-view"><Stage id={id} skin={s} state="idle" src={k=>source(id,k,d.assets)} name={s.name}/></div>}
       {d.frames&&<small>已烘焙，应用外观后发布设备包</small>}<Calibrate onBake={frames=>change({...d,frames})} key={s.portrait} id={id} skin={s} patch={patch} src={k=>source(id,k,d.assets)}/>
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>

@@ -24,6 +24,7 @@ export function saveSkin(dir: string, data: { base: number; frames?:Record<strin
   if (version !== data.base) throw Object.assign(Error("外观已有更新，请刷新后再试"),{status:409});
   const skin = validateSkin(data.skin);
   const previous=history[0];
+  if(skin.model&&!fs.existsSync(path.join(dir,"models",skin.model,"index.json")))throw Error("请先为当前 Agent 导入授权模型");
   if(previous?.skin.motion && !skin.motion) throw Object.assign(Error("当前外观含动态配置，请升级编辑器"),{status:409});
   const images = path.join(dir, "portraits");
   fs.mkdirSync(images, { recursive: true });

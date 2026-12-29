@@ -83,6 +83,7 @@ interface Route { method: string; re: RegExp; keys: string[]; handler: Handler; 
 export class Router {
   private routes: Route[] = [];
   /** 允许大请求体的路径（只对本机来源生效） */
+  localLimits=new Map<string,number>();
   bigBodyPaths = new Set<string>();
   /** 每个请求处理完之后（管理界面改了东西要记版本） */
   after?: (req: Req, res: Res) => void;
@@ -117,7 +118,8 @@ export class Router {
     const server = http.createServer((rawReq, rawRes) => {
       const chunks: Buffer[] = [];
       let size = 0, tooBig = false;
-      const limit = this.bigBodyPaths.has((rawReq.url || "").split("?")[0]) && LOOPBACK.has(rawReq.socket.remoteAddress || "") ? BIG_BODY : MAX_BODY;
+      const pathname=(rawReq.url||"").split("?")[0];
+      const limit=LOOPBACK.has(rawReq.socket.remoteAddress||"")?(this.localLimits.get(pathname)??(this.bigBodyPaths.has(pathname)?BIG_BODY:MAX_BODY)):MAX_BODY;
       rawReq.on("data", (c: Buffer) => {
         size += c.length;
         if (size > limit) { tooBig = true; return; }

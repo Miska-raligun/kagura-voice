@@ -6,7 +6,7 @@ export interface ZipEntry { name: string; data: Buffer }
 const MAX_ENTRIES = 1000;
 const MAX_TOTAL = 30 * 1024 * 1024;
 
-export function unzip(buf: Buffer, limits: { maxEntries?: number; maxTotal?: number } = {}): ZipEntry[] {
+export function unzip(buf: Buffer, limits: { maxEntries?: number; maxTotal?: number; strict?:boolean } = {}): ZipEntry[] {
   const maxEntries = limits.maxEntries ?? MAX_ENTRIES, maxTotal = limits.maxTotal ?? MAX_TOTAL;
   // 中央目录结束记录：从尾部往前找签名 0x06054b50（后面可能跟最多 64KB 注释）
   let eocd = -1;
@@ -27,7 +27,9 @@ export function unzip(buf: Buffer, limits: { maxEntries?: number; maxTotal?: num
     const usize = buf.readUInt32LE(p + 24);
     const nlen = buf.readUInt16LE(p + 28), xlen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32);
     const local = buf.readUInt32LE(p + 42);
+    if(limits.strict&&((flags&1)||((buf.readUInt32LE(p+38)>>>16)&0xf000)===0xa000))throw Error("拒绝加密文件或符号链接");
     const raw = buf.subarray(p + 46, p + 46 + nlen);
+    if(limits.strict&&raw.includes(92))throw Error("模型路径无效");
     // 第 11 位 = UTF-8 文件名；否则多半是 Windows 资源管理器打的包（GBK）
     const name = (flags & 0x800 ? raw.toString("utf8") : decodeLegacy(raw)).replace(/\\/g, "/");
     p += 46 + nlen + xlen + clen;
