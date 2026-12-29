@@ -375,8 +375,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      # 只合并 release-* 产物：window-smoke 的截图和日志不进发布包（rc.68 混进去过）
       - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
+        with: { path: out, pattern: "release-*", merge-multiple: true }
       - name: 校验和
         run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: 发布说明只放这一版的（带上全部历史的话每个版本 70KB，查更新要拉好几份，慢的网就超时）
