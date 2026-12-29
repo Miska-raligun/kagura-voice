@@ -1,0 +1,158 @@
+import {clamp,type Pose} from "../../src/visual/driver.ts";
+import {deform,detect,Spring,type Rig,type Point} from "../../src/visual/rig.ts";
+
+export async function picture(url:string){
+ const im=new Image();im.src=url;await im.decode();
+ if(im.naturalWidth*im.naturalHeight>20000000)throw Error("原画超过 2000 万像素");
+ return im
+}
+export function surface(w:number,h:number){
+ const c=document.createElement("canvas");c.width=w;c.height=h;return c.getContext("2d")!
+}
+export async function bind(url:string){
+ const c=surface(320,480);c.drawImage(await picture(url),0,0,320,480);
+ return detect(c.getImageData(0,0,320,480).data)
+}
+// Local face layers use the eye line as their X axis. Repair the skin under
+// each feature before animating it. Only the small feature textures change.
+function split(im:HTMLImageElement,r:Rig){
+ const scale=Math.min(1,1536/Math.max(im.width,im.height));
+ const w=Math.round(im.width*scale),h=Math.round(im.height*scale);
+ const base=surface(w,h);base.drawImage(im,0,0,w,h);
+ const dx=(r.right[0]-r.left[0])*w,dy=(r.right[1]-r.left[1])*h;
+ const angle=Math.atan2(dy,dx),span=Math.hypot(dx,dy);
+ const parts=[];
+ for(const key of ["left","right","mouth"] as const){
+  if(r.disabled.includes(key))continue;
+  const mouth=key==="mouth",x=r[key][0]*w,y=r[key][1]*h;
+  const a=Math.round(span*(mouth?r.width*.57:.325)),b=Math.round(span*(mouth?.20:.285));
+  const layer=surface(a*2,b*2),raw=surface(a*2,b*2);
+  raw.translate(a,b);raw.rotate(-angle);raw.drawImage(base.canvas,-x,-y);
+  const pixels=raw.getImageData(0,0,2*a,2*b);
+  const mask=surface(2*a,2*b), repair=surface(2*a,2*b);
+  const data=repair.createImageData(2*a,2*b);
+  let covered=0;
+  const skin:number[][]=[];
+  for(let n=0;n<pixels.data.length;n+=4){
+   const [red,g,blue,alpha]=pixels.data.subarray(n,n+4);
+   if(red>195&&red>=g&&g>130&&blue>110&&red-g<90&&alpha>220)skin.push([red,g,blue])
+  }
+  skin.sort((a,b)=>a[1]-b[1]);
+  const fill=skin[Math.floor(skin.length*.6)];
+  if(!fill)continue;
+  for(let i=0;i<2*a;i++){
+   // Sample under the eye and above the lips, outside the moving region.
+   
+   for(let j=0;j<2*b;j++){
+    const off=4*(j*2*a+i),dist=Math.hypot(i/a-1,(j/b-1)*(mouth?1.12:1));
+    const alpha=clamp((1-dist)*6,0,1);
+    if(alpha>.5&&pixels.data[off+3]>128)covered++;
+    for(let c=0;c<3;c++)data.data[off+c]=fill[c];
+    data.data[off+3]=Math.round(alpha*pixels.data[off+3]);
+   }
+  }
+  if(covered<1.7*a*b)continue;
+  repair.putImageData(data,0,0);
+  base.save();base.translate(x,y);base.rotate(angle);base.drawImage(repair.canvas,-a,-b);base.restore();
+  mask.drawImage(raw.canvas,0,0);mask.globalCompositeOperation="destination-in";mask.drawImage(repair.canvas,0,0);
+  const draw=(p:Pose)=>{
+   const c=layer;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,2*a,2*b);c.translate(a,b);
+   if(mouth){
+    const k=p.mouthOpen;
+    if(k<.055)c.drawImage(mask.canvas,-a,-b-p.smile*b*.065);
+    else{
+     c.fillStyle="#873c42";c.beginPath();c.ellipse(0,0,a*.65,b*(.06+.68*k),0,0,Math.PI*2);c.fill();
+     c.fillStyle="#ec8a86";c.beginPath();c.ellipse(0,b*k*.38,a*.43,b*k*.23,0,0,Math.PI*2);c.fill();
+    }
+   }else{
+    const k=key==="left"?p.eyeOpenL:p.eyeOpenR;
+    c.translate(0,b*(1-k)*.18);
+    if(k<.13){
+     c.strokeStyle="#522632";c.lineWidth=Math.max(1,span*.027);
+     c.beginPath();c.moveTo(-a*.72,0);c.quadraticCurveTo(0,b*.42,a*.72,0);c.stroke();
+    }else{
+     c.scale(1,k);c.drawImage(mask.canvas,-a,-b);
+     // Keep lashes fixed. Clip the moving iris and highlights inside the eye.
+     c.beginPath();c.ellipse(0,b*.11,a*.48,b*.45,0,0,Math.PI*2);c.save();c.clip();
+     c.drawImage(mask.canvas,-a+p.gazeX*a*.12,-b+p.gazeY*b*.08);c.restore();
+    }
+   }
+  };
+  parts.push({key,x,y,a,b,angle,layer,draw});
+ }
+ return {base,parts,w,h}
+}
+
+const vs=`#version 300 es
+layout(location=0) in vec2 pos; layout(location=1) in vec2 uv;
+out vec2 tex;void main(){tex=uv;gl_Position=vec4(pos.x*2.-1.,1.-pos.y*2.,0.,1.);}`;
+const fs=`#version 300 es
+precision highp float;in vec2 tex;uniform sampler2D img;out vec4 color;
+void main(){color=texture(img,tex);}`;
+export class RigRenderer {
+ private clean:(()=>void)[]=[];
+ private draws:((p:Pose)=>void)[]=[];
+ readonly spring=new Spring();
+ private last:Pose|null=null;
+ readonly gl:WebGL2RenderingContext;
+ readonly ratio:number;
+ readonly missing:string[];
+ readonly bytes:number;
+ constructor(public canvas:HTMLCanvasElement,im:HTMLImageElement,public rig:Rig){
+  const gl=canvas.getContext("webgl2",{alpha:true,premultipliedAlpha:true,antialias:false,preserveDrawingBuffer:true});
+  if(!gl)throw Error("WebGL2 不可用");
+  this.gl=gl;
+  const {w,h,base,parts}=split(im,rig);
+  this.ratio=w/h;this.bytes=(w*h+parts.reduce((n,p)=>n+4*p.a*p.b,0))*4;
+  this.missing=["left","right","mouth"].filter(k=>!parts.some(p=>p.key===k));
+  try{
+   const program=gl.createProgram()!;this.clean.push(()=>gl.deleteProgram(program));
+   for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]] as const){
+    const shader=gl.createShader(type)!;gl.shaderSource(shader,src);gl.compileShader(shader);
+    gl.attachShader(program,shader);gl.deleteShader(shader);
+   }
+   gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error("着色器初始化失败");
+   gl.useProgram(program);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+   const mesh=(image:HTMLCanvasElement,n:number,map:(u:number,v:number)=>Point,redraw?:(p:Pose)=>void)=>{
+    const tex=gl.createTexture(),vbo=gl.createBuffer(),ibo=gl.createBuffer();
+    this.clean.push(()=>{gl.deleteTexture(tex);gl.deleteBuffer(vbo);gl.deleteBuffer(ibo)});
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    for(const t of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,t,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+    const v=new Float32Array((n+1)**2*4),indices:number[]=[],coords:Point[]=[];
+    for(let j=0;j<=n;j++)for(let i=0;i<=n;i++){
+     const k=j*(n+1)+i;coords.push(map(i/n,j/n));v[4*k+2]=i/n;v[4*k+3]=j/n;
+     if(i<n&&j<n)indices.push(k,k+1,k+n+1,k+1,k+n+2,k+n+1);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+    this.draws.push(p=>{
+     gl.bindTexture(gl.TEXTURE_2D,tex);
+     if(redraw){redraw(p);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,image)}
+     coords.forEach(([x,y],k)=>{const q=deform(rig,p,x,y);v[k*4]=q[0];v[k*4+1]=q[1]});
+     gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,v,gl.DYNAMIC_DRAW);
+     for(let i=0;i<2;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,2,gl.FLOAT,false,16,i*8)}
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+    });
+   };
+   mesh(base.canvas,40,(u,v)=>[u,v]);
+   for(const {layer,x,y,a,b,angle,draw} of parts)mesh(layer.canvas,6,(u,v)=>{
+    const i=(2*u-1)*a,j=(2*v-1)*b;
+    return [(x+i*Math.cos(angle)-j*Math.sin(angle))/w,(y+j*Math.cos(angle)+i*Math.sin(angle))/h];
+   },draw);
+  }catch(e){this.dispose();throw e}
+ }
+ render(p:Pose,t:number){
+  this.last=p={...p,hairSwing:this.spring.advance(t,p.headRoll+p.headX)};
+  const gl=this.gl;gl.viewport(0,0,this.canvas.width,this.canvas.height);gl.clear(gl.COLOR_BUFFER_BIT);
+  for(const draw of this.draws)draw(p);
+ }
+ hit(x:number,y:number){
+  if(!this.last)return false;
+  const r=this.rig,span=r.right[0]-r.left[0];
+  const [cx,cy]=deform(r,this.last,(r.left[0]+r.right[0])/2,r.left[1]-span*.55);
+  return Math.hypot((x-cx)/span,(y-cy)/(span*.69))<1.25;
+ }
+ dispose(){for(const f of this.clean.splice(0))f();this.draws=[]}
+}

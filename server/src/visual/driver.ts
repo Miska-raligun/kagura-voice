@@ -8,7 +8,8 @@ export class Director {
  private run="";
  private since=0;
  private activity:Activity="idle";
- constructor(readonly agent:string,readonly session:string){}
+ readonly agent:string;readonly session:string;
+ constructor(agent:string,session:string){this.agent=agent;this.session=session}
  push(e:Event,t:number){
   if(e.agentId!==this.agent||e.sessionKey!==this.session||e.seq<=(this.seq.get(e.source)??-1))return;
   this.seq.set(e.source,e.seq);
@@ -37,3 +38,14 @@ export function sample(t:number,a:Activity,seed=17,voice=0,x=0,y=0,reaction?:Rea
  mouthOpen:clamp(voice,0,1),smile:happy?pulse:a==="speak"?.4:0,breath:(1-Math.cos(t*Math.PI/2000))*.5,blush:happy?pulse:0,hairSwing:0,bodyLean:.15*Math.sin(t*.001)};
 }
 export type Pose=ReturnType<typeof sample>;
+
+export class Envelope {
+ peak=.05; level=0;
+ update(rms:number,ms:number){
+  this.peak=Math.max(.05,rms,this.peak*Math.exp(-ms/1200));
+  const v=clamp((rms-.012)/(this.peak-.012),0,1);
+  this.level+=(v-this.level)*(1-Math.exp(-ms/(v>this.level?35:100)));
+  return this.level;
+ }
+ reset(){this.peak=.05;this.level=0}
+}

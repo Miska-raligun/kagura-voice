@@ -1,3 +1,4 @@
+import {Calibrate} from "./portrait/Calibrate.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc } from "./api.ts";
 import { ask, Btn, toast, toastErr, useLoad } from "./ui.tsx";
@@ -157,6 +158,10 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   const patch = (next: Partial<Skin>, assets = d.assets) => {
     const skin = { ...s, ...next };
     for (const k of [...layers, ...colors]) if (locked(k)) skin[k] = s[k];
+    if(skin.portrait!==s.portrait && !next.rig && (s.rig||s.closed)){
+      delete skin.rig;delete skin.closed;
+      toast("人物已更换，请重新绑定和校准闭眼帧");
+    }
     change({ ...d, skin, assets });
   };
   const reset = (skin: Skin) => {
@@ -302,6 +307,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
           catch(e){toastErr(e)}finally{URL.revokeObjectURL(url)}
         }}/></label>
       </div>
+      <Calibrate key={s.portrait} id={id} skin={s} patch={patch} src={k=>source(id,k,d.assets)}/>
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>
           {url("scene") && <img class="scene" src={url("scene")} />}

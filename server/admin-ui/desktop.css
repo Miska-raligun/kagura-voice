@@ -98,3 +98,11 @@
 .studio .group-sender { display:inline-flex; align-items:center; gap:6px; margin-right:6px; }
 .studio .who .group-sender .kg-face { position:static; width:22px; height:22px; }
 .engine {position:absolute;top:12px;right:12px;z-index:2;border:0;border-radius:20px;background:#ffffffe6;color:#214340;padding:7px 13px;cursor:pointer}
+.art.rig {object-fit:contain;object-position:center bottom;touch-action:pan-y}
+.rig[hidden],.art[hidden]{display:none!important}
+.rig-grid{display:grid;grid-template-columns:92px minmax(0,1fr) 130px;gap:10px;margin:12px 0}
+.rig-view{min-height:340px;position:relative;background:#80808021;overflow:hidden}
+.rig-view i{position:absolute;transform:translate(-50%,-50%);background:#104944;border:1px solid white;border-radius:50%;color:white;text-align:center;width:22px;pointer-events:none}
+.rig-grid input{max-width:100%}
+.calibrate{padding:12px 0}
+@media(max-width:650px){.rig-grid{grid-template-columns:1fr}}

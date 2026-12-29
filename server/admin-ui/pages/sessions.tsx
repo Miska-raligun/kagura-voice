@@ -99,7 +99,7 @@ export function Sessions({ arg }: { arg: string }) {
       </div>
       {!hide && skin && (art || scene) && <figure key={agent} class="portrait">
         {scene && <img class="scene" src={scene} alt=""/>}
-        {art && <Stage key={key} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
+        {art && <Stage key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
         <figcaption><i>✦</i> {skin.name}</figcaption>
       </figure>}
     </div>

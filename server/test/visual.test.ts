@@ -12,3 +12,14 @@ it("no implicit animation; foreign sessions, duplicates and old completions igno
  expect(sample(300,"speak",42).mouthOpen).toBe(0);
  expect(sample(300,"speak",42)).toEqual(sample(300,"speak",42));
 });
+import {detect,Spring,validateRig,deform,type Rig} from "../src/visual/rig.ts";
+import {Envelope} from "../src/visual/driver.ts";
+it("rejects occlusion and invalid pivots; stable springs, fixed root and silent envelope",()=>{
+ expect(()=>detect(new Uint8Array(320*480*4))).toThrow();
+ const r:Rig={version:1,left:[.4,.3],right:[.6,.3],mouth:[.5,.4],neck:[.5,.5],crop:[.5,.3,1],disabled:[],width:.4,turn:1,confidence:1};
+ expect(()=>validateRig({...r,right:r.left})).toThrow();
+ const p=sample(0,"idle");expect(deform(r,{...p,hairSwing:1},.3,.2)).toEqual(deform(r,p,.3,.2));
+ const s=new Spring();for(let i=0;i<600;i++)expect(Math.abs(s.advance(i*17,i%2?1:-1))).toBeLessThanOrEqual(1);
+ expect(s.advance(30000,0)).toBe(0);
+ const env=new Envelope();expect(env.update(.4,50)).toBeGreaterThan(.5);env.reset();expect(env.update(.001,55)).toBe(0);
+});

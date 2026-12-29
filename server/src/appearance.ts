@@ -1,3 +1,4 @@
+import {validateRig,type Rig} from "./visual/rig.ts";
 import {modes,type Mode} from "./visual/driver.ts";
 // 两端共享的皮肤格式。导入只取白名单字段，不把 JSON 拼成样式或 URL。
 import catalog from "../../docs/design/kagura-desktop/themes.json" with { type: "json" };
@@ -5,7 +6,7 @@ export const presets = catalog.presets;
 export const layers = ["avatar", "portrait", "scene", "idle", "listen", "think", "speak"] as const;
 export type Layer = (typeof layers)[number];
 export const colors = ["bg", "ink", "action", "accent", "bubble"] as const;
-export type Skin = Record<Layer | (typeof colors)[number], string> & { name: string; description: string; motion?: Mode; closed?: string };
+export type Skin = Record<Layer | (typeof colors)[number], string> & { name: string; description: string; motion?: Mode; closed?: string; rig?: Rig };
 export const artwork = ["Kagura.png", ...presets.flatMap((p) => [p.portrait, p.quiet || ""]).filter(Boolean)];
 export const localId = (v: string) => /^[a-f0-9]{64}$/.test(v);
 export function preset(index = 0, quiet = false): Skin {
@@ -83,5 +84,6 @@ export function validateSkin(input: unknown): Skin {
     if(typeof s.closed!=="string"||(!localId(s.closed)&&!artwork.includes(s.closed)))throw Error("闭眼帧无效");
     out.closed=s.closed;
   }
+  if(s.rig)out.rig=validateRig(s.rig);
   return out;
 }
