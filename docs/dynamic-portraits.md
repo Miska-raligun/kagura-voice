@@ -12,3 +12,9 @@ server/src/appearance.ts、skins.ts、visual/driver.ts、admin-ui/portrait/Stage
 src/visual/rig.ts、admin-ui/portrait、skins、agents、sessions。浏览器检测 320×480 分析图上的成对眼区与口部，在原图坐标系分离旋转局部层，用肤色样本修复，固定拓扑 WebGL2 网格。无网络、无推理权重。可校准锚点、关闭局部、调幅度、撤销、压力预览。语音试听走同一播放源，纯文本无语音嘴形。Core 预览读取实际离屏 JPEG。
 
 Linux Chromium SwiftShader 隔离假服务，上传 neutral.png、自动绑定、六姿态截图、设备预览和应用，估计贴图 2.2 MiB。初测闭眼残留虹膜，改用区域肤色分位数后复测消除。三输入 node 检测，神乐眼心 (.422,.271)/(.578,.271)，凛 (.303,.354)/(.447,.317)，活泼版大倾角保守关嘴需校准。后两者未做逐帧验收。vitest run test/{skins,visual,admin-ui}.test.ts 19 通过，admin-ui tsc、npm run build 通过。无 WebGL 降至帧组或单图。局限为固定局部模板，未实现任意分层包、画笔、发束独立分割、全套骨骼编辑和差异热图。
+
+## 3 · 工坊与生成
+
+src/visual/jobs.ts、routes/admin.ts、admin-ui/skins.tsx、portrait/drafts.ts、pages/external.tsx。原生与 ACP 复用 Workshop，终端隐藏。原图留本机 IndexedDB，草稿在工坊恢复。选好人物后可本地裁切、取色、绑定。可选原有 KAGURA_IMAGE_BASE、KAGURA_IMAGE_MODEL、KAGURA_IMAGE_PRICE、KAGURA_IMAGE_KEY，确认逐项描述、参考图和次数后提交。服务端 appearance-jobs 记录任务与结果，重启中断不自动重试。草稿与历史皮肤分别管理，v2 JSON 校验图片摘要。取消无法退还在途费用。无外部调用实测。
+
+server 运行 npm run typecheck、tsc -p admin-ui --noEmit、vitest run test/{jobs,skins,visual,admin-ui}.test.ts 通过 20 项，模拟重复、部分失败、取消迟到。限制为原图与草稿仅在同源浏览器保留，任务清理需人工处理，未接供应商账单或任务查询。生成的独立全图仅作状态图，需人工审核对齐。历史最多 32 版。

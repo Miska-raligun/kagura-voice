@@ -1,3 +1,4 @@
+import {Jobs} from "../visual/jobs.ts";
 // 管理接口 /api/admin/*（§7 的后端；页面在 M8）。**只允许本机访问**：来源不是 127.0.0.1 / ::1 一律 403。
 // 设备接口照常监听局域网，/monitor 保持原样（局域网 + API_TOKEN）。
 import { VERSION } from "../cli.ts";
@@ -204,6 +205,10 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
 
   get("/api/admin/appearance", () => json({ service: imageService() }));
   post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
+  const jobs = new Jobs(path.join(ctx.cfg.dataDir,"appearance-jobs"));
+  post("/api/admin/appearance/jobs", req=>json(jobs.start(req.json())));
+  get("/api/admin/appearance/jobs/<id>", req=>json(jobs.get(req.params.id)));
+  post("/api/admin/appearance/jobs/<id>/cancel", req=>json(jobs.cancel(req.params.id)));
   const skins = "/api/admin/agents/<id>/skins";
   get(skins, req => json(readSkins(agentOr404(req.params.id).dir)));
   post(skins, req => json(saveSkin(agentOr404(req.params.id).dir, req.json())));
