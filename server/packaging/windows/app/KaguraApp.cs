@@ -36,7 +36,7 @@ static class Program {
   // 窗口位置和网页缓存只跟这台电脑有关，不放数据目录（那里会被备份、导出）
   public static readonly string LocalDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kagura");
 
-  static string Env(string k) { string v = Environment.GetEnvironmentVariable(k); return string.IsNullOrEmpty(v) ? null : v; }
+  public static string Env(string k) { string v = Environment.GetEnvironmentVariable(k); return string.IsNullOrEmpty(v) ? null : v; }
 
   public static void Log(string m) {
     try {
@@ -200,11 +200,14 @@ class MainWindow : Form {
   // ── 网页 ──
   async Task Browse() {
     if (web.CoreWebView2 != null) { web.CoreWebView2.Navigate(origin + "/admin" + page); return; }
-    bool firstTime = !Directory.Exists(Path.Combine(Program.LocalDir, "WebView2"));
+    // WEBVIEW2_* 环境变量本该由 loader 自己认，CI 上实测三个都没生效（远程调试口、executable 目录、数据目录），
+    // 自己读出来显式传，行为确定；冒烟也靠它模拟没有 WebView2 的电脑
+    string userData = Program.Env("WEBVIEW2_USER_DATA_FOLDER") ?? Path.Combine(Program.LocalDir, "WebView2");
+    bool firstTime = !Directory.Exists(userData);
     // 装好后第一次打开、还没配模型：直接停在设置向导
     if (page == "" && firstTime && await NeedSetup()) page = "#/settings/wizard";
     try {
-      var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.LocalDir, "WebView2"));
+      var env = await CoreWebView2Environment.CreateAsync(Program.Env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"), userData);
       await web.EnsureCoreWebView2Async(env);
     } catch (Exception e) {
       if (IsDisposed) return;
