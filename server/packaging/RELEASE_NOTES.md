@@ -1,4 +1,12 @@
-## 本版新增（1.0.0-rc.67）
+## 本版新增（1.0.0-rc.68）
+
+- **桌面窗口**　Windows 使用 WebView2，macOS 使用 WKWebView，Linux 优先打开 Chromium 系独立窗口，缺少时使用默认浏览器。关窗后后台服务继续运行，可在设置里选择「退出服务端」。
+- **会话与角色工坊**　打开管理界面就能聊天。在「智能体」里预览暮色、静谧和月下主题，上传自己的头像与立绘，或恢复历史版本。切换角色会保留本页的消息草稿。图像生成需要单独配置，每次生成前会请求确认。
+- **逐行反馈**　审阅外部任务、待办和定时任务时，可在回复或文件改动旁写意见，再一起发回修改。
+
+本次更新包含桌面程序和新图标，请使用对应平台的完整安装包。macOS 版本提供 Apple 芯片和 Intel 两种下载。
+
+## 1.0.0-rc.67
 
 这一版没有新功能，修了 118 个 bug。会碰到的主要是这些：
 
@@ -712,8 +720,9 @@
 | 系统 | 文件 | 说明 |
 |---|---|---|
 | Windows 10/11（64 位） | `Kagura-Setup-*.exe` | 安装包：自动加防火墙规则，可选开机自启，装完打开管理界面 |
-| Linux（Debian / Ubuntu） | `kagura_*_amd64.deb` | `sudo apt install ./kagura_*.deb`，然后 `systemctl --user enable --now kagura` |
+| Linux（Debian / Ubuntu） | `kagura_*_amd64.deb` | `sudo apt install ./kagura_*.deb`，从应用菜单打开 Kagura。登录自启可用 `systemctl --user enable --now kagura` |
 | Linux（其它发行版） | `Kagura-*-x86_64.AppImage` | `chmod +x` 后双击或在终端运行 |
+| macOS（Apple 芯片 / Intel） | `Kagura-*-macOS-arm64.zip` / `Kagura-*-macOS-x86_64.zip` | 解压后拖到「应用程序」。仅临时签名，未经 Apple 公证，系统可能阻止首次打开 |
 | CoreS3 设备固件 | `kagura-device-*.zip` | 按包里的「烧录说明.md」上传到设备 |
 
 `SHA256SUMS` 是校验和。安装包暂未签名，Windows 可能提示「未知发布者」，点「更多信息 → 仍要运行」。
