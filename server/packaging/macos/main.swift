@@ -138,8 +138,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     }
 }
 
-let app = NSApplication.shared
-let delegate = Desktop()
-app.delegate = delegate
-app.setActivationPolicy(.regular)
-app.run()
+// 顶层代码不在主 actor 上下文里，@MainActor 的 Desktop 不能直接建；
+// 这里本来就在主线程，assumeIsolated 是把这个事实告诉编译器（Swift 6 严格并发）
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = Desktop()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    app.run()
+}

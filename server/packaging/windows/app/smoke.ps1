@@ -6,10 +6,15 @@ $exe = Join-Path $app 'KaguraApp.exe'
 $data = Join-Path ([IO.Path]::GetTempPath()) 'kagura-window-smoke'
 Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $data | Out-Null
-# 端口写在 config.json 里（带 BOM，和记事本存的一样）：窗口得自己读对
-[IO.File]::WriteAllText("$data\config.json", '{"port": 5394}', (New-Object Text.UTF8Encoding $true))
+# 端口写在 config.json 里（带 BOM，和记事本存的一样）：窗口得自己读对。update_check 关掉，免得真机模式去查更新
+[IO.File]::WriteAllText("$data\config.json", '{"port": 5394, "update_check": false}', (New-Object Text.UTF8Encoding $true))
 $env:KAGURA_DATA_DIR = $data; $env:KAGURA_MQTT_PORT = '11394'; $env:KAGURA_STREAM_PORT = '15398'; $env:KAGURA_DISC_PORT = '15399'
-$env:KAGURA_FAKE_PROVIDERS = '1'; $env:KAGURA_NO_TRAY = '1'
+# 不能开假服务商：假模式会把默认模型设成 fake/fake，setup_needed 就成了 false，
+# 窗口不会停在设置向导——这里要验的正是真机第一次打开的样子
+Remove-Item Env:KAGURA_FAKE_PROVIDERS -ErrorAction SilentlyContinue
+$env:KAGURA_NO_TRAY = '1'
+# 第一次打开的判定看 WebView2 数据目录在不在，先清掉保证是「第一次」
+Remove-Item "$env:LOCALAPPDATA\Kagura\WebView2" -Recurse -Force -ErrorAction SilentlyContinue
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9394'
 $base = 'http://127.0.0.1:5394'
 function Up { try { (Invoke-RestMethod "$base/health" -TimeoutSec 2).app -eq 'kagura' } catch { $false } }
@@ -27,7 +32,14 @@ try {
   if (Up) { throw '测试端口上已经有服务端了' }
   $p = Start-Process $exe -PassThru
   Until '服务端被窗口拉起来' 60 { Up }
-  Until '窗口里打开了管理界面，第一次停在设置向导' 60 { @(Pages | Where-Object { $_.url -like "$base/admin*#/settings/wizard" }).Count -eq 1 }
+  try {
+    Until '窗口里打开了管理界面，第一次停在设置向导' 60 { @(Pages | Where-Object { $_.url -like "$base/admin*#/settings/wizard" }).Count -eq 1 }
+  } catch {
+    # 超时先把现场打出来再抛：窗口到底停在哪页、服务端认不认需要设置
+    Write-Host "Pages: $((Pages | ForEach-Object { $_.url }) -join ', ')"
+    try { Write-Host "overview setup_needed: $((Invoke-RestMethod "$base/api/admin/overview" -TimeoutSec 5).setup_needed)" } catch { Write-Host "overview 读不到：$_" }
+    throw
+  }
   Until '窗口标题是 Kagura' 10 { $p.Refresh(); $p.MainWindowTitle -eq 'Kagura' }
   Start-Sleep 3; Shot 'open'
 
