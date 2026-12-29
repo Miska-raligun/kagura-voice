@@ -1,3 +1,4 @@
+import {pauseFollow} from "../visual/follow.ts";
 // 监控网页与它的数据接口、角色接口、直播控制与取帧、定时拍照计划。
 import fs from "node:fs";
 import path from "node:path";
@@ -64,6 +65,7 @@ export function registerMonitor(r: Router, ctx: Ctx) {
     const data = req.json() ?? {};
     const dev = validateDeviceId(data.device_id);
     const target = ctx.roles.set(dev, String(data.role ?? ""));
+    if(target)pauseFollow(ctx,dev);
     if (!target) return json({ error: "unknown role" }, 400);
     if (ctx.mqtt.ok) {
       ctx.mqtt.publish(`kagura/cmd/${dev}`, { action: "role", role: target.id });

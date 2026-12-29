@@ -1,3 +1,4 @@
+import { foreground } from "../portrait/follow.ts";
 import {Stage} from "../portrait/Stage.tsx";
 // 会话（含网页聊天）：按 agent 浏览所有会话，任意会话都能接着聊；「新对话」开一个新的网页会话；
 // 回复边生成边显示（Markdown 渲染）；可以发图片（选择 / 粘贴 / 拖进来）和文件；压缩、导出、清空上下文、删除。
@@ -67,7 +68,7 @@ export function Sessions({ arg }: { arg: string }) {
       <div class="stage">
         <div class="switcher">
           <div class="cast">{agents?.map(a=><button key={a.id} aria-pressed={agent===a.id}
-            onClick={()=>select(a.id,recent.get(a.id) || fresh(a.id))}>
+            onClick={()=>{foreground(a.id);select(a.id,recent.get(a.id) || fresh(a.id))}}>
             <TabFace id={a.id} name={a.name}/>{a.name}</button>)}</div>
           <button title="会话历史与定时任务消息" aria-expanded={drawer} onClick={()=>open(!drawer)}>历史</button>
           <button title="新对话" onClick={newChat}>＋</button>

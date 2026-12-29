@@ -1,3 +1,4 @@
+import {control,route,windowId} from "../portrait/follow.ts";
 // 设备：绑定哪个 agent、在线状态与遥测、设备日志、崩溃报告、最近一条录音试听；监控页（拍照/直播/定时拍照）嵌入
 import { useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
@@ -57,6 +58,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
             <p class="muted">切换到对应角色后播放。</p>
             <table><tbody>{d.held.map((h: any) => <tr><td>{h.agent}</td><td class="muted">{fmtTime(h.at)}</td><td>{h.text.slice(0, 80)}</td></tr>)}</tbody></table>
           </Card>))}
+        {devs?.find(d=>d.id===cur)?.kind==="board"&&<VisualFollow key={cur} d={devs.find(d=>d.id===cur)} roles={roles??[]}/>}
         {cur && <DeviceLogs id={cur} />}
       </>}
       {tab === "files" && <DeviceFiles />}
@@ -191,4 +193,30 @@ function AddPhone({ onDone }: { onDone: () => void }) {
       </div>}
     </div>
   );
+}
+
+function VisualFollow({d,roles}:{d:any;roles:any[]}){
+ const [s,reload]=useLoad(()=>api(route(d.id)),[d.id]);
+ const [agents]=useLoad(()=>api<any[]>("/agents"));
+ const [agent,pick]=useState(d.agent),[role,map]=useState("");
+ useInterval(reload,3500);
+ const set=async(mode:string)=>{
+  if(mode==="full"&&!await ask("资源就绪后同时切换设备对话角色至 "+role+"，确认绑定？"))return;
+  await api(route(d.id),{body:{owner:windowId(),mode,agent,role,confirmed:mode==="full"}});
+  control(d.id,mode!=="off");await reload()
+ };
+ if(!s)return null;
+ return <Card title={"外观跟随 · "+d.id}>
+ <p>当前对话 {d.agent} / {d.role} · 外观 {s.current||"原图"} · {s.paused?"已暂停，设备手动换角":s.mode==="off"?"已关闭":s.mode==="full"?"外观与对话":"仅外观"}</p>
+ {!s.capable?<p>未报告动画能力，请确认固件版本。旧设备继续使用原图。</p>:<>
+ <p>{s.expires>Date.now()?(s.owner===windowId()?"本窗口控制":"其他窗口控制")+" · 五分钟租约":"无活动控制窗口"}　{s.agent} v{s.revision} · {s.state==="active"&&!s.error?"已同步":s.state} {s.bytes}/{s.total} B　{s.error}</p>
+ <div class="actions">
+ <Select value={agent} onChange={v=>{pick(v);map("")}} options={(agents??[]).filter(a=>!a.external?.terminal).map(a=>[a.id,a.name])}/>
+ <Btn onClick={()=>set("visual")}>只跟随外观</Btn>
+ <Select value={role} onChange={map} options={[["","选择对话角色"],...roles.filter(r=>r.agent===agent).map(r=>[r.id,r.name] as [string,string])]}/>
+ <Btn disabled={!role} onClick={()=>set("full")}>绑定并完整跟随</Btn>
+ </div><small>只跟外观时，对话仍由 {d.agent} 处理。仅主动选择会话页的角色标签或应用外观触发跟随。</small>
+ </>}
+ <Btn disabled={s.mode==="off"} onClick={()=>set("off")}>解除并恢复原图</Btn>
+ </Card>
 }

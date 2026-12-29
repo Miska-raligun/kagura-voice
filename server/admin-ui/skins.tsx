@@ -1,3 +1,4 @@
+import {foreground} from "./portrait/follow.ts";
 import {localDraft} from "./portrait/drafts.ts";
 import {bind,surface,picture} from "./portrait/rig.ts";
 import {Calibrate} from "./portrait/Calibrate.tsx";
@@ -181,6 +182,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
     if(seq.current===before&&!d.job)persist(null);
     if (seq.current === before) drafts.delete(id);
     setRows(next);
+    foreground(id);
     toast("外观已应用");
   };
   if (create) create.current = async agent => {

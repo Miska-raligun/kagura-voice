@@ -1,3 +1,4 @@
+import {pauseFollow} from "../visual/follow.ts";
 // 对话路由：/chat、/chat-vision、/role/cycle（设备上行，不要 token，靠限流兜底）。
 import fs from "node:fs";
 import { bytes, json, type Req, type Res, type Router } from "../http/router.ts";
@@ -143,6 +144,7 @@ export function registerChat(r: Router, ctx: Ctx) {
           if (target.id === role.id) reply = `我就是${target.name}呀。`;
           else {
             ctx.roles.set(dev, target.id);
+            pauseFollow(ctx,dev);
             role = target;                    // 下面的 TTS 用新角色的音色
             reply = ctx.roles.greeting(target);
           }
@@ -284,6 +286,7 @@ export function registerChat(r: Router, ctx: Ctx) {
     if (!ctx.state.checkRate(dev) || !ctx.ipRateOk(req)) return tooMany();
     ctx.deviceHere(dev);
     const target = ctx.roles.set(dev, ctx.roles.next(dev).id)!;
+    pauseFollow(ctx,dev);
     const text = ctx.roles.greeting(target);
     const wavOut = await ctx.voice.synthesize(text, roleVoice(target), { fixed: true });
     console.log(`[${dev}] 🎭  [role/tap] → ${target.name} (${target.agent})`);

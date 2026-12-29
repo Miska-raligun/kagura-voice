@@ -264,6 +264,12 @@ def heartbeat_tick():
             timeout=5,
         )
         ok = resp.status_code == 200
+        if ok:
+            try:
+                if resp.json().get("visual"):
+                    portrait.due = True
+            except Exception:
+                pass
         resp.close()
         if ok:
             _dbg_sent = len(_dbg_buf)

@@ -24,3 +24,9 @@ server 运行 npm run typecheck、tsc -p admin-ui --noEmit、vitest run test/{jo
 src/visual/core.ts、skins、portrait/Core、device/src/portrait.py 与 app、ui、snd、ota、diag、netsvc。应用时保存离屏 JPEG 清单，服务端限尺寸、解码与去重。只改颜色复用包。固件沿用主循环，独立于音量环，屏幕失效停止；空闲主动拉取，分离代码升级与外观通知。文件哈希校验、首帧离屏试绘和校验双槽。只对声明 visual=1 的新固件开放。
 
 vitest run test/visual-core.test.ts 2 通过。python tools/test_portrait.py 模拟 LCD，A→B→A 三个独立资源下载 3 次，测试息屏、相机、音量、断电和空间不足。python -m compileall -q device/src、python tools/pack_device.py local /tmp 成功。无真机，未部署。RGB565 仅编码和边界测试，未启用裸像素或混合播放，未验证 UIFlow2 批量接口、字节序、音频、内存及 p50/p95。JPEG 约 120 ms 限帧，实机性能未知。未做自动缓存回收。
+
+## 5 · 设备联动
+
+src/visual/follow.ts、routes/admin、device、monitor、chat，admin-ui/pages/devices、sessions，device/src/diag.py。关闭为默认。窗口显式控制 5 分钟，选择续租。仅设备页授权、点击前台角色或应用触发。只跟外观不写 role。完整跟随按 Agent 显式绑定，verified 时复核，失败尝试补偿。按目标设备发送 visual，心跳对账，不触发 sync 代码更新。只有当前代次 active 回执才显示已同步。沿用局域网设备接口的信任边界，无额外设备认证，限可信网络。
+
+vitest run test/visual-follow.test.ts 通过。模拟 A→B→A、离线、重复与过期回执、控制冲突、角色不变、失败补偿、手动暂停。npm run typecheck、admin-ui tsc、python tools/import_sim.py 通过。设备与服务器不能原子提交，verified 后掉电存在恢复窗口。实机并发、延迟及失联长测未做。

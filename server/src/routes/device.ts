@@ -1,3 +1,4 @@
+import {Follow} from "../visual/follow.ts";
 // 推送、远程拍照、设备诊断（心跳/崩溃上报/状态）、在家状态、摇一摇与触摸、杂项。
 import fs from "node:fs";
 import path from "node:path";
@@ -113,6 +114,10 @@ export function registerDevice(r: Router, ctx: Ctx) {
     delete d.logs;
     ctx.hb.beat(dev, d, logs);
     ctx.noteDevice(dev, req.remoteAddr);
+    if(d.visual===1){
+     const f=new Follow(ctx,()=>"");
+     if(f.reconcile(dev,d.visual_seq,d.visual_hash))return json({status:"ok",visual:true})
+    }
     return json({ status: "ok" });
   });
 

@@ -1,3 +1,4 @@
+import {Follow} from "../visual/follow.ts";
 import {Jobs} from "../visual/jobs.ts";
 // 管理接口 /api/admin/*（§7 的后端；页面在 M8）。**只允许本机访问**：来源不是 127.0.0.1 / ::1 一律 403。
 // 设备接口照常监听局域网，/monitor 保持原样（局域网 + API_TOKEN）。
@@ -205,6 +206,16 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
 
   get("/api/admin/appearance", () => json({ service: imageService() }));
   post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
+  const follow=new Follow(ctx,id=>agentOr404(id).dir);
+  const policy="/api/admin/devices/<id>/visual";
+  get(policy,req=>json({...follow.get(req.params.id),capable:ctx.hb.devices.get(req.params.id)?.data.visual===1}));
+  post(policy,req=>json(follow.configure(req.params.id,req.json())));
+  post(policy+"/select",req=>json(follow.choose(req.params.id,req.json().owner,req.json().agent)));
+  r.get("/device/visual/<id>",req=>json(follow.target(req.params.id)));
+  r.get("/device/visual/<id>/<hash>",req=>bytes(follow.target(req.params.id,req.params.hash) as Buffer,"image/jpeg"));
+  r.post("/device/visual/<id>",req=>{
+   try{return json(follow.ack(req.params.id,req.json()))}catch{return json({error:"stale selection"},409)}
+  });
   const jobs = new Jobs(path.join(ctx.cfg.dataDir,"appearance-jobs"));
   post("/api/admin/appearance/jobs", req=>json(jobs.start(req.json())));
   get("/api/admin/appearance/jobs/<id>", req=>json(jobs.get(req.params.id)));
@@ -605,6 +616,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const roleId = d.role !== undefined ? String(d.role) : agentOr404(String(d.agent)).device_role;
     const role = ctx.roles.set(req.params.id, roleId);
     if (!role) return json({ error: "没有这个角色" }, 400);
+    follow.pause(req.params.id);
     if (ctx.mqtt.ok) {
       ctx.mqtt.publish(`kagura/cmd/${req.params.id}`, { action: "role", role: role.id });
       if (d.greet ?? true) await ctx.sendPush(ctx.roles.greeting(role), req.params.id, null, { fixed: true }).catch(() => false);
