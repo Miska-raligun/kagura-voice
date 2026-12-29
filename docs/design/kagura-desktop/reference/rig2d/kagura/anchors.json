@@ -1,0 +1,23 @@
+{
+  "kind": "kagura-design-reference",
+  "version": 1,
+  "portrait": "neutral.png",
+  "size": [1024, 1536],
+  "coordinates": "top-left, pixels, viewer perspective, approximate",
+  "landmarks": {
+    "pupilLeft": [441, 427], "pupilRight": [581, 425],
+    "mouthLeft": [487, 515], "mouthRight": [541, 514],
+    "chin": [513, 581], "neckPivot": [513, 619],
+    "shoulderLeft": [306, 681], "shoulderRight": [714, 681]
+  },
+  "regionsXYWH": {
+    "eyes": [371, 381, 279, 79],
+    "mouth": [471, 487, 87, 54],
+    "pet": [348, 166, 330, 182],
+    "coreCrop": [64, 76, 896, 672]
+  },
+  "referenceSheet": {
+    "file": "expressions.png", "cell": [512, 512], "columns": 3,
+    "rowMajor": ["neutral", "halfBlink", "smileClosed", "smallOpen", "wideOpen", "surprise"]
+  }
+}
