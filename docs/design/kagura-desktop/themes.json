@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "sunset",
+      "name": "暮色神乐",
+      "description": "珊瑚橙短发、青绿眼睛、四角星发夹与耳麦，暖色夕阳下的吉他工作室",
+      "bg": "#FAF7EF",
+      "ink": "#103534",
+      "action": "#104944",
+      "accent": "#FF6246",
+      "bubble": "#FFE2CD",
+      "portrait": "kagura-active.png",
+      "quiet": "kagura-sunset.png"
+    },
+    {
+      "id": "moon",
+      "name": "月下凛",
+      "description": "银白长发、冰蓝瞳、月牙发夹，安静的深夜工作室，窗外蓝紫色城市灯光",
+      "bg": "#F3F6FC",
+      "ink": "#1B2845",
+      "action": "#374D80",
+      "accent": "#91AEFF",
+      "bubble": "#DCE7FF",
+      "portrait": "rin.png"
+    }
+  ]
+}
