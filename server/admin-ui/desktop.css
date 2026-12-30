@@ -158,3 +158,6 @@
  .cast .agent-trigger .kg-face { width:27px; height:27px; }
  .switcher > button { padding:7px 5px; }
 }
+#agent-drawer .preset-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+#agent-drawer .preset-row button { background:var(--hover); padding:6px; font-size:13px; gap:6px; justify-content:center; }
+#agent-drawer .preset-row .kg-face { width:32px; height:40px; }

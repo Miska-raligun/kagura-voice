@@ -16,4 +16,10 @@ for (const name of ["Kagura", "kagura-active", "kagura-sunset", "rin"]) {
   if (!bundle.includes(source.toString("base64"))) throw Error("Missing artwork " + name);
 }
 if (!bundle.includes("src/portrait.py")) throw Error("Missing firmware");
+const presets = JSON.parse(fs.readFileSync("src/visual/preset-frames.json", "utf8"));
+for (const id of ["kagura", "rin"]) {
+  const { frames, slots } = presets[id];
+  if (Object.keys(slots).length !== 11 || frames.some(frame => !bundle.includes(frame)))
+    throw Error("Missing bundled CoreS3 frames: " + id);
+}
 console.log("Default portrait bundle verified", bundle.length);

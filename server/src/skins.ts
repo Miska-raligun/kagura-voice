@@ -1,3 +1,4 @@
+import { packagedCore } from "./visual/bundled.ts";
 import { compile, coreKey, type Core } from "./visual/core.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,7 +46,9 @@ export function saveSkin(
       throw Error("图片缺失或格式不正确");
     fs.writeFileSync(target, buf);
   }
-  const core = data.frames ? compile(images, skin, data.frames) : history.find((v) => v.core?.key === coreKey(skin))?.core;
+  const key = coreKey(skin);
+  const core = data.frames ? compile(images, skin, data.frames)
+    : history.find(v => v.core?.key === key)?.core ?? packagedCore(images, skin);
   const next = [
     {
       ...(core ? { core } : {}),

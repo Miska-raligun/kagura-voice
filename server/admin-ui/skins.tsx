@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc } from "./api.ts";
 import { ask, Btn, toast, toastErr, useLoad } from "./ui.tsx";
 import {
+  animatedPreset, bundledCharacter, characters,
   artwork,
   baseSkin,
   colors,
@@ -145,6 +146,22 @@ async function save(id: string, d: Draft, base: number) {
   for (const h of Object.values(skin.rig?.planes ?? {})) if (d.assets[h]) assets[h] = d.assets[h];
   if (skin.closed && d.assets[skin.closed]) assets[skin.closed] = d.assets[skin.closed];
   return api<Revision[]>(path(id), { body: { base, skin, assets, frames: d.frames } });
+}
+export async function switchPreset(id: string, character: typeof characters[number]) {
+  const rows = await api<Revision[]>(path(id));
+  if (drafts.has(id) || (typeof indexedDB !== "undefined" && await localDraft("edit/" + id)))
+    throw Error("有未保存的角色工坊草稿，请先在工坊处理");
+  const skin = animatedPreset(character);
+  if (rows[0] && JSON.stringify(rows[0].skin) === JSON.stringify(skin)) {
+    foreground(id);
+    return;
+  }
+  if (rows.length && !characters.some(k => JSON.stringify(animatedPreset(k)) === JSON.stringify(rows[0].skin)) &&
+      !await ask("应用" + skin.name + "？当前外观会保留在工坊历史中，已开启跟随的设备也会更新。")) return;
+  await save(id, begin(id, skin), rows[0]?.version ?? 0);
+  window.dispatchEvent(new CustomEvent("kg-skin", { detail: id }));
+  foreground(id);
+  toast("已应用" + skin.name);
 }
 export type NewLook = { current: (id: string) => Promise<void> };
 export async function afterCreate(ref: NewLook, id: string) {
@@ -493,11 +510,17 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
       锁定
     </label>
   );
+  const bundled = bundledCharacter(s);
   const preview = layer === "scene" ? url("portrait") : url(layer) || url("portrait");
   return (
     <details class="atelier">
       <summary>✦　角色工坊 · {s.name}</summary>
       <p class="muted">选一个预设即可使用。也可以选「头像」或「立绘」上传本地图片。{create?"创建时一起保存。":"预览满意后点「应用外观」。"}</p>
+      <div class="actions">
+        {characters.map(id => <Btn small kind={bundled === id ? "primary" : "ghost"}
+          onClick={() => reset(animatedPreset(id))}>{animatedPreset(id).name}</Btn>)}
+        {bundled && <small>已绑定 · 含 11 个 CoreS3 动作槽位，应用后可在设备页开启外观跟随</small>}
+      </div>
       <details class="motion-options"><summary>动态立绘、自动绑定与 CoreS3 预览</summary>
       <div class="actions">
         {localId(s.portrait) && <Btn onClick={master}>取回本机母版</Btn>}
@@ -644,7 +667,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
         <div class="look-controls">
           <div class="actions">
             {[baseSkin(""), preset(), preset(0, true), preset(1)].map((t) => (
-              <Btn small onClick={() => patch(t)}>
+              <Btn small onClick={() => patch({ motion: "static", rig: undefined, closed: undefined, mapping: undefined, model: undefined, ...t })}>
                 {t.name}
               </Btn>
             ))}

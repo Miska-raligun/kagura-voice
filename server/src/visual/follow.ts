@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "../ctx.ts";
 import { sha } from "./core.ts";
+import { defaultTarget } from "./bundled.ts";
 import { readSkins } from "../skins.ts";
 type Mode = "off" | "visual" | "full";
 type Target = {
@@ -97,7 +98,7 @@ export class Follow {
   private queue(dev: string, t: Target, id: string) {
     const agent = t.mode === "off" || t.paused ? "" : id;
     const role = agent && t.mode === "full" && Object.hasOwn(t.bindings, agent) ? t.bindings[agent] : "";
-    const rev = agent ? readSkins(this.dir(agent))[0] : undefined;
+    const rev = agent ? (readSkins(this.dir(agent))[0] ?? defaultTarget(this.dir(agent), agent)) : undefined;
     const error =
       agent && !rev?.core
         ? "该角色尚未发布设备包"

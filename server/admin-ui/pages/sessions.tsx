@@ -7,7 +7,8 @@ import {Stage} from "../portrait/Stage.tsx";
 import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc, fmtTime, go, money } from "../api.ts";
 import { ask, Btn, Card, Empty, Err, Pop, SideList, Split, TextArea, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
-import { useSkin, TabFace, palette, source } from "../skins.tsx";
+import { animatedPreset, characters } from "../../src/appearance.ts";
+import { switchPreset, useSkin, TabFace, palette, source } from "../skins.tsx";
 import { SpeakerLabel, Speaker, Message } from "./common.tsx";
 import { renderMarkdown } from "../md.ts";
 import { A2ADock } from "./a2a.tsx";
@@ -42,6 +43,7 @@ function hidden() { try { return localStorage.getItem("kg-hide-art")==="1"; } ca
 
 function AgentPicker({ agents, agent, choose }: { agents: any[]; agent: string; choose: (id:string)=>void }) {
   const [open, show] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [runs, refresh] = useLoad(() => api<any[]>("/runs"));
   const trigger = useRef<HTMLButtonElement>(null);
   const name = agents.find(a => a.id===agent)?.name || agent;
@@ -65,6 +67,20 @@ function AgentPicker({ agents, agent, choose }: { agents: any[]; agent: string; 
           <span><strong>{a.name}</strong><small>{a.external?"外部 · ":""}{runs?.some(r=>r.agent===a.id)?"执行中":runs?"空闲":"状态未知"}</small></span>
           {a.id===agent&&<b aria-label="当前智能体">✓</b>}
         </button>)}
+        <header>仅切换当前外观 · {name}</header>
+        <div class="preset-row">
+          {characters.map(id => {
+            const skin = animatedPreset(id);
+            return <button disabled={saving} onClick={async () => {
+              show(false);
+              setSaving(true);
+              try { await switchPreset(agent, id); } catch (e) { toastErr(e); }
+              finally { setSaving(false); }
+            }}>
+              <img class="kg-face" src={source(agent, skin.portrait)} alt="" />{skin.name}
+            </button>;
+          })}
+        </div>
       </section>
     </>}
   </div>

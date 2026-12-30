@@ -76,3 +76,11 @@ vitest run test/visual-model.test.ts、两端 tsc、npm run build、node --check
 七批提交依次涉及基础、Rig2D、工坊、设备、跟随、Cubism 和集成验证，使用 git log --reverse --stat f59d2f4..HEAD 查看每批文件。额外复跑完整测试，87 文件 934 项全部通过。随后修复纯模型角色的会话入口、单个图层缺图时的处理，补充实际模型参数 ID 列表。admin-ui tsc、npm run build、node scripts/check-visual-bundle.mjs、Linux SEA 桌面冒烟及 SWITCHES=2 python tools/portrait_smoke.py /tmp/rigdev/neutral.png /workspace/rig-results/final 通过。最后一项模拟只有模型引用且 SDK 缺失，核实姓名占位、原因和隐藏画布，不代表真实模型加载。
 
 最终 CJS 27930656 字节，app.js 752447 字节，SEA 154995904 字节，gzip -9nc 为 55292383 字节，比原版增加 28012 字节。上表为入口修正前同轮性能对照。最终神乐设备包 189353 字节。未运行真实供应商生成、真机下载、真机 RGB565 对比、标准模型播放及自动标准模型导出。
+
+### 内置动态神乐和动态凛
+
+未保存外观的默认 Agent 打开会话时使用动态神乐。已保存的旧外观继续按原配置加载。会话左上角的抽屉可直接选择「动态神乐」或「动态凛」，更换当前 Agent 的外观并保存版本，保持对话身份和输入草稿。自定义外观会先要求确认。有未保存的工坊草稿时，回到工坊选预设并应用。没有 WebGL2 或启用减少动态时回退静态图。
+
+在设备页选择报告动画能力的 CoreS3，指定 Agent 并点「只跟随外观」。两个预设已附带 320×240 JPEG 动作，设备主动按摘要拉取。应用预设不升级固件。仅预览可展开工坊的动态立绘选项和 CoreS3 小节，打开时才请求对应的设备预览帧。修改绑定、画面构图或背景后需重新烘焙。
+
+资源维护使用 server/src/appearance.ts 中手工校准的锚点和现有 kagura-sunset.png、rin.png。开发机在 server 下 npm ci 后回仓库根运行 python tools/bake_presets.py，需 Chromium 和 Python Playwright。脚本调用工坊的 bake 函数，生成 server/src/visual/preset-frames.json，重复 JPEG 只存一份。普通构建不运行这个脚本。在 server 下执行 npm run build、node scripts/check-visual-bundle.mjs 和 npx vitest run test/bundled-portraits.test.ts 校验资源完整性。显卡后端和浏览器版本可能影响 JPEG 字节，改动前后应检查眼角、嘴部与构图。

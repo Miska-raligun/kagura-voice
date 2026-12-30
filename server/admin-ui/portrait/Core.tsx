@@ -1,4 +1,6 @@
-import { useState } from "preact/hooks";
+import { api } from "../api.ts";
+import { bundledCharacter } from "../../src/appearance.ts";
+import { useEffect, useState } from "preact/hooks";
 import { Btn } from "../ui.tsx";
 import { sample, type Reaction, type Activity } from "../../src/visual/driver.ts";
 import { validateRig, type Rig } from "../../src/visual/rig.ts";
@@ -90,11 +92,20 @@ export function Core({
   onBake?: (f: Frames) => void;
 }) {
   const r = s.rig;
+  const bundled = bundledCharacter(s);
+  const [open, show] = useState(false);
   const [adjust, cropTo] = useState([0.5, 0.32, 1]);
   const [frames, set] = useState<Frames>({}),
     [key, choose] = useState("idle");
+  useEffect(() => {
+    if (!bundled || !open) return;
+    choose("idle");
+    let active = true;
+    api<Frames>("/appearance/presets/" + bundled).then(f => { if (active) set(f); }).catch(() => {});
+    return () => { active = false; };
+  }, [open, bundled, JSON.stringify(r), s.portrait, s.scene]);
   return (
-    <details>
+    <details onToggle={e => show(e.currentTarget.open)}>
       <summary>CoreS3 · 320 × 240 · JPEG</summary>
       <select aria-label="设备编码">
         <option>自动 · JPEG</option>

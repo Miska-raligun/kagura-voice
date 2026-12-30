@@ -50,6 +50,55 @@ try:
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.set_default_timeout(15000)
+        import hashlib
+        def board(path, data=None):
+            req = urllib.request.Request(url + path, data=json.dumps(data).encode() if data else None, headers={'Content-Type': 'application/json'})
+            return json.load(urllib.request.urlopen(req))
+        board('/heartbeat', dict(device_id='unit70', visual=1, visual_seq=0))
+        original = api("devices")[0]["role"]
+        page.goto(url + '/admin#/sessions/main')
+        page.wait_for_selector('figure canvas:visible')
+        assert 'Rig2D' in page.locator('figure .engine').inner_text()
+        assert not api("agents/main/skins")
+        page.goto(url + '/admin#/devices')
+        page.get_by_text("只跟随外观", exact=True).click()
+        page.wait_for_timeout(700)
+        initial = api("devices/unit70/visual")
+        print("default", initial["agent"], initial["total"])
+        assert initial["total"] and not api("agents/main/skins")
+        page.goto(url + '/admin#/sessions/main')
+        page.wait_for_selector('figure canvas:visible')
+        page.locator('.composer textarea').fill("保留草稿")
+        for name in ["动态凛", "动态神乐"]:
+            page.locator('.agent-trigger').click()
+            page.screenshot(path=str(out / (name+'-drawer.png')))
+            page.locator('#agent-drawer').get_by_text(name, exact=True).click()
+            page.wait_for_timeout(1500)
+            rev = api("agents/main/skins")[0]
+            t = api("devices/unit70/visual")
+            assert rev["skin"]["name"] == name
+            assert t["manifestHash"] == rev["core"]["manifestHash"] and t["total"]
+            assert (initial["manifestHash"] == t["manifestHash"]) == (name == "动态神乐")
+            body = board("/device/visual/unit70")["body"]
+            assert hashlib.sha256(body.encode()).hexdigest() == t["manifestHash"]
+            files = json.loads(body)["files"]
+            assert len(files) == 11
+            assert len({files[k][0] for k in ("idle","blink","half","open")}) == 4
+            assert api("devices")[0]["role"] == original
+            page.wait_for_selector('figure canvas:visible')
+            assert page.locator('.composer textarea').input_value() == "保留草稿"
+            page.screenshot(path=str(out / (name+'.png')))
+            print(name, rev["version"], t["total"])
+        page.goto(url + '/admin#/agents/main')
+        page.locator('.atelier > summary').click()
+        page.locator('.atelier').get_by_text('动态凛', exact=True).click()
+        page.locator('.motion-options > summary').click()
+        page.locator('.calibrate summary').click()
+        page.locator('img[alt=设备预览]').wait_for()
+        assert not errors, errors
+        page.goto(url + '/admin#/devices')
+        page.get_by_text("解除并恢复原图", exact=True).first.click()
+
         page.goto(url + '/admin#/agents/moon-test')
         page.locator('.atelier > summary').click()
         page.locator('[aria-label=上传图片]').set_input_files(sample)

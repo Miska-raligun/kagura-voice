@@ -9,6 +9,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readConfigFile } from "../config.ts";
+import { packagedFrames } from "../visual/bundled.ts";
 import { readSkins, saveSkin, imageType, imageService, generate } from "../skins.ts";
 import { localId } from "../appearance.ts";
 import { bytes, json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
@@ -205,6 +206,11 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   }));
   get("/api/admin/models", () => json({ default: models.defaultRef(), cheap: models.cheapRef(), models: models.list() }));
 
+  get("/api/admin/appearance/presets/<id>", req => {
+    const id = req.params.id;
+    if (id !== "kagura" && id !== "rin") return json({ error: "没有这个预设" }, 404);
+    return json(packagedFrames(id));
+  });
   get("/api/admin/appearance", () => json({ service: imageService() }));
   post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
   const follow=new Follow(ctx,id=>agentOr404(id).dir);
