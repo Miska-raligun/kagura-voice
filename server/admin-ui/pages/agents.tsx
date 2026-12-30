@@ -1,5 +1,5 @@
 import {audition} from "../portrait/voice.ts";
-import { Workshop, afterCreate } from "../skins.tsx";
+import { TabFace, Workshop, afterCreate } from "../skins.tsx";
 // Agents：新建/复制/删除；基本信息、人设文件（带字数预算）、工具与技能白名单、heartbeat、通信权限
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, chars, enc, go } from "../api.ts";
@@ -18,7 +18,7 @@ export function Agents({ arg }: { arg: string }) {
       <Err msg={err} />
       <ul class="list">{list?.map((a) => (
         <li class={a.id === cur ? "on" : ""} onClick={() => { setCreating(""); go("agents", a.id); }}>
-          <b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.filter((x) => !x.external).map((x) => x.order)) && !a.external ? " · 默认" : ""}{a.external ? " · 外部" : ""}</small>
+          <TabFace id={a.id} name={a.name}/><b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.filter((x) => !x.external).map((x) => x.order)) && !a.external ? " · 默认" : ""}{a.external ? " · 外部" : ""}</small>
         </li>))}</ul>
       <Btn onClick={() => setCreating("own")}>＋ 新建 agent</Btn>
       <Btn onClick={() => setCreating("external")}>＋ 添加外部 agent</Btn>

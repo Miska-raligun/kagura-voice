@@ -100,6 +100,17 @@ export function registerDeviceFiles(r: Router, ctx: Ctx, files: DeviceFiles, app
     catch (e: any) { return json({ error: String(e.message || e) }, e.status ?? 400); }
   };
 
+  // Resolve the device role on the server. Never treat an agent ID as a resource directory.
+  r.add("GET", "/api/admin/device-avatar/<agent>", guard(req => {
+    const role = ctx.roles.all().find(r => r.agent === req.params.agent);
+    if (!role) return empty(404);
+    for (const slot of IMAGE_SLOTS) {
+      const data = files.read("resource/" + (role.id ? role.id + "/" : "") + slot.base + ".jpg");
+      if (data) return bytes(data,"image/jpeg",{"Cache-Control":"no-store"});
+    }
+    return empty(404);
+  }));
+
   r.add("GET", "/api/admin/device-files", guard(() => {
     const code = files.manifest("code"), res = files.manifest("res");
     const t = now();

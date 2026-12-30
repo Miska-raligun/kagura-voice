@@ -3,7 +3,7 @@ import { El } from "./webdom.ts";
 
 // 管理界面（Preact）在最小 DOM 上跑；用变量当路径，免得按服务端的配置去检查 .tsx
 const doc: any = new El("document");
-Object.assign(globalThis, { document: doc, window: globalThis, location: { hash: "" } });
+Object.assign(globalThis, { document: doc, window: new EventTarget(), location: { hash: "" } });
 const load = (p: string): Promise<any> => import(p);
 const { h, render } = await load("preact");
 const { useState, useEffect } = await load("preact/hooks");
@@ -162,4 +162,20 @@ it("角色切换：不同会话保留各自的输入草稿", async () => {
   await sleep(30);
   render(h(Sessions,props("main")),root);
   await until(()=>box()?.value).toBe("只给 A 的话");
+});
+
+it("会话抽屉显示执行状态，跳过终端，未配置工坊时取设备头像", async () => {
+  serve({
+    ...chatRoutes("main:webchat:drawer"),
+    "GET /agents": () => [{ id: "main", name: "神乐" }, { id: "moon", name: "月" }, { id: "term", name: "终端", external: { terminal: true } }],
+    "GET /runs": () => [{ agent: "moon" }],
+    "GET /agents/moon/skins": () => [],
+    "GET /agents/main/sessions/main%3Awebchat%3Adrawer/live": () => ndjson({ type: "idle" }),
+  });
+  const root = mount(Sessions, { arg: "main|main:webchat:drawer" });
+  await until(() => all(root, "button", "神乐").length).toBeGreaterThan(0);
+  all(root, "button", "神乐")[0].click();
+  await until(() => all(root, "button", "月执行中").length).toBe(1);
+  expect(all(root, "button", "终端")).toHaveLength(0);
+  await until(() => all(root, "img").some(el => el.src.endsWith("/device-avatar/moon"))).toBe(true);
 });

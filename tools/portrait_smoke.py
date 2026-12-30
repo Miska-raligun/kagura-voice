@@ -55,6 +55,7 @@ try:
         page.locator('[aria-label=上传图片]').set_input_files(sample)
         page.wait_for_timeout(1300)
         click = lambda t: page.get_by_text(t, exact=True).first.click(timeout=4500)
+        page.locator('.motion-options > summary').click()
         click('自动拆层与绑定')
         page.wait_for_timeout(1000)
         assert 'Rig2D' in page.locator('.atelier .engine').inner_text()
@@ -101,8 +102,9 @@ try:
         assert not page.locator('figure').is_visible()
         page.set_viewport_size({'width': 1440, 'height': 900})
         for i in range(int(os.getenv('SWITCHES', '100'))):
-            page.locator('.cast button').filter(has_text='神乐' if i % 2 == 0 else '凛').first.evaluate('(e)=>e.click()')
-            page.wait_for_function('n=>document.querySelector(".cast [aria-pressed=true]")?.textContent.includes(n)', arg='神乐' if i % 2 == 0 else '凛')
+            page.locator('.agent-trigger').evaluate('(e)=>e.click()')
+            page.locator('#agent-drawer button').filter(has_text='神乐' if i % 2 == 0 else '凛').first.evaluate('(e)=>e.click()')
+            page.wait_for_function('n=>document.querySelector(".agent-trigger")?.textContent.includes(n)', arg='神乐' if i % 2 == 0 else '凛')
             if i % 2:
                 page.wait_for_selector('figure canvas:visible')
             if i % 20 == 19:

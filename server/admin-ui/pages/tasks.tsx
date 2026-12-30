@@ -20,7 +20,7 @@ export function Tasks({ arg }: { arg: string }) {
   const [d, reload, err] = useLoad(() => api<any>("/tasks"));
   useInterval(reload, 10_000);
   if (!d) return <Err msg={err} />;
-  if (arg === "new") return <TaskForm done={() => { reload(); go("tasks"); }} />;
+  if (arg === "new" || arg.startsWith("new|")) return <TaskForm key={arg} presetWorker={arg.split("|")[1]} done={() => { reload(); go("tasks"); }} />;
   if (arg) {
     const t = d.tasks.find((x: any) => x.id === arg);
     return t ? <TaskDetail t={t} d={d} reload={reload} /> : <Err msg="没有这件待办" />;
@@ -95,16 +95,18 @@ function TaskTable({ list, d, reload }: { list: any[]; d: any; reload: () => voi
   );
 }
 
-function TaskForm({ t, done }: { t?: any; done: () => void }) {
+function TaskForm({ t, done, presetWorker = "" }: { t?: any; presetWorker?: string; done: () => void }) {
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const [f, set] = useState({
     agent: t?.agent ?? "", title: t?.title ?? "", detail: t?.detail ?? "",
-    worker: "", mode: t?.run_at ? "at" : "night", at: toLocalInput(t?.run_at ?? Date.now() / 1000 + 3600),
+    worker: t?.worker ?? presetWorker, mode: t?.run_at || presetWorker ? "at" : "night", at: toLocalInput(t?.run_at ?? Date.now() / 1000 + 3600),
   });
   const own = (agents ?? []).filter((a) => !a.external), ext = (agents ?? []).filter((a) => a.external && !a.external.terminal);
   const submit = async () => {
     const body = { title: f.title, detail: f.detail, run_at: f.mode === "night" ? null : new Date(f.at).getTime() / 1000 };
     try {
+      if (body.run_at !== null && body.run_at !== t?.run_at && !(body.run_at > Date.now() / 1000)) throw Error("请选择未来的派发时间");
+      if (f.worker && !ext.some(a => a.id === f.worker)) throw Error("外部执行者不可用");
       if (t) await api(`/tasks/${enc(t.id)}`, { method: "PATCH", body });
       else await api("/tasks", { body: { ...body, agent: f.agent || own[0]?.id, worker: f.worker || undefined } });
       toast("已保存");
@@ -115,7 +117,7 @@ function TaskForm({ t, done }: { t?: any; done: () => void }) {
     <Card title={t ? `编辑：${t.title}` : "新建待办"} actions={<Btn kind="ghost" onClick={done}>取消</Btn>}>
       <div class="form">
         {!t && <Field label="agent"><Select value={f.agent || own[0]?.id || ""} onChange={(v) => set({ ...f, agent: v })} options={own.map((a) => [a.id, a.name] as [string, string])} /></Field>}
-        {!t && ext.length > 0 && <Field label="谁来做" hint={f.worker ? "在项目的单独副本里做，你看过改动再合并。夜里做时没人批准，它要问的命令会跳过；想让它跑测试，去它的设置里改「外部任务里」" : ""}><Select value={f.worker} onChange={(v) => set({ ...f, worker: v })} options={[["", "自己做"], ...ext.map((a) => [a.id, `交给 ${a.name}`] as [string, string])]} /></Field>}
+        {!t && ext.length > 0 && <Field label="谁来做" hint={f.worker ? "每个执行者每 5 小时最多派发 3 条，静默时段后按汇报设置送回。在项目的单独副本里做，你看过改动再合并。夜里做时没人批准，它要问的命令会跳过；想让它跑测试，去它的设置里改「外部任务里」" : ""}><Select value={f.worker} onChange={(v) => set({ ...f, worker: v })} options={[["", "自己做"], ...ext.map((a) => [a.id, `交给 ${a.name}`] as [string, string])]} /></Field>}
         <Field label="标题"><Input value={f.title} onInput={(v) => set({ ...f, title: v })} /></Field>
         <Field label="开始"><Select value={f.mode} onChange={(v) => set({ ...f, mode: v })} options={[["night", "静默时段"], ["at", "指定时间"]]} /></Field>
         {f.mode === "at" && <Field label="时间"><input type="datetime-local" value={f.at} onInput={(e) => set({ ...f, at: (e.target as HTMLInputElement).value })} /></Field>}
