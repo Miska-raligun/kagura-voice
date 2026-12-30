@@ -1,0 +1,135 @@
+"""Developer-only smoke. Build first. Run with Playwright and a local frontal portrait.
+python tools/portrait_smoke.py /path/neutral.png /tmp/frames
+No real hardware, SDK or paid generation. SWITCHES must be even.
+"""
+import subprocess, tempfile, os, urllib.request, time, json
+from playwright.sync_api import sync_playwright
+import sys, socket, shutil
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+sample = Path(sys.argv[1]).resolve()
+out = Path(sys.argv[2]).resolve()
+out.mkdir(parents=True, exist_ok=True)
+assert sample.is_file()
+temp = tempfile.TemporaryDirectory()
+ports = []
+for i in range(4):
+    sock = socket.socket()
+    sock.bind(('127.0.0.1', 0))
+    ports.append(sock)
+env = dict(os.environ, KAGURA_FAKE_PROVIDERS='1', KAGURA_DATA_DIR=temp.name, KAGURA_BRAIN='pi')
+for name, sock in zip(['KAGURA_PORT', 'KAGURA_MQTT_PORT', 'KAGURA_STREAM_PORT', 'KAGURA_DISC_PORT'], ports):
+    env[name] = str(sock.getsockname()[1])
+    sock.close()
+url = 'http://127.0.0.1:' + env['KAGURA_PORT']
+
+def api(path, data=None, method=None):
+    req = urllib.request.Request(url + '/api/admin/' + path, data=json.dumps(data).encode() if data is not None else None, headers={'Content-Type': 'application/json'}, method=method)
+    return json.load(urllib.request.urlopen(req, timeout=10))
+
+def start():
+    proc = subprocess.Popen(['node', str(root / 'server/dist/kagura.cjs'), '--no-browser'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    for i in range(60):
+        if proc.poll() is not None:
+            raise RuntimeError('server exited')
+        try:
+            if urllib.request.urlopen(url + '/health').status == 200:
+                return proc
+        except:
+            time.sleep(0.15)
+    proc.terminate()
+    raise RuntimeError('server')
+p = start()
+try:
+    print([(a['id'], a['name']) for a in api('agents')])
+    api('agents/main', {'name': '神乐'}, 'PATCH')
+    api('agents', {'id': 'moon-test', 'name': '凛'})
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=shutil.which('chromium'), headless=True, args=['--enable-unsafe-swiftshader', '--use-angle=swiftshader'])
+        page = browser.new_page(viewport={'width': 1440, 'height': 900})
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.set_default_timeout(15000)
+        page.goto(url + '/admin#/agents/moon-test')
+        page.locator('.atelier > summary').click()
+        page.locator('[aria-label=上传图片]').set_input_files(sample)
+        page.wait_for_timeout(1300)
+        click = lambda t: page.get_by_text(t, exact=True).first.click(timeout=4500)
+        click('自动拆层与绑定')
+        page.wait_for_timeout(1000)
+        assert 'Rig2D' in page.locator('.atelier .engine').inner_text()
+        for k in ['中性', '闭眼', '开口', '左转', '右转', '播放']:
+            click(k)
+            page.wait_for_timeout(250)
+            page.locator('.rig-view').screenshot(path=str(out) + '/' + k + '.png')
+        page.locator('.calibrate summary').click()
+        click('烘焙设备预览')
+        page.wait_for_timeout(1100)
+        page.locator('.calibrate details').screenshot(path=str(out) + '/core.png')
+        click('应用外观')
+        page.wait_for_timeout(600)
+        import hashlib
+
+        def device(path, data=None):
+            req = urllib.request.Request(url + path, data=json.dumps(data).encode() if data else None, headers={'Content-Type': 'application/json'})
+            return json.load(urllib.request.urlopen(req))
+        device('/heartbeat', dict(device_id='sim', visual=1, visual_seq=0))
+        route = 'devices/sim/visual'
+        before = next((x['role'] for x in api('devices') if x['id'] == 'sim'))
+        t = api(route, dict(mode='visual', owner='local-smoke-012345', agent='moon-test'))
+        assert t['manifestHash'], t
+        pkg = device('/device/visual/sim')
+        for digest, n, ms in json.loads(pkg['body'])['files'].values():
+            b = urllib.request.urlopen(url + '/device/visual/sim/' + digest).read()
+            assert len(b) == n and hashlib.sha256(b).hexdigest() == digest
+        for state in ['downloading', 'verified', 'active']:
+            device('/device/visual/sim', dict(selectionSeq=t['selectionSeq'], manifestHash=t['manifestHash'], state=state))
+        assert api(route)['state'] == 'active'
+        assert before == next((x['role'] for x in api('devices') if x['id'] == 'sim'))
+        print('simulated device', t['total'])
+        page.goto(url + '/admin#/sessions/moon-test')
+        page.wait_for_selector('figure canvas:visible')
+        page.locator('.composer textarea').fill('draft')
+        page.wait_for_timeout(350)
+        print(page.locator('figure .engine').inner_text())
+        page.screenshot(path=str(out) + '/desktop.png')
+        page.locator('figure canvas').click(position={'x': 250, 'y': 200})
+        for i in range(4):
+            page.wait_for_timeout(115)
+            page.locator('figure').screenshot(path=str(out) + '/frame%d.png' % i)
+        page.set_viewport_size({'width': 850, 'height': 800})
+        assert not page.locator('figure').is_visible()
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        for i in range(int(os.getenv('SWITCHES', '100'))):
+            page.locator('.cast button').filter(has_text='神乐' if i % 2 == 0 else '凛').first.evaluate('(e)=>e.click()')
+            page.wait_for_function('n=>document.querySelector(".cast [aria-pressed=true]")?.textContent.includes(n)', arg='神乐' if i % 2 == 0 else '凛')
+            if i % 2:
+                page.wait_for_selector('figure canvas:visible')
+            if i % 20 == 19:
+                print('switch', i + 1, page.evaluate('document.querySelectorAll("canvas.rig").length'), page.evaluate('performance.memory.usedJSHeapSize'))
+        assert page.locator('.composer textarea').input_value() == 'draft'
+        click('隐藏立绘')
+        assert page.locator('figure canvas').count() == 0
+        click('显示立绘')
+        page.wait_for_selector('figure canvas:visible')
+        page.locator('figure .engine').click()
+        page.wait_for_selector('figure canvas', state='hidden')
+        assert not errors, errors
+        # Simulate only a model reference. An absent SDK must never be reported as playback.
+        page.evaluate("localStorage.removeItem('kg-reduce')")
+        saved = api("agents/moon-test/skins")[0]
+        skin = saved["skin"]
+        skin.pop("rig", None)
+        skin.update(motion="cubism", model="a" * 64, portrait="", idle="", scene="")
+        page.route("**/api/admin/agents/moon-test/skins", lambda r: r.fulfill(json=[saved]))
+        page.route("**/api/admin/appearance/runtime", lambda r: r.abort())
+        page.reload()
+        page.wait_for_selector("figure .portrait-placeholder")
+        page.locator("figure .engine").filter(has_text="未安装").wait_for()
+        assert not page.locator("figure canvas").is_visible()
+        assert not errors, errors
+        print('PASS')
+finally:
+    p.terminate()
+    p.wait(timeout=10)
+    temp.cleanup()

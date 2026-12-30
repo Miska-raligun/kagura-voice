@@ -1,3 +1,4 @@
+import {Director} from "../../src/visual/driver.ts";
 import { foreground } from "../portrait/follow.ts";
 import {Stage} from "../portrait/Stage.tsx";
 // 会话（含网页聊天）：按 agent 浏览所有会话，任意会话都能接着聊；「新对话」开一个新的网页会话；
@@ -47,12 +48,12 @@ export function Sessions({ arg }: { arg: string }) {
   const [hide,setHide] = useState(hidden);
   const [drawer,open] = useState(false);
   const skin = useSkin(agent);
-  const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"}>();
+  const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"|"tool"}>();
   const name = agents?.find(a=>a.id===agent)?.name || agent;
   if (agent && (explicit || !recent.has(agent))) recent.set(agent,explicit || fresh(agent));
   const key = recent.get(agent) || "";
   const state = mood?.id===key ? mood.state : "idle";
-  const art = skin && source(agent,skin[state] || skin.portrait);
+  const art = skin && source(agent,skin[state==="tool"?"think":state] || skin.portrait);
   const scene = skin && source(agent,skin.scene);
   useEffect(()=>open(false),[arg]);
   const [index, reload, err] = useLoad(async () => ({ agent, list:agent ? await api<any[]>(`/agents/${enc(agent)}/sessions`) : [] }), [agent]);
@@ -98,9 +99,9 @@ export function Sessions({ arg }: { arg: string }) {
         </Speaker.Provider>
       </Split>
       </div>
-      {!hide && skin && (art || scene) && <figure key={agent} class="portrait">
+      {!hide && skin && (art || scene || skin.model) && <figure key={agent} class="portrait">
         {scene && <img class="scene" src={scene} alt=""/>}
-        {art && <Stage key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
+        {(art || skin.model) && <Stage key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
         <figcaption><i>✦</i> {skin.name}</figcaption>
       </figure>}
     </div>
@@ -223,7 +224,7 @@ interface Queued { id: number; text: string; images: Img[]; files: Att[] }
 /** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
 const queues = new Map<string, Queued[]>();
 
-function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood:(v:"idle"|"think"|"listen"|"speak")=>void; agent: string; skey: string; onChange: () => void }) {
+function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
@@ -247,7 +248,17 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
   useLayoutEffect(() => {
     if(box.current && scroll.has(skey)) box.current.scrollTop=scroll.get(skey)!;
   }, [!!s]);
-  useEffect(()=>{mood(run?.partial.text?"speak":run || sending?"think":"idle");},[!!run,!!run?.partial.text,sending]);
+  const director=useRef(new Director(agent,skey)),sequence=useRef(0);
+  useEffect(()=>{
+    const type=run?.tools.length?"tool":run?.partial.text?"speak":run||sending?"think":"idle";
+    const now=performance.now(),d=director.current;
+    d.push({agentId:agent,sessionKey:skey,runId:String(run?.since||""),seq:++sequence.current,source:"session",type},now);
+    if(type==="think"&&d.at(now)==="idle"){
+      const timer=setTimeout(()=>mood("think"),150);
+      return ()=>clearTimeout(timer)
+    }
+    mood(type)
+  },[run?.since,!!run?.partial.text,!!run?.tools.length,sending]);
   useEffect(() => {
     const el = box.current;
     // 鼠标正停在某个详情图标上 / 详情固定着：先别滚

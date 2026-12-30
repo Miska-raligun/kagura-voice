@@ -1,95 +1,196 @@
 import fs from "node:fs";
 import path from "node:path";
-import type {Ctx} from "../ctx.ts";
-import {sha} from "./core.ts";
-import {readSkins} from "../skins.ts";
-type Mode="off"|"visual"|"full";
-type Target={mode:Mode;owner:string;expires:number;bindings:Record<string,string>;selectionSeq:number;agent:string;role:string;manifestHash:string;visualId:string;revision:number;state:string;error:string;bytes:number;total:number;current?:string;previousRole?:string;paused?:boolean};
-const states=["queued","downloading","verified","active"];
-export class Follow{
- constructor(readonly ctx:Ctx,readonly dir:(agent:string)=>string){}
- private file(dev:string){
-  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(dev))throw Error("设备编号无效");
-  return path.join(this.ctx.cfg.dataDir,"visual-follow",sha(dev)+".json")
- }
- get(dev:string):Target{
-  const f=this.file(dev);
-  if(fs.existsSync(f))return JSON.parse(fs.readFileSync(f,"utf8"));
-  return {mode:"off",owner:"",expires:0,bindings:{},selectionSeq:0,agent:"",role:"",manifestHash:"",visualId:"",revision:0,state:"off",error:"",bytes:0,total:0}
- }
- private save(dev:string,t:Target,notify=false){
-  const f=this.file(dev);
-  fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f+".tmp",JSON.stringify(t));fs.renameSync(f+".tmp",f);
-  if(notify&&this.ctx.mqtt.ok)this.ctx.mqtt.publish("kagura/cmd/"+dev,{action:"visual",device:dev,selectionSeq:t.selectionSeq,visualId:t.visualId,revision:t.revision,manifestHash:t.manifestHash});
-  return t
- }
- configure(dev:string,d:{owner:string;mode:Mode;agent:string;role?:string;confirmed?:boolean}){
-  const prev=this.get(dev);
-  if(!["visual","full","off"].includes(d.mode)||typeof d.owner!=="string"||!/^[-a-z0-9]{12,64}$/i.test(d.owner))throw Error("配置无效");
-  if(d.mode!=="off"&&this.ctx.hb.devices.get(dev)?.data.visual!==1)throw Error("请先单独确认升级固件");
-  if(d.mode!=="off"&&prev.owner!==d.owner&&prev.expires>Date.now())throw Error("其他窗口正在控制此设备");
-  if(d.mode==="full"&&(!d.confirmed||!d.role||this.ctx.roles.find(d.role)?.agent!==d.agent))throw Error("请选择并确认此 Agent 对应的角色");
-  const bindings=d.mode==="full"?{...prev.bindings,[d.agent]:d.role!}:{};
-  return this.queue(dev,{...prev,owner:d.mode==="off"?"":d.owner,mode:d.mode,bindings,paused:false},d.agent)
- }
- choose(dev:string,owner:string,agent:string){
-  const t=this.get(dev);
-  if(!owner||t.owner!==owner||t.expires<Date.now()||t.paused||t.mode==="off")throw Error("请在设备页重新取得控制权");
-  return this.queue(dev,t,agent)
- }
- pause(dev:string){
-  const t=this.get(dev);
-  if(t.mode!=="off"&&!t.paused)this.queue(dev,{...t,paused:true,expires:0,owner:""},"")
- }
- private queue(dev:string,t:Target,id:string){
-  const agent=t.mode==="off"||t.paused?"":id;
-  const role=agent&&t.mode==="full"&&Object.hasOwn(t.bindings,agent)?t.bindings[agent]:"";
-  const rev=agent?readSkins(this.dir(agent))[0]:undefined;
-  const error=agent&&!rev?.core?"该角色尚未发布设备包":agent&&t.mode==="full"&&this.ctx.roles.find(role)?.agent!==agent?"请先绑定对话角色":"";
-  const core=!error&&rev?.core?rev.core:null;
-  return this.save(dev,{...t,agent,role:core?role:"",previousRole:this.ctx.roles.get(dev).id,expires:t.owner?Date.now()+300000:0,
-    selectionSeq:t.selectionSeq+1,manifestHash:core?.manifestHash??"",revision:rev?.version??0,visualId:rev?.visualId??"",bytes:0,total:core?.bytes??0,state:"queued",error},true)
- }
- reconcile(dev:string,seq:number,hash:string){
-  const t=this.get(dev);
-  if(!t.selectionSeq||t.state==="failed")return false;
-  if(t.state==="active"){
-   if(seq===t.selectionSeq&&hash===t.manifestHash)return false;
-   this.save(dev,{...t,state:"queued",bytes:0,current:undefined});
+import type { Ctx } from "../ctx.ts";
+import { sha } from "./core.ts";
+import { readSkins } from "../skins.ts";
+type Mode = "off" | "visual" | "full";
+type Target = {
+  mode: Mode;
+  owner: string;
+  expires: number;
+  bindings: Record<string, string>;
+  selectionSeq: number;
+  agent: string;
+  role: string;
+  manifestHash: string;
+  visualId: string;
+  revision: number;
+  state: string;
+  error: string;
+  bytes: number;
+  total: number;
+  current?: string;
+  previousRole?: string;
+  paused?: boolean;
+};
+const states = ["queued", "downloading", "verified", "active"];
+export class Follow {
+  constructor(
+    readonly ctx: Ctx,
+    readonly dir: (agent: string) => string,
+  ) {}
+  private file(dev: string) {
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(dev)) throw Error("设备编号无效");
+    return path.join(this.ctx.cfg.dataDir, "visual-follow", sha(dev) + ".json");
   }
-  return true
- }
- target(dev:string,asset?:string){
-  const t=this.get(dev);
-  if(!t.selectionSeq)throw Error("没有目标");
-  const {selectionSeq,manifestHash}=t;
-  const dir=manifestHash?path.join(this.dir(t.agent),"portraits"):"";
-  const body=dir?fs.readFileSync(path.join(dir,manifestHash+".json"),"utf8"):"";
-  if(asset!==undefined){
-   if(!body||!/^[a-f0-9]{64}$/.test(asset)||!Object.values<string[]>(JSON.parse(body).files).some(v=>v[0]===asset))throw Error("非目标资源");
-   return fs.readFileSync(path.join(dir,asset))
+  get(dev: string): Target {
+    const f = this.file(dev);
+    if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, "utf8"));
+    return {
+      mode: "off",
+      owner: "",
+      expires: 0,
+      bindings: {},
+      selectionSeq: 0,
+      agent: "",
+      role: "",
+      manifestHash: "",
+      visualId: "",
+      revision: 0,
+      state: "off",
+      error: "",
+      bytes: 0,
+      total: 0,
+    };
   }
-  return {selectionSeq,manifestHash,body}
- }
- ack(dev:string,d:{selectionSeq:number;manifestHash:string;state:string;bytes?:number;error?:string}){
-  const t=this.get(dev);
-  if(!t.selectionSeq||t.selectionSeq!==d.selectionSeq||t.manifestHash!==d.manifestHash||![...states,"failed"].includes(d.state))throw Error("目标已改变");
-  if(t.state==="active"&&d.state==="active")return {};
-  if(t.state==="failed"||d.state!=="failed"&&states.indexOf(d.state)<states.indexOf(t.state)||d.state==="active"&&t.state!=="verified")throw Error("无效回执");
-  if(d.state==="verified"&&t.role){
-   const roles=this.ctx.roles;
-   if(roles.find(t.role)?.agent!==t.agent||![t.previousRole,t.role].includes(roles.get(dev).id)||!roles.set(dev,t.role))throw Error("对话角色已变更");
+  private save(dev: string, t: Target, notify = false) {
+    const f = this.file(dev);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f + ".tmp", JSON.stringify(t));
+    fs.renameSync(f + ".tmp", f);
+    if (notify && this.ctx.mqtt.ok)
+      this.ctx.mqtt.publish("kagura/cmd/" + dev, {
+        action: "visual",
+        device: dev,
+        selectionSeq: t.selectionSeq,
+        visualId: t.visualId,
+        revision: t.revision,
+        manifestHash: t.manifestHash,
+      });
+    return t;
   }
-  if(d.state==="failed"){
-   if(t.state==="verified"&&t.role&&t.previousRole&&this.ctx.roles.get(dev).id===t.role)this.ctx.roles.set(dev,t.previousRole);
-   t.error=String(d.error||"同步失败").slice(0,120)
+  configure(dev: string, d: { owner: string; mode: Mode; agent: string; role?: string; confirmed?: boolean }) {
+    const prev = this.get(dev);
+    if (!["visual", "full", "off"].includes(d.mode) || typeof d.owner !== "string" || !/^[-a-z0-9]{12,64}$/i.test(d.owner))
+      throw Error("配置无效");
+    if (d.mode !== "off" && this.ctx.hb.devices.get(dev)?.data.visual !== 1) throw Error("请先单独确认升级固件");
+    if (d.mode !== "off" && prev.owner !== d.owner && prev.expires > Date.now()) throw Error("其他窗口正在控制此设备");
+    if (d.mode === "full" && (!d.confirmed || !d.role || this.ctx.roles.find(d.role)?.agent !== d.agent))
+      throw Error("请选择并确认此 Agent 对应的角色");
+    const bindings = d.mode === "full" ? { ...prev.bindings, [d.agent]: d.role! } : {};
+    return this.queue(
+      dev,
+      { ...prev, owner: d.mode === "off" ? "" : d.owner, mode: d.mode, bindings, paused: false },
+      d.agent,
+    );
   }
-  if(d.state==="active"){t.current=t.manifestHash?t.agent:"";t.bytes=t.total}
-  else if(d.state==="downloading"&&Number.isSafeInteger(d.bytes))t.bytes=Math.min(t.total,Math.max(t.bytes,d.bytes!));
-  this.save(dev,{...t,state:d.state});
-  return d.state==="verified"?{role:t.role}:{}
- }
+  choose(dev: string, owner: string, agent: string) {
+    const t = this.get(dev);
+    if (!owner || t.owner !== owner || t.expires < Date.now() || t.paused || t.mode === "off")
+      throw Error("请在设备页重新取得控制权");
+    return this.queue(dev, t, agent);
+  }
+  pause(dev: string) {
+    const t = this.get(dev);
+    if (t.mode !== "off" && !t.paused) this.queue(dev, { ...t, paused: true, expires: 0, owner: "" }, "");
+  }
+  private queue(dev: string, t: Target, id: string) {
+    const agent = t.mode === "off" || t.paused ? "" : id;
+    const role = agent && t.mode === "full" && Object.hasOwn(t.bindings, agent) ? t.bindings[agent] : "";
+    const rev = agent ? readSkins(this.dir(agent))[0] : undefined;
+    const error =
+      agent && !rev?.core
+        ? "该角色尚未发布设备包"
+        : agent && t.mode === "full" && this.ctx.roles.find(role)?.agent !== agent
+          ? "请先绑定对话角色"
+          : "";
+    const core = !error && rev?.core ? rev.core : null;
+    return this.save(
+      dev,
+      {
+        ...t,
+        agent,
+        role: core ? role : "",
+        previousRole: this.ctx.roles.get(dev).id,
+        expires: t.owner ? Date.now() + 300000 : 0,
+        selectionSeq: t.selectionSeq + 1,
+        manifestHash: core?.manifestHash ?? "",
+        revision: rev?.version ?? 0,
+        visualId: rev?.visualId ?? "",
+        bytes: 0,
+        total: core?.bytes ?? 0,
+        state: "queued",
+        error,
+      },
+      true,
+    );
+  }
+  reconcile(dev: string, seq: number, hash: string) {
+    const t = this.get(dev);
+    if (!t.selectionSeq || t.state === "failed") return false;
+    if (t.state === "active") {
+      if (seq === t.selectionSeq && hash === t.manifestHash) return false;
+      this.save(dev, { ...t, state: "queued", bytes: 0, current: undefined });
+    }
+    return true;
+  }
+  target(dev: string, asset?: string) {
+    const t = this.get(dev);
+    if (!t.selectionSeq) throw Error("没有目标");
+    const { selectionSeq, manifestHash } = t;
+    const dir = manifestHash ? path.join(this.dir(t.agent), "portraits") : "";
+    const body = dir ? fs.readFileSync(path.join(dir, manifestHash + ".json"), "utf8") : "";
+    if (asset !== undefined) {
+      if (
+        !body ||
+        !/^[a-f0-9]{64}$/.test(asset) ||
+        !Object.values<string[]>(JSON.parse(body).files).some((v) => v[0] === asset)
+      )
+        throw Error("非目标资源");
+      return fs.readFileSync(path.join(dir, asset));
+    }
+    return { selectionSeq, manifestHash, body };
+  }
+  ack(dev: string, d: { selectionSeq: number; manifestHash: string; state: string; bytes?: number; error?: string }) {
+    const t = this.get(dev);
+    if (
+      !t.selectionSeq ||
+      t.selectionSeq !== d.selectionSeq ||
+      t.manifestHash !== d.manifestHash ||
+      ![...states, "failed"].includes(d.state)
+    )
+      throw Error("目标已改变");
+    if (t.state === "active" && d.state === "active") return {};
+    if (t.state === "active") throw Error("已经激活");
+    if (
+      t.state === "failed" ||
+      (d.state !== "failed" && states.indexOf(d.state) < states.indexOf(t.state)) ||
+      (d.state === "active" && t.state !== "verified")
+    )
+      throw Error("无效回执");
+    if (d.state === "verified" && t.role) {
+      const roles = this.ctx.roles;
+      if (
+        roles.find(t.role)?.agent !== t.agent ||
+        ![t.previousRole, t.role].includes(roles.get(dev).id) ||
+        !roles.set(dev, t.role)
+      )
+        throw Error("对话角色已变更");
+    }
+    if (d.state === "failed") {
+      if (t.state === "verified" && t.role && t.previousRole && this.ctx.roles.get(dev).id === t.role)
+        this.ctx.roles.set(dev, t.previousRole);
+      t.error = String(d.error || "同步失败").slice(0, 120);
+    }
+    if (d.state === "active") {
+      t.current = t.manifestHash ? t.agent : "";
+      t.bytes = t.total;
+    } else if (d.state === "downloading" && Number.isSafeInteger(d.bytes))
+      t.bytes = Math.min(t.total, Math.max(t.bytes, d.bytes!));
+    this.save(dev, { ...t, state: d.state });
+    return d.state === "verified" ? { role: t.role } : {};
+  }
 }
-export function pauseFollow(ctx:Ctx,dev:string){
- new Follow(ctx,()=>"").pause(dev)
+export function pauseFollow(ctx: Ctx, dev: string) {
+  new Follow(ctx, () => "").pause(dev);
 }

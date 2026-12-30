@@ -113,6 +113,23 @@ def boot():
             pass
 
 
+def reclaim(files):
+    import uos, ota
+    keep = set(asset(v[0]) for v in files.values())
+    for slot in (0, 1):
+        try:
+            for row in _read(slot)[2].values():
+                keep.add(asset(row[0]))
+        except Exception:
+            pass
+    try:
+        for name in uos.listdir(ROOT):
+            if len(name) == 28 and name.endswith(".jpg") and ROOT + name not in keep:
+                ota._remove(ROOT + name)
+    except OSError:
+        pass
+
+
 def sync():
     global seq, manifest, active, due, owner
     import ota, ui, ujson, uos, requests
@@ -139,6 +156,7 @@ def sync():
         if n < seq or not n:
             return
         if n == seq and h == manifest:
+            ack("verified")
             ack("active")
             return
         files = {}
@@ -155,7 +173,9 @@ def sync():
                 if ota._size(asset(digest)) != size or ota._file_sha(asset(digest)) != digest:
                     needed[digest] = size
             if sum(needed.values()) + 8192 > info().get("visual_free", 2000000):
-                raise ValueError("insufficient space")
+                reclaim(files)
+                if sum(needed.values()) + 8192 > info().get("visual_free", 2000000):
+                    raise ValueError("insufficient space")
             count = 0
             for digest, size in needed.items():
                 ack("downloading", "", count)
@@ -189,12 +209,22 @@ def sync():
             f.write(ujson.dumps([_digest(body.encode()), body]))
         if _read(slot)[0] != n:
             raise ValueError("pointer write failed")
+        previous = seq, manifest, active
         seq, manifest, active, owner = n, h, files, None
         ui._img_missing.clear()
         ui._ui_invalidate()
+        try:
+            ui.draw_state("idle", True)
+            if h and asset(files["idle"][0]) in ui._img_missing:
+                raise ValueError("idle draw failed")
+        except Exception:
+            ota._remove(ptr)
+            seq, manifest, active = previous
+            ui._ui_invalidate()
+            raise
         if result.get("role"):
             ui.set_role(result["role"])
-        ui.draw_state("idle", True)
+            ui.draw_state("idle", True)
         ack("active")
     except Exception as e:
         print("[visual]", e)

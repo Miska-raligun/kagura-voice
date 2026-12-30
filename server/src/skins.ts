@@ -1,15 +1,19 @@
-import {compile,coreKey,type Core} from "./visual/core.ts";
+import { compile, coreKey, type Core } from "./visual/core.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { layers, localId, validateSkin, type Skin } from "./appearance.ts";
 
-type Revision = { core?:Core; visualId?:string; schema?:number; version: number; skin: Skin };
+type Revision = { core?: Core; visualId?: string; schema?: number; version: number; skin: Skin };
 export function readSkins(dir: string): Revision[] {
   const file = path.join(dir, "appearance.json");
   if (!fs.existsSync(file)) return [];
   const list = JSON.parse(fs.readFileSync(file, "utf8"));
-  return list.map((r: Revision) => ({ ...(r.visualId?{visualId:r.visualId,schema:2,core:r.core}:{}),version: r.version, skin: validateSkin(r.skin) }));
+  return list.map((r: Revision) => ({
+    ...(r.visualId ? { visualId: r.visualId, schema: 2, core: r.core } : {}),
+    version: r.version,
+    skin: validateSkin(r.skin),
+  }));
 }
 
 export function imageType(buf: Buffer) {
@@ -18,17 +22,21 @@ export function imageType(buf: Buffer) {
   return "";
 }
 
-export function saveSkin(dir: string, data: { base: number; frames?:Record<string,string>;skin: Skin; assets?: Record<string, string> }) {
+export function saveSkin(
+  dir: string,
+  data: { base: number; frames?: Record<string, string>; skin: Skin; assets?: Record<string, string> },
+) {
   const history = readSkins(dir);
   const version = history[0]?.version ?? 0;
-  if (version !== data.base) throw Object.assign(Error("外观已有更新，请刷新后再试"),{status:409});
+  if (version !== data.base) throw Object.assign(Error("外观已有更新，请刷新后再试"), { status: 409 });
   const skin = validateSkin(data.skin);
-  const previous=history[0];
-  if(skin.model&&!fs.existsSync(path.join(dir,"models",skin.model,"index.json")))throw Error("请先为当前 Agent 导入授权模型");
-  if(previous?.skin.motion && !skin.motion) throw Object.assign(Error("当前外观含动态配置，请升级编辑器"),{status:409});
+  const previous = history[0];
+  if (skin.model && !fs.existsSync(path.join(dir, "models", skin.model, "index.json")))
+    throw Error("请先为当前 Agent 导入授权模型");
+  if (previous?.skin.motion && !skin.motion) throw Object.assign(Error("当前外观含动态配置，请升级编辑器"), { status: 409 });
   const images = path.join(dir, "portraits");
   fs.mkdirSync(images, { recursive: true });
-  for (const id of [...layers.map(l=>skin[l]),skin.closed??""]) {
+  for (const id of [...layers.map((l) => skin[l]), skin.closed ?? "", ...Object.values(skin.rig?.planes ?? {})]) {
     if (!localId(id)) continue;
     const target = path.join(images, id);
     if (fs.existsSync(target)) continue;
@@ -37,8 +45,16 @@ export function saveSkin(dir: string, data: { base: number; frames?:Record<strin
       throw Error("图片缺失或格式不正确");
     fs.writeFileSync(target, buf);
   }
-  const core=data.frames?compile(images,skin,data.frames):history.find(v=>v.core?.key===coreKey(skin))?.core;
-  const next = [{...(core?{core}:{}), ...(core||skin.motion||previous?.visualId?{visualId:previous?.visualId??randomUUID(),schema:2}:{}),version: version + 1, skin }, ...history].slice(0, 32);
+  const core = data.frames ? compile(images, skin, data.frames) : history.find((v) => v.core?.key === coreKey(skin))?.core;
+  const next = [
+    {
+      ...(core ? { core } : {}),
+      ...(core || skin.motion || previous?.visualId ? { visualId: previous?.visualId ?? randomUUID(), schema: 2 } : {}),
+      version: version + 1,
+      skin,
+    },
+    ...history,
+  ].slice(0, 32);
   const temp = path.join(dir, randomUUID() + ".tmp");
   fs.writeFileSync(temp, JSON.stringify(next));
   fs.renameSync(temp, path.join(dir, "appearance.json"));

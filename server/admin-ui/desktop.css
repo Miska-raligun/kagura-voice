@@ -106,3 +106,4 @@
 .rig-grid input{max-width:100%}
 .calibrate{padding:12px 0}
 @media(max-width:650px){.rig-grid{grid-template-columns:1fr}}
+.portrait-placeholder {position:absolute;inset:0;display:grid;place-items:center;font-size:24px;color:var(--kg-ink)}

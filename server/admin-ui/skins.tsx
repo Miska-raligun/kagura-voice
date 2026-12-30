@@ -1,9 +1,10 @@
-import {Models} from "./portrait/model.tsx";
-import {Stage} from "./portrait/Stage.tsx";
-import {foreground} from "./portrait/follow.ts";
-import {localDraft} from "./portrait/drafts.ts";
-import {bind,surface,picture} from "./portrait/rig.ts";
-import {Calibrate} from "./portrait/Calibrate.tsx";
+import { Core } from "./portrait/Core.tsx";
+import { Models } from "./portrait/model.tsx";
+import { Stage } from "./portrait/Stage.tsx";
+import { foreground } from "./portrait/follow.ts";
+import { localDraft } from "./portrait/drafts.ts";
+import { bind, surface, picture } from "./portrait/rig.ts";
+import { Calibrate } from "./portrait/Calibrate.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc } from "./api.ts";
 import { ask, Btn, toast, toastErr, useLoad } from "./ui.tsx";
@@ -21,7 +22,7 @@ import {
 } from "../src/appearance.ts";
 
 type Assets = Record<string, string>;
-type Draft = {frames?:Assets;draftId:string; job?:string; skin: Skin; assets: Assets; locks: string[] };
+type Draft = { frames?: Assets; draftId: string; job?: string; skin: Skin; assets: Assets; locks: string[] };
 type Revision = { version: number; skin: Skin };
 const path = (id: string) => "/agents/" + enc(id) + "/skins";
 const drafts = new Map<string, Draft>();
@@ -51,9 +52,11 @@ export function useSkin(id: string) {
       try {
         const rows = await api<Revision[]>(path(id));
         const skin = rows[0] ? validateSkin(rows[0].skin) : baseSkin(id);
-        await Promise.all(
-          [...new Set([skin.avatar, skin.portrait, skin.scene, skin.idle])].filter(Boolean).map((k) => load(source(id, k))),
-        );
+        // A missing avatar or scene must not discard the rest of the identity.
+        await Promise.all((["avatar","portrait","scene","idle"] as const).map(async slot=>{
+          const ref=skin[slot];
+          if(ref)try{await load(source(id,ref))}catch{skin[slot]=""}
+        }));
         if (active) set({ id, skin });
       } catch {
         if (active) set({ id, skin: fallback });
@@ -88,7 +91,12 @@ const labels = {
   speak: "说话",
 };
 const tones = { bg: "背景", ink: "文字", action: "按钮", accent: "点缀", bubble: "气泡" };
-const begin = (id: string, skin?: Skin): Draft => ({ draftId:crypto.randomUUID(),skin: skin ?? baseSkin(id), assets: {}, locks: [] });
+const begin = (id: string, skin?: Skin): Draft => ({
+  draftId: crypto.randomUUID(),
+  skin: skin ?? baseSkin(id),
+  assets: {},
+  locks: [],
+});
 async function digest(b64: string) {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (v) =>
@@ -96,7 +104,7 @@ async function digest(b64: string) {
   ).join("");
 }
 async function raster(url: string, max: number): Promise<string> {
-  const image = await load(url);
+  const image = await picture(url);
   const c = document.createElement("canvas");
   const scale = Math.min(1, max / Math.max(image.width, image.height));
   c.width = Math.max(1, Math.round(image.width * scale));
@@ -120,8 +128,9 @@ async function save(id: string, d: Draft, base: number) {
   const skin = validateSkin(d.skin);
   const assets: Assets = {};
   for (const l of layers) if (d.assets[skin[l]]) assets[skin[l]] = d.assets[skin[l]];
-  if(skin.closed&&d.assets[skin.closed]) assets[skin.closed]=d.assets[skin.closed];
-  return api<Revision[]>(path(id), { body: { base, skin, assets,frames:d.frames } });
+  for (const h of Object.values(skin.rig?.planes ?? {})) if (d.assets[h]) assets[h] = d.assets[h];
+  if (skin.closed && d.assets[skin.closed]) assets[skin.closed] = d.assets[skin.closed];
+  return api<Revision[]>(path(id), { body: { base, skin, assets, frames: d.frames } });
 }
 export type NewLook = { current: (id: string) => Promise<void> };
 export async function afterCreate(ref: NewLook, id: string) {
@@ -145,11 +154,18 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   const [keepClothes, clothes] = useState(false);
   const [loading, busy] = useState(false);
   const seq = useRef(0);
-  const [crop,offset]=useState(.32);
-  const storage=create?"new":"edit/"+id;
-  const persist=(draft:Draft|null,k=storage)=>localDraft(k,draft).catch(()=>toast("本机草稿存储失败"));
-  const [recover,offer]=useState<Draft>();
-  useEffect(()=>{if(typeof indexedDB!=="undefined")localDraft<Draft>(storage).then(v=>{if(!seq.current&&v)offer(v)}).catch(()=>{})},[storage]);
+  const [crop, offset] = useState(0.32);
+  const storage = create ? "new" : "edit/" + id;
+  const persist = (draft: Draft | null, k = storage) => localDraft(k, draft).catch(() => toast("本机草稿存储失败"));
+  const [recover, offer] = useState<Draft>();
+  useEffect(() => {
+    if (typeof indexedDB !== "undefined")
+      localDraft<Draft>(storage)
+        .then((v) => {
+          if (!seq.current && v) offer(v);
+        })
+        .catch(() => {});
+  }, [storage]);
   const [candidates, add] = useState<string[]>([]);
   useEffect(
     () => () => {
@@ -157,60 +173,100 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
     },
     [],
   );
+  const latest = useRef(d);
+  latest.current = d;
   const s = d.skin;
   const locked = (key: string) => d.locks.includes(key);
   const change = (draft: Draft) => {
     seq.current++;
     busy(false);
     if (!create) drafts.set(id, draft);
-    persist(draft);offer(undefined);set(draft);
+    persist(draft);
+    offer(undefined);
+    set(draft);
   };
   const patch = (next: Partial<Skin>, assets = d.assets) => {
+    if (locked("portrait") && next.portrait !== undefined && next.portrait !== s.portrait) throw Error("请先解除立绘锁定");
+    if (latest.current !== d) return;
     const skin = { ...s, ...next };
     for (const k of [...layers, ...colors]) if (locked(k)) skin[k] = s[k];
-    if(skin.portrait!==s.portrait && !next.rig && (s.rig||s.closed||s.model)){
-      delete skin.model;delete skin.mapping;delete skin.rig;delete skin.closed;
+    if (skin.portrait !== s.portrait && !next.rig && !("rig" in next) && (s.rig || s.closed || s.model)) {
+      delete skin.model;
+      delete skin.mapping;
+      delete skin.rig;
+      delete skin.closed;
       toast("人物已更换，请重新绑定和校准闭眼帧");
     }
-    change({ ...d, frames:skin.portrait!==s.portrait||skin.scene!==s.scene||skin.rig!==s.rig?undefined:d.frames,job:undefined, skin, assets });
+    if (skin.portrait !== s.portrait && s.portrait) {
+      const stale = (["idle", "think", "listen", "speak"] as const).filter((k) => s[k] && next[k] === undefined);
+      if (stale.length) {
+        if (stale.some(locked)) throw Error("请先解除旧人物状态图锁定");
+        if (!confirm("新人物会清除旧状态图 " + stale.map((k) => labels[k]).join("、") + "，继续？")) return;
+        for (const k of stale) skin[k] = "";
+      }
+    }
+    change({
+      ...d,
+      frames: ["portrait", "scene", "idle", "listen", "think", "speak", "closed", "rig"].some(
+        (k) => skin[k as keyof Skin] !== s[k as keyof Skin],
+      )
+        ? undefined
+        : d.frames,
+      job: undefined,
+      skin,
+      assets,
+    });
   };
   const reset = (skin: Skin) => {
+    if (d.locks.length) return toast("请先解除锁定，再整体切换皮肤");
     add([]);
     change(begin(id, skin));
   };
   const apply = async () => {
     const before = seq.current;
-    const next = await save(id, rows[0]?.skin.motion&&!s.motion?{...d,skin:{...s,motion:"static"}}:d, rows[0]?.version ?? 0);
-    if(seq.current===before&&!d.job)persist(null);
+    const next = await save(
+      id,
+      rows[0]?.skin.motion && !s.motion ? { ...d, skin: { ...s, motion: "static" } } : d,
+      rows[0]?.version ?? 0,
+    );
+    if (seq.current === before && !d.job) persist(null);
     if (seq.current === before) drafts.delete(id);
     setRows(next);
     foreground(id);
     toast("外观已应用");
   };
-  if (create) create.current = async agent => {
-    await persist(d,"edit/"+agent);await persist(null);
-    await save(agent,d,0);
-    if(!d.job)await persist(null,"edit/"+agent)
-  };
+  if (create)
+    create.current = async (agent) => {
+      await persist(d, "edit/" + agent);
+      await persist(null);
+      await save(agent, d, 0);
+      if (!d.job) await persist(null, "edit/" + agent);
+    };
   const url = (k: Layer) => source(id, s[k], d.assets);
-  const process = async (url: string, candidate = false) => {
-    const n = candidate ? seq.current : ++seq.current;
+  const process = async (url: string, file: File) => {
+    const n = ++seq.current;
     const data = await raster(url, layer === "avatar" ? 384 : 1440);
     const key = await digest(data);
     if (n !== seq.current) return;
     const assets = { ...d.assets, [key]: data };
-    if (candidate) {
-      add((old) => [key, ...old].slice(0, 4));
-      change({ ...d, assets });
-    } else patch({ [layer]: key }, assets);
+    if (layer === "portrait") await localDraft("master/" + key, file).catch(() => toast("无法保存本地母版"));
+    if (n === seq.current) patch({ [layer]: key }, assets);
+  };
+  const master = async () => {
+    const f = await localDraft<File | string>("master/" + s.portrait);
+    if (!f) throw Error("此浏览器没有保存该母版");
+    const a = document.createElement("a");
+    a.href = typeof f === "string" ? dataUrl(f) : URL.createObjectURL(f);
+    a.download = typeof f === "string" ? id + (f.startsWith("/9j/") ? ".jpg" : ".png") : f.name;
+    a.click();
+    if (typeof f !== "string") setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const upload = async (file: File) => {
     if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 12000000)
       throw Error("请选择 12 MB 内的 PNG、JPEG 或 WebP");
     const tmp = URL.createObjectURL(file);
     try {
-      if(layer==="portrait")await localDraft("master/"+d.draftId,file);
-      await process(tmp);
+      await process(tmp, file);
     } finally {
       URL.revokeObjectURL(tmp);
     }
@@ -234,7 +290,9 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   };
   const exportSkin = async () => {
     const assets: Assets = {};
-    for (const key of new Set([...layers.map(k=>s[k]),s.closed||""].filter(localId))) {
+    for (const key of new Set(
+      [...layers.map((k) => s[k]), s.closed || "", ...Object.values(s.rig?.planes ?? {})].filter(localId),
+    )) {
       if (d.assets[key]) assets[key] = d.assets[key];
       else {
         const res = await fetch(source(id, key));
@@ -245,80 +303,170 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
         assets[key] = btoa(data);
       }
     }
-    download(id + "-skin.json", JSON.stringify({ version: s.motion||s.closed||s.rig?2:1, skin: validateSkin(s), assets }));
+    download(
+      id + "-skin.json",
+      JSON.stringify({ version: s.motion || s.closed || s.rig ? 2 : 1, skin: validateSkin(s), assets }),
+    );
   };
   const importSkin = async (file: File) => {
     const n = ++seq.current;
     if (file.size > 8000000) throw Error("文件过大");
     const data = JSON.parse(await file.text());
-    if (![1,2].includes(data.version)) throw Error("不支持的版本");
+    if (![1, 2].includes(data.version)) throw Error("不支持的版本");
     const skin = validateSkin(data.skin),
       assets = { ...d.assets };
-    for (const key of new Set([...layers.map(k=>skin[k]),skin.closed||""].filter(localId))) {
+    for (const key of new Set(
+      [...layers.map((k) => skin[k]), skin.closed || "", ...Object.values(skin.rig?.planes ?? {})].filter(localId),
+    )) {
       const b64 = data.assets?.[key];
       if (typeof b64 !== "string" || (!b64.startsWith("/9j/") && !b64.startsWith("iVBOR")) || (await digest(b64)) !== key)
         throw Error("图片校验失败");
       await load(dataUrl(b64));
       assets[key] = b64;
     }
-    if (n === seq.current) patch(skin, assets);
+    if (n === seq.current)
+      patch({ closed: undefined, rig: undefined, model: undefined, mapping: undefined, motion: "static", ...skin }, assets);
   };
-  const derive=async()=>{
-    const n=++seq.current,im=await picture(url("portrait")),c=surface(384,384);
-    const w=Math.min(im.width*.62,im.height);
-    c.drawImage(im,Math.max(0,Math.min(im.width-w,(s.rig?.crop[0]??.5)*im.width-w/2)),Math.max(0,Math.min(im.height-w,im.height*crop-w/2)),w,w,0,0,384,384);
-    const data=c.canvas.toDataURL().split(",")[1],key=await digest(data);
-    const theme=surface(1,1);theme.drawImage(c.canvas,0,0,1,1);
-    const rgb=[...theme.getImageData(0,0,1,1).data].slice(0,3);
-    const tint=(f:number,b=0)=>"#"+rgb.map(v=>Math.round(f*v+b).toString(16).padStart(2,"0")).join("");
-    let rig=s.rig;
-    if(!rig)try{rig=await bind(url("portrait"))}catch{toast("请手工校准五官")}
-    if(n===seq.current)patch({avatar:key,accent:tint(1),bg:tint(.06,239),bubble:tint(.16,211),ink:tint(.22),action:tint(.36),...(rig?{rig,motion:"rig2d"}:{})},{...d.assets,[key]:data})
+  const derive = async () => {
+    const n = ++seq.current,
+      im = await picture(url("portrait")),
+      c = surface(384, 384);
+    const w = Math.min(im.width * 0.62, im.height);
+    c.drawImage(
+      im,
+      Math.max(0, Math.min(im.width - w, (s.rig?.crop[0] ?? 0.5) * im.width - w / 2)),
+      Math.max(0, Math.min(im.height - w, im.height * crop - w / 2)),
+      w,
+      w,
+      0,
+      0,
+      384,
+      384,
+    );
+    const data = c.canvas.toDataURL().split(",")[1],
+      key = await digest(data);
+    const theme = surface(1, 1);
+    theme.drawImage(c.canvas, 0, 0, 1, 1);
+    const rgb = [...theme.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    const tint = (f: number, b = 0) =>
+      "#" +
+      rgb
+        .map((v) =>
+          Math.round(f * v + b)
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("");
+    let rig = s.rig;
+    if (!rig)
+      try {
+        rig = await bind(url("portrait"));
+      } catch {
+        toast("请手工校准五官");
+      }
+    if (n === seq.current)
+      patch(
+        {
+          avatar: key,
+          accent: tint(1),
+          bg: tint(0.06, 239),
+          bubble: tint(0.16, 211),
+          ink: tint(0.22),
+          action: tint(0.36),
+          ...(rig ? { rig, motion: "rig2d" } : {}),
+        },
+        { ...d.assets, [key]: data },
+      );
   };
-  const collect=async(job:string,n:number)=>{
-   busy(true);
-   try{
-    while(n===seq.current){
-     const result=await api("/appearance/jobs/"+job);
-     if(n!==seq.current||result.draftId!==d.draftId||result.generationId!==job)return;
-     if(["running","queued"].includes(result.state)){await new Promise(r=>setTimeout(r,1250));continue}
-     const next:Partial<Skin>={},assets={...d.assets};
-     for(const item of result.steps){
-      const slot=item.slot as Layer;
-      if(item.error){toast(labels[slot]+item.error);continue}
-      if(!item.image||locked(slot))continue;
-      const data=await raster(dataUrl(item.image),slot==="avatar"?384:1440),key=await digest(data);
-      if(n!==seq.current)return;
-      assets[key]=data;
-      if(result.steps.length===1){
-       choose(slot);add([key]);
-       if(slot==="portrait")await localDraft("master/"+key,item.image);
-      }else next[slot]=key;
-     }
-     if(n===seq.current){
-      change({...d,job:undefined,frames:next.scene?undefined:d.frames,skin:{...s,...next},assets});
-      toast(result.state==="interrupted"?"结果未知，请先查询服务商，勿重复付费":result.state+" · 请预览后再应用")
-     }
-     return;
+  const collect = async (job: string, n: number) => {
+    busy(true);
+    try {
+      while (n === seq.current) {
+        const result = await api("/appearance/jobs/" + job);
+        if (n !== seq.current || result.draftId !== d.draftId || result.generationId !== job) return;
+        if (["running", "queued"].includes(result.state)) {
+          await new Promise((r) => setTimeout(r, 1250));
+          continue;
+        }
+        const next: Partial<Skin> = {},
+          assets = { ...d.assets };
+        for (const item of result.steps) {
+          const slot = item.slot as Layer;
+          if (item.error) {
+            toast(labels[slot] + item.error);
+            continue;
+          }
+          if (!item.image || locked(slot)) continue;
+          const data = await raster(dataUrl(item.image), slot === "avatar" ? 384 : 1440),
+            key = await digest(data);
+          if (n !== seq.current) return;
+          assets[key] = data;
+          if (result.steps.length === 1) {
+            choose(slot);
+            add([key]);
+            if (slot === "portrait") await localDraft("master/" + key, item.image).catch(() => toast("无法保存本地母版"));
+          } else next[slot] = key;
+        }
+        if (n === seq.current) {
+          change({
+            ...d,
+            job: undefined,
+            frames: next.scene || !s.rig ? undefined : d.frames,
+            skin: { ...s, ...next },
+            assets,
+          });
+          toast(
+            result.state === "interrupted" ? "结果未知，请先查询服务商，勿重复付费" : result.state + " · 请预览后再应用",
+          );
+        }
+        return;
+      }
+    } finally {
+      if (seq.current === n) busy(false);
     }
-   }finally{if(seq.current===n)busy(false)}
   };
-  const generate = async (scope:"single"|"set"|"missing"="single") => {
-    const svc=config.service;
-    const slots=scope==="single"?[layer]:layers.filter(k=>k!=="portrait"&&!locked(k)&&(scope==="set"||!s[k]));
-    if(!slots.length)return toast("无待生成项目");
-    const ref=scope!=="single"||layer!=="portrait"||keepPerson||keepClothes;
-    const steps=slots.map(slot=>({slot,prompt:(slot==="avatar"?"方形头像":slot==="scene"?"竖版独立场景，无人物":"竖版角色原画，"+labels[slot]+"，中性正面，单人上半身，保持眼睛下巴肩线对齐")+"："+s.description+
-      (ref&&slot!=="scene"?"。保留参考图中人物的面容、发型、瞳色、饰物和服装":"")}));
-    const n=++seq.current;
-    if(!await ask([svc.provider,svc.model,svc.price,"最多 "+steps.length+" 次，在途请求取消后可能仍计费",...steps.map(s=>s.prompt),ref?"每次同时发送当前立绘。":"只发送以上描述。"].join("\n"))||n!==seq.current)return;
-    const reference=ref?await raster(url("portrait"),1024):undefined;
-    if(n!==seq.current)return;
-    const job=crypto.randomUUID();
-    change({...d,job});
-    const token=seq.current;
-    await api("/appearance/jobs",{body:{...svc,confirmed:true,steps,reference,draftId:d.draftId,generationId:job}});
-    await collect(job,token)
+  const generate = async (scope: "single" | "set" | "missing" = "single") => {
+    const svc = config.service;
+    const slots =
+      scope === "single" ? [layer] : layers.filter((k) => k !== "portrait" && !locked(k) && (scope === "set" || !s[k]));
+    if (!slots.length) return toast("无待生成项目");
+    const ref = scope !== "single" || layer !== "portrait" || keepPerson || keepClothes;
+    const steps = slots.map((slot) => ({
+      slot,
+      prompt:
+        (slot === "avatar"
+          ? "方形头像"
+          : slot === "scene"
+            ? "竖版独立场景，无人物"
+            : "竖版角色原画，" + labels[slot] + "，中性正面，单人上半身，保持眼睛下巴肩线对齐") +
+        "：" +
+        s.description +
+        (ref && slot !== "scene" ? "。保留参考图中人物的面容、发型、瞳色、饰物和服装" : ""),
+    }));
+    const n = ++seq.current;
+    if (
+      !(await ask(
+        [
+          svc.provider,
+          svc.model,
+          svc.price,
+          "最多 " + steps.length + " 次，在途请求取消后可能仍计费",
+          ...steps.map((s) => s.prompt),
+          ref ? "每次同时发送当前立绘。" : "只发送以上描述。",
+        ].join("\n"),
+      )) ||
+      n !== seq.current
+    )
+      return;
+    const reference = ref ? await raster(url("portrait"), 1024) : undefined;
+    if (n !== seq.current) return;
+    const job = crypto.randomUUID();
+    change({ ...d, job });
+    const token = seq.current;
+    await api("/appearance/jobs", {
+      body: { ...svc, confirmed: true, steps, reference, draftId: d.draftId, generationId: job },
+    });
+    await collect(job, token);
   };
   const lock = (key: string) => (
     <label>
@@ -335,27 +483,135 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
     <details class="atelier">
       <summary>✦　角色工坊 · {s.name}</summary>
       <div class="actions">
-      {recover&&<Btn onClick={()=>change(recover)}>恢复本机草稿</Btn>}
-      {d.job&&!loading&&<Btn onClick={()=>collect(d.job!,++seq.current)}>恢复任务</Btn>}
-      <label>头像中心<input type="range" min="0" max="1" step=".01" value={crop} onInput={e=>offset(+e.currentTarget.value)}/></label>
-      <Btn disabled={!s.portrait} onClick={derive}>本地生成头像、主题与动作</Btn>
-      {config?.service&&(["set","missing"] as const).map(k=><Btn disabled={loading||!s.portrait||!s.description} onClick={()=>generate(k)}>{k==="set"?"基于此立绘生成整套":"只补缺失"}</Btn>)}
-      <small>缺少 {layers.filter(k=>!s[k]).map(k=>labels[k]).join("、")||"无"} · 发布前检查构图</small>
+        {localId(s.portrait) && <Btn onClick={master}>取回本机母版</Btn>}
+        {recover && <Btn onClick={() => change(recover)}>恢复本机草稿</Btn>}
+        {d.job && !loading && <Btn onClick={() => collect(d.job!, ++seq.current)}>恢复任务</Btn>}
+        <label>
+          头像中心
+          <input type="range" min="0" max="1" step=".01" value={crop} onInput={(e) => offset(+e.currentTarget.value)} />
+        </label>
+        <Btn disabled={!s.portrait} onClick={derive}>
+          本地生成头像、主题与动作
+        </Btn>
+        {config?.service &&
+          (["set", "missing"] as const).map((k) => (
+            <Btn disabled={loading || !s.portrait || !s.description} onClick={() => generate(k)}>
+              {k === "set" ? "基于此立绘生成整套" : "只补缺失"}
+            </Btn>
+          ))}
+        <small>
+          缺少{" "}
+          {layers
+            .filter((k) => !s[k])
+            .map((k) => labels[k])
+            .join("、") || "无"}{" "}
+          · 发布前检查构图
+        </small>
       </div>
       <div class="actions">
-        桌面动作<select value={s.motion??"static"} onChange={e=>patch({motion:e.currentTarget.value as Skin["motion"]})}>
-          <option value="cubism">标准 Live2D</option><option value="static">静态兼容</option><option value="auto">自动</option><option value="sprites">动态插画</option><option value="rig2d">自研动态立绘</option>
+        桌面动作
+        <select value={s.motion ?? "static"} onChange={(e) => patch({ motion: e.currentTarget.value as Skin["motion"] })}>
+          <option value="cubism">标准 Live2D</option>
+          <option value="static">静态兼容</option>
+          <option value="auto">自动</option>
+          <option value="sprites">动态插画</option>
+          <option value="rig2d">自研动态立绘</option>
         </select>
-        <label>对齐的闭眼帧<input type="file" accept="image/png,image/jpeg" onChange={async e=>{
-          const f=e.currentTarget.files?.[0]; if(!f)return;
-          const url=URL.createObjectURL(f);
-          try {const data=await raster(url,1440),key=await digest(data);patch({closed:key},{...d.assets,[key]:data})}
-          catch(e){toastErr(e)}finally{URL.revokeObjectURL(url)}
-        }}/></label>
+        <label>
+          对齐的闭眼帧
+          <input
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={async (e) => {
+              const f = e.currentTarget.files?.[0];
+              if (!f) return;
+              const url = URL.createObjectURL(f);
+              try {
+                const data = await raster(url, 1440),
+                  key = await digest(data);
+                patch({ closed: key }, { ...d.assets, [key]: data });
+              } catch (e) {
+                toastErr(e);
+              } finally {
+                URL.revokeObjectURL(url);
+              }
+            }}
+          />
+        </label>
       </div>
-      {!create&&<Models s={s} id={id} patch={patch}/>}
-      {!s.rig&&s.motion&&<div class="rig-view"><Stage id={id} skin={s} state="idle" src={k=>source(id,k,d.assets)} name={s.name}/></div>}
-      {d.frames&&<small>已烘焙，应用外观后发布设备包</small>}<Calibrate onBake={frames=>change({...d,frames})} key={s.portrait} id={id} skin={s} patch={patch} src={k=>source(id,k,d.assets)}/>
+      {!create && <Models s={s} id={id} patch={patch} />}
+      {!s.rig && s.motion && (
+        <div class="rig-view">
+          <Stage id={id} skin={s} state="idle" src={(k) => source(id, k, d.assets)} name={s.name} />
+        </div>
+      )}
+      {!s.rig && s.portrait && (
+        <Core
+          key={JSON.stringify([...layers.map((l) => s[l]), s.closed])}
+          s={s}
+          src={(k) => source(id, k, d.assets)}
+          onBake={(frames) => {
+            if (latest.current === d) change({ ...d, frames: frames.idle ? frames : undefined });
+          }}
+        />
+      )}
+      {d.frames && <small>已烘焙，应用外观后发布设备包</small>}
+      {s.rig && (
+        <details>
+          <summary>全幅 PNG 图层 · 与母版共用坐标</summary>
+          {(["back", "fringe", "ornament"] as const).map((k, i) => (
+            <div class="actions">
+              {["后发", "刘海", "发饰"][i]}
+              <input
+                type="file"
+                accept="image/png"
+                onChange={async (e) => {
+                  const file = e.currentTarget.files?.[0];
+                  if (!file || !s.rig) return;
+                  const n = ++seq.current,
+                    tmp = URL.createObjectURL(file);
+                  try {
+                    if (file.size > 12000000 || file.type !== "image/png") throw Error("请选择 12 MB 内的透明 PNG");
+                    const data = await raster(tmp, 1440);
+                    if (!data.startsWith("iVBOR")) throw Error("需要透明 PNG");
+                    const h = await digest(data);
+                    if (n === seq.current)
+                      patch({ rig: { ...s.rig, planes: { ...s.rig.planes, [k]: h } } }, { ...d.assets, [h]: data });
+                  } catch (e) {
+                    toastErr(e);
+                  } finally {
+                    URL.revokeObjectURL(tmp);
+                  }
+                }}
+              />
+              {s.rig?.planes?.[k] && (
+                <>
+                  <img height="48" src={source(id, s.rig.planes[k]!, d.assets)} />
+                  <Btn
+                    onClick={() => {
+                      const planes = { ...s.rig!.planes };
+                      delete planes[k];
+                      patch({ rig: { ...s.rig!, planes } });
+                    }}
+                  >
+                    移除
+                  </Btn>
+                </>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
+      <Calibrate
+        onBake={(frames) => {
+          if (latest.current === d) change({ ...d, frames });
+        }}
+        key={s.portrait}
+        id={id}
+        skin={s}
+        patch={patch}
+        src={(k) => source(id, k, d.assets)}
+      />
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>
           {url("scene") && <img class="scene" src={url("scene")} />}
@@ -441,8 +697,8 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
             {loading ? (
               <Btn
                 onClick={() => {
-                  if(d.job)api("/appearance/jobs/"+d.job+"/cancel",{body:{}}).catch(toastErr);
-                  change({...d,job:undefined});
+                  if (d.job) api("/appearance/jobs/" + d.job + "/cancel", { body: {} }).catch(toastErr);
+                  change({ ...d, job: undefined });
                 }}
               >
                 取消等待
@@ -456,7 +712,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
                   locked(layer) ||
                   ((layer !== "portrait" || keepPerson || keepClothes) && !s.portrait)
                 }
-                onClick={()=>generate()}
+                onClick={() => generate()}
               >
                 生成候选
               </Btn>

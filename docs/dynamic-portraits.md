@@ -38,3 +38,41 @@ src/visual/model.ts、appearance、routes/admin、util/zip、http/router、admin
 官方 https://www.live2d.com/en/sdk/download/web/ 与 https://www.live2d.com/en/sdk/license/ 在此环境返回 403，未核实版本、Core/Framework 分发条款或 Expandable Application 授权。不得随产品发行该 SDK。仅供已自行取得适用授权的本机构建者验证。在 server 下用 node optional/cubism/build.mjs SDK_ROOT /absolute/path/bridge.js，独立输出，不覆盖旧版。检查本地源码和构建产物，管理员在服务进程环境设置 KAGURA_CUBISM_RUNTIME 指向绝对路径，KAGURA_CUBISM_SHA256 固定核准产物摘要，重启。接口版本 1。取消两个变量并重启服务、刷新窗口可卸载，不动模型。不要信任皮肤附带的运行时或摘要。
 
 vitest run test/visual-model.test.ts、两端 tsc、npm run build、node --check optional/cubism/{bridge.js,build.mjs}（逐个文件）通过。只有损坏输入拒绝、语法和默认构建验证。无授权 SDK 和真实模型，桥接代码未编译联调，SDK API 兼容性、参数、遮罩、动作、物理、释放均待验证。无自动 Cubism 制模、模型设备导出或官方再分发。
+
+## 7 · 集成与轻量构建
+
+构建入口 scripts/build.mjs 对两端 esbuild 输入图检查，显式列出四张既有 PNG 和七个导航图标。.github/workflows/server.yml 在单文件构建步骤中运行 scripts/check-visual-bundle.mjs 和模拟播放器。不会读取设计分支的高清参考。默认不下载、初始化或再分发 Cubism。可选组件本地构建方法见第六批。
+
+本批补齐局部画笔、擦除、羽化、锁定与全幅后发、刘海、发饰 PNG 层；v2 JSON 引用这些层的摘要。补充本地母版取回、工具状态、低帧率降采样、插画直接烘焙和 RGB565 固定区域的编译测试。缓存空间紧张时清理非当前、非双槽、非本次目标的 JPEG。未实现任意骨骼图、语义分割、遮罩反转、差异热图、通用 PSD/分层工程或精确多帧校准，不应将模板绑定描述为通用制模。人物 ZIP 和高清母版不随 JSON 转移。未实现跨 Agent 引用授权、所有资源的自动回收与按口型增量重烘。
+
+### 本机测量
+
+同一 Linux x64、锁文件、Node 24.22.3、SEA 与 gzip -9nc。独立临时数据目录，假服务商，Chromium 1440×900，计时从启动进程到首次可见输入框。仅一次冷进程采样，未清 OS 页缓存。峰值是服务进程 VmHWM，不含浏览器，app.js 是解码后大小，不等同于完整首屏网络流量。
+
+|指标|main|默认开发版|安装 Cubism|开发版再加神乐|
+|---|---:|---:|---:|---:|
+|CJS 字节|27847366|27929563|未测|同默认|
+|单文件字节|154864832|154995904|未测|同默认|
+|gzip 字节|55264371|55292370|未测|同默认|
+|portraits 字节|0|0|未测|1163525|
+|app.js 字节|709653|751513|未测|同默认|
+|启动 ms|1481|1171|未测|未测|
+|RSS 字节|220942336|241332224|未测|254550016|
+|峰值 KiB|215764|235676|未测|248584|
+|SDK 请求|0|0|未测|0|
+
+压缩增量 27999 字节。导入神乐后本地生成头像、主题与动作，设备资源去重 189353 字节；只做自动绑定的独立流程为 189308 字节。SwiftShader 4 秒采样得到 35 个绘制间隔，p50 103.1 ms、p95 318.7 ms，未达到 30 FPS。降分辨率前同口径 105.1/157 ms，无证据证明吞吐提升。注入 context lost 后出现静态回退。未运行 Windows WebView2、macOS WKWebView 或实体 GPU、CoreS3。
+
+### 复测和维护
+
+- 在 server 下执行 npm ci --no-audit --no-fund、npm run typecheck、./node_modules/.bin/tsc -p admin-ui --noEmit、npm test -- --maxWorkers=3（87 文件 934 项通过）。最后调整纹理更新与降采样后复跑 vitest run test/{visual*,appearance-jobs,skins,admin-ui}.test.ts，25 项通过。
+- npm run build、node scripts/check-visual-bundle.mjs、node scripts/sea.mjs dist/kagura.cjs dist/kagura、node packaging/desktop-smoke.mjs ./dist/kagura 通过。actionlint .github/workflows/server.yml 通过。仅本地检查，未触发远端 CI。
+- 在仓库根目录执行 python tools/import_sim.py、python tools/test_portrait.py、python tools/pack_device.py local /tmp 通过。模拟设备测试包含下载、口型、休眠、丢帧回退相关逻辑，未测真实时延与吞吐。测试包未部署。
+- 可选开发环境安装 Playwright 和 Chromium 后，运行 python tools/portrait_smoke.py /path/neutral.png /tmp/frames。脚本截取压力预览、点击后连续帧、桌面和设备预览，检查下载摘要、模拟回执及对话角色不变。神乐 100 次切换后草稿保留，每 20 次检查活跃画布均为 1，JS 堆采样 12770258、12722359、12317852、10138738、12745847 字节。未证明 GPU 纹理和监听器无泄漏。最后版本用 SWITCHES=2 分别复测 rin.png 和 kagura-active.png，两个流程通过，设备包 323412、258983 字节。凛未手工校准，活泼版检测到大倾角，禁用口型，需手工确认嘴角后启用。连续帧保留在开发工作区，未入发行包。
+- 关闭动效选静态；退出跟随在设备页解除。回滚在历史皮肤选旧版后应用，得到新版本号。要清除本机母版与草稿可清理该来源 IndexedDB，先导出需要的原图；服务端任务目录含提示词及结果，停服并确认没有待恢复任务后再清理。勿直接删除当前或历史皮肤、设备目标和回退槽引用的文件。同步失败核对设备心跳 visual、visual_seq、visual_hash、剩余空间及设备页错误，排障后重新选择。
+
+### 第七批复查
+
+七批提交依次涉及基础、Rig2D、工坊、设备、跟随、Cubism 和集成验证，使用 git log --reverse --stat f59d2f4..HEAD 查看每批文件。额外复跑完整测试，87 文件 934 项全部通过。随后修复纯模型角色的会话入口、单个图层缺图时的处理，补充实际模型参数 ID 列表。admin-ui tsc、npm run build、node scripts/check-visual-bundle.mjs、Linux SEA 桌面冒烟及 SWITCHES=2 python tools/portrait_smoke.py /tmp/rigdev/neutral.png /workspace/rig-results/final 通过。最后一项模拟只有模型引用且 SDK 缺失，核实姓名占位、原因和隐藏画布，不代表真实模型加载。
+
+最终 CJS 27930656 字节，app.js 752447 字节，SEA 154995904 字节，gzip -9nc 为 55292383 字节，比原版增加 28012 字节。上表为入口修正前同轮性能对照。最终神乐设备包 189353 字节。未运行真实供应商生成、真机下载、真机 RGB565 对比、标准模型播放及自动标准模型导出。
