@@ -1,47 +1,27 @@
 name: release
 on: workflow_dispatch
 permissions:
-  contents: read
+  actions: read
+  contents: write
 jobs:
-  publish:
-    permissions:
-      actions: read
-      contents: write
+  append:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-        with: { ref: 181ca5be9f1beaaa61856e8bdbcc3926d1ffb6bb }
-      - name: 核对 Windows 与已完成的 Linux、Intel Mac 产物
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          gh api repos/$GITHUB_REPOSITORY/actions/runs/52745834376/jobs > jobs.json
-          for os in windows linux 'macos (macos-15-intel)'; do
-            jq -e --arg os "$os" --arg sha "$(git rev-parse HEAD)" '.jobs | any(.name == $os and .head_sha == $sha and .conclusion == "success")' jobs.json
-          done
       - uses: actions/download-artifact@v4
         with:
-          run-id: 52745834376
+          run-id: 52748385633
           github-token: ${{ github.token }}
-          pattern: "release-*"
+          name: release-macos-15
           path: out
-          merge-multiple: true
-      - name: 校验和
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 1.0.0-rc.71
+          PLATFORM: macos-
         run: |
-          cd out
-          test "$(ls -1 | wc -l)" -eq 7
-          test -s Kagura-1.0.0-rc.71-macOS-x86_64.zip
-          test -s Kagura-Setup-1.0.0-rc.71.exe
-          sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - name: 发布说明只放这一版的（带上全部历史的话每个版本 70KB，查更新要拉好几份，慢的网就超时）
-        run: python server/scripts/release-notes.py server/packaging/RELEASE_NOTES.md "1.0.0-rc.71" > notes.md && cat notes.md
-      - uses: softprops/action-gh-release@v2
-        with:
-          # tag 不存在时（release-version.txt 方式）在本次提交上创建
-          tag_name: v1.0.0-rc.71
-          target_commitish: 181ca5be9f1beaaa61856e8bdbcc3926d1ffb6bb
-          name: Kagura 1.0.0-rc.71
-          files: out/*
-          body_path: notes.md
-          prerelease: true
+          set -eu
+          sha=181ca5be9f1beaaa61856e8bdbcc3926d1ffb6bb
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52748385633/jobs | jq -e '.jobs|any(.name=="macos (macos-15)" and .conclusion=="success")'
+          gh api repos/$GITHUB_REPOSITORY/contents/.github/workflows/release.yml?ref=ci/rc71-apple --jq .content | base64 -d | grep -F "with: { ref: $sha }"
+          test -s out/Kagura-1.0.0-rc.71-macOS-arm64.zip
+          GITHUB_SHA="$sha" bash .github/publish-platform.sh
