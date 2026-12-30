@@ -1,7 +1,7 @@
 name: release
 
 # 打安装包并发布（§9）。Windows、Linux、macOS（临时签名，未经 Apple 公证）。
-# 两种发布方式（都会先构建 → 在 CI 上装上安装包跑完整契约测试 → 通过才发布）：
+# 两种发布方式（都会先构建 → Windows 安装验证通过后发布，Linux 和 macOS 验证通过后独立补传）：
 #   - 推 v* tag
 #   - 改 server/packaging/release-version.txt 并推到分支：由本工作流在该提交上创建 v<版本> tag 并发布
 #     （给不能直接推 tag 的环境用，例如只允许推分支的自动化会话）
@@ -12,9 +12,9 @@ on:
   push:
     tags: ["v*"]
     branches: [feat/kagura-agent-server, main]
-    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "tools/pack_device.py", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
+    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "tools/pack_device.py", ".github/publish-platform.sh", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
   pull_request:
-    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
+    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", ".github/publish-platform.sh", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -367,27 +367,49 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Only Windows gates the release. Serialize later uploads so neither platform
+  # can overwrite the other's checksum list. Never include window-smoke.
   publish:
-    permissions:
-      contents: write
+    needs: [meta, windows]
     if: needs.meta.outputs.publish == 'true'
-    needs: [meta, linux, windows, macos]
     runs-on: ubuntu-22.04
-    steps:
+    permissions: &release-permissions
+      actions: read
+      contents: write
+    concurrency: &release-lock
+      group: release-assets-${{ needs.meta.outputs.ver }}
+      cancel-in-progress: false
+    env:
+      PLATFORM: windows
+    steps: &release-steps
       - uses: actions/checkout@v4
-      # 只合并 release-* 产物：window-smoke 的截图和日志不进发布包（rc.68 混进去过）
       - uses: actions/download-artifact@v4
-        with: { path: out, pattern: "release-*", merge-multiple: true }
-      - name: 校验和
-        run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - name: 发布说明只放这一版的（带上全部历史的话每个版本 70KB，查更新要拉好几份，慢的网就超时）
-        run: python server/scripts/release-notes.py server/packaging/RELEASE_NOTES.md "${{ needs.meta.outputs.ver }}" > notes.md && cat notes.md
-      - uses: softprops/action-gh-release@v2
         with:
-          # tag 不存在时（release-version.txt 方式）在本次提交上创建
-          tag_name: v${{ needs.meta.outputs.ver }}
-          target_commitish: ${{ github.sha }}
-          name: Kagura ${{ needs.meta.outputs.ver }}
-          files: out/*
-          body_path: notes.md
-          prerelease: ${{ contains(needs.meta.outputs.ver, '-') }}
+          pattern: release-${{ env.PLATFORM }}*
+          merge-multiple: true
+          path: out
+      - name: 发布已验证的安装包并更新完整校验清单
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.meta.outputs.ver }}
+        run: bash .github/publish-platform.sh
+
+  publish-linux:
+    needs: [meta, publish, linux]
+    runs-on: ubuntu-22.04
+    permissions: *release-permissions
+    concurrency: *release-lock
+    env:
+      PLATFORM: linux
+    steps: *release-steps
+
+  publish-macos:
+    needs: [meta, publish, macos]
+    # A failed or timed-out architecture must not discard its successful sibling.
+    if: always() && !cancelled() && needs.publish.result == 'success'
+    runs-on: ubuntu-22.04
+    permissions: *release-permissions
+    concurrency: *release-lock
+    env:
+      PLATFORM: macos-
+    steps: *release-steps
