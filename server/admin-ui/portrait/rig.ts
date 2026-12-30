@@ -99,7 +99,7 @@ function split(im: HTMLImageElement, r: Rig) {
     const draw = (p: Pose) => {
       const keyframe = mouth
         ? [Math.round(p.mouthOpen * 32), Math.round(p.smile * 16)]
-        : [Math.round((key === "left" ? p.eyeOpenL : p.eyeOpenR) * 24), Math.round(p.gazeX * a * .24), Math.round(p.gazeY * b * .16)];
+        : [Math.round((key === "left" ? p.eyeOpenL : p.eyeOpenR) * 24), Math.round(p.gazeX * a * .24), Math.round(p.gazeY * b * .16), Math.round(p.blush * 12)];
       const signature = keyframe.join("/");
       if (signature === previous) return false;
       previous = signature;
@@ -109,7 +109,14 @@ function split(im: HTMLImageElement, r: Rig) {
       c.translate(a, b);
       if (mouth) {
         const k = p.mouthOpen;
-        if (k < 0.055) c.drawImage(mask.canvas, -a, -b - p.smile * b * 0.065);
+        if (k < 0.055) {
+          // Bend the original lip line around its centre without opening it for text streams.
+          for (let i = 0; i < 2 * a; i += 2) {
+            const u = i / a - 1;
+            const lift = p.smile * b * (0.58 * u * u - 0.13);
+            c.drawImage(mask.canvas, i, 0, 2, 2 * b, i - a, -b - lift, 2, 2 * b);
+          }
+        }
         else {
           c.fillStyle = "#873c42";
           c.beginPath();
@@ -122,6 +129,13 @@ function split(im: HTMLImageElement, r: Rig) {
         }
       } else {
         const k = key === "left" ? p.eyeOpenL : p.eyeOpenR;
+        if (p.blush > 0) {
+          const cheek = c.createRadialGradient(0, b * 0.68, 0, 0, b * 0.68, b * 0.62);
+          cheek.addColorStop(0, "rgba(247,70,94," + p.blush * 0.5 + ")");
+          cheek.addColorStop(1, "rgba(247,70,94,0)");
+          c.fillStyle = cheek;
+          c.fillRect(-a, 0, 2 * a, b);
+        }
         c.translate(0, b * (1 - k) * 0.18);
         if (k < 0.13) {
           c.strokeStyle = "#522632";
@@ -267,7 +281,7 @@ export class RigRenderer {
         mesh(c.canvas, 32, (x, y) => [x, y], undefined, key === "fringe");
       };
       plane("back");
-      mesh(base.canvas, 40, (u, v) => [u, v]);
+      mesh(base.canvas, 56, (u, v) => [u, v]);
       for (const { layer, x, y, a, b, angle, draw } of parts)
         mesh(
           layer.canvas,

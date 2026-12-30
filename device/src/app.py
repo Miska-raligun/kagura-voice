@@ -44,6 +44,7 @@ def setup():
     netsvc.set_stream_runner(stream._run_stream_cmd)   # MQTT 收到直播命令时回调
 
     hw._set_led(0, 0, 0)
+    ui.portrait.boot()  # Recover the active look before painting the first frame.
     ui.draw_state("idle")
 
     # ── WiFi 引导：开机 2 秒内按住屏幕强制进入配置界面 ──
@@ -66,7 +67,6 @@ def setup():
 
     netsvc.discover_server()
     netsvc.fetch_role()           # 角色专属背景图：要在第一次 draw_state 前定下来
-    ui.portrait.boot()
     ota.boot()                    # 管理界面离线期间传的图，开机补上（没变化就什么都不下）
     diag._boot_report()
     clock.sync_rtc()

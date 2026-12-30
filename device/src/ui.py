@@ -334,6 +334,15 @@ def _ui_invalidate():
     _vis_invalidate()
 
 
+def _backgrounds(state, requested, legacy):
+    yield requested
+    if portrait.last:
+        for path in portrait.alternatives(state, requested):
+            yield path
+    elif legacy != "img_bg":
+        yield img_path("img_bg")
+
+
 def draw_state(state, force=False):
     """
     更新屏幕和 LED 到指定状态。
@@ -367,7 +376,7 @@ def draw_state(state, force=False):
     # 缺图按**路径**记：同名图在默认目录缺、在角色目录有，是两回事
     portrait.last = portrait.select(state, _vis_level, time.ticks_ms())
     bg_path = portrait.last or img_path(want_bg)
-    if bg_path in _img_missing:
+    if not portrait.last and bg_path in _img_missing:
         want_bg = "img_bg"
         bg_path = img_path("img_bg")
     cm_color = 0x00ffcc if cfg.St.continuous else 0x3a3a3a
@@ -403,21 +412,17 @@ def draw_state(state, force=False):
 
     # ── 1：背景层（整屏 320×240 从 0,0 开始）────────────────
     img_shown = False
-    try:
-        with open(bg_path, "rb") as _f:
-            tgt.drawJpg(_f.read(), 0, 0)
-        img_shown = True
-    except Exception as e:
-        print("img err:", e)
-        if portrait.last or want_bg != "img_bg":
-            _img_missing.add(bg_path)   # 记下来，下次别再白试
-    if not img_shown and (portrait.last or want_bg != "img_bg"):
+    for filename in _backgrounds(state, bg_path, want_bg):
         try:
-            with open(img_path("img_bg"), "rb") as _f:
+            with open(filename, "rb") as _f:
                 tgt.drawJpg(_f.read(), 0, 0)
             img_shown = True
+            break
         except Exception as e:
-            print("[ui] bg fallback to solid color:", e)
+            print("img err:", e)
+            # Transient decode errors must not blacklist active portrait frames.
+            if filename == bg_path and not portrait.last and want_bg != "img_bg":
+                _img_missing.add(filename)
     if not img_shown:
         # 用 fillRect 而不是 fillScreen：fillRect 在 Lcd 和画布上都验证过，
         # 少一个"应该有吧"的 API 赌注

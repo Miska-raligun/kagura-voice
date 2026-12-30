@@ -530,13 +530,16 @@ def _show_shake_easter_egg():
     cfg.St.busy = True
     cfg.St.last_activity = time.time()
     try:
-        try:
-            ui._ui_invalidate()       # 彩蛋图整屏覆盖，之后必须整屏重建
-            with open(ui.img_path("img_shake"), "rb") as f:
-                Lcd.drawJpg(f.read(), 0, 0)
-        except Exception as e:
-            print("[shake] img_shake.jpg unavailable, falling back to kaomoji:", e)
+        if ui.portrait.active:
             ui.draw_state("shake")
+        else:
+            try:
+                ui._ui_invalidate()       # 彩蛋图整屏覆盖，之后必须整屏重建
+                with open(ui.img_path("img_shake"), "rb") as f:
+                    Lcd.drawJpg(f.read(), 0, 0)
+            except Exception as e:
+                print("[shake] img_shake.jpg unavailable, falling back to kaomoji:", e)
+                ui.draw_state("shake")
         time.sleep(2)
         if not cfg.St.continuous:
             toggle_continuous()       # 打开（顺带关掉声控唤醒）；开着就不动

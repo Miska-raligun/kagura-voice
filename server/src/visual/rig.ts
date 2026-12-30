@@ -214,9 +214,16 @@ export function deform(r: Rig, p: Pose, x: number, y: number): Point {
   const tip = r.disabled.includes("hair")
     ? 0
     : clamp((y - r.left[1]) / span, 0, 1) * clamp(Math.abs(dx) / span - 0.45, 0, 1) * edge;
-  const roll = p.headRoll * r.turn * 0.12;
+  // Pin the canvas perimeter so the background never exposes a moving border.
+  const pin = clamp(Math.min(x, 1 - x, y, 1 - y) * 9, 0, 1);
+  const roll = p.headRoll * r.turn * 0.2;
+  const brow = (eye: Point) => {
+    const u = (x - eye[0]) / (span * 0.34), v = (y - eye[1] + 0.19 * span) / (span * 0.11);
+    return Math.max(0, 1 - u * u - v * v);
+  };
+  const lift = (brow(r.left) * p.browL + brow(r.right) * p.browR) * span * 0.038;
   return [
-    x + head * (-dy * roll * 1.5 + span * 0.085 * p.headX * r.turn) + tip * p.hairSwing * 0.02 + body * p.bodyLean * 0.012,
-    y + head * (dx * roll * 0.66 + span * 0.04 * p.headY * r.turn) - p.breath * body * 0.004,
+    x + pin * (head * (-dy * roll * 1.5 + span * 0.17 * p.headX * r.turn) + tip * p.hairSwing * 0.025 + body * p.bodyLean * 0.024),
+    y + pin * (head * (dx * roll * 0.66 + span * 0.12 * p.headY * r.turn) - p.breath * body * 0.008 - lift),
   ];
 }

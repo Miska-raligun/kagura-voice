@@ -11,7 +11,7 @@ import path from "node:path";
 import { readConfigFile } from "../config.ts";
 import { packagedFrames } from "../visual/bundled.ts";
 import { readSkins, saveSkin, imageType, imageService, generate } from "../skins.ts";
-import { localId } from "../appearance.ts";
+import { baseSkin, bundledCharacter, localId } from "../appearance.ts";
 import { bytes, json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
 import type { Ctx } from "../ctx.ts";
 import type { AgentSystem } from "../agent/system.ts";
@@ -214,8 +214,28 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   get("/api/admin/appearance", () => json({ service: imageService() }));
   post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
   const follow=new Follow(ctx,id=>agentOr404(id).dir);
+  get("/api/admin/appearance/targets", () => json(registry.list().filter(a => !a.external?.terminal).map(a => {
+    const saved = readSkins(a.dir)[0];
+    const skin = saved?.skin ?? baseSkin(a.id);
+    return { id: a.id, name: a.name, skin: skin.name, ready: !!saved?.core || !!bundledCharacter(skin) };
+  })));
   const policy="/api/admin/devices/<id>/visual";
-  get(policy,req=>json({...follow.get(req.params.id),capable:ctx.hb.devices.get(req.params.id)?.data.visual===1}));
+  get(policy, req => {
+    const id = req.params.id;
+    const target = follow.get(id);
+    let actions: string[] = [], frameCount = 0;
+    if (target.manifestHash) {
+      try {
+        const manifest = follow.target(id);
+        if ("body" in manifest) {
+          const files = JSON.parse(manifest.body).files;
+          actions = Object.keys(files);
+          frameCount = new Set(Object.values<string[]>(files).map(f => f[0])).size;
+        }
+      } catch { /* Keep recovery controls available even after a missing package. */ }
+    }
+    return json({ ...target, actions, frameCount, capable: ctx.hb.devices.get(id)?.data.visual === 1 });
+  });
   post(policy,req=>json(follow.configure(req.params.id,req.json())));
   post(policy+"/select",req=>json(follow.choose(req.params.id,req.json().owner,req.json().agent)));
   r.get("/device/visual/<id>",req=>json(follow.target(req.params.id)));

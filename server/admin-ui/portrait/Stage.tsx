@@ -11,6 +11,8 @@ export type StageProps = {
   state: Activity;
   name: string;
   override?: Partial<Pose>;
+  session?: boolean;
+  response?: { kind: "success" | "failure" };
 };
 function reduced() {
   try {
@@ -84,18 +86,28 @@ export function Stage(p: StageProps) {
         h = w / ratio;
       return [(e.clientX - r.left - (r.width - w) / 2) / w, (e.clientY - r.bottom + h) / h];
     };
-    target.onpointermove = (e) => {
-      const [u, v] = local(e);
-      if (u < 0 || u > 1 || v < 0 || v > 1) {
-        x = y = 0;
-        return;
+    const centre = () => { x = y = down = 0; };
+    const follow = (e: PointerEvent) => {
+      if (!visible || e.buttons || e.pointerType === "touch") return;
+      if (p.session) {
+        // Use the whole viewport for gaze. Hit testing still belongs to the canvas.
+        x = clamp(2 * e.clientX / Math.max(1, innerWidth) - 1);
+        y = clamp(2 * e.clientY / Math.max(1, innerHeight) - 1);
+      } else {
+        const [u, v] = local(e);
+        x = clamp(2 * u - 1);
+        y = clamp(2 * v - 1);
       }
-      x = clamp(2 * u - 1);
-      y = clamp(2 * v - 1);
     };
-    target.onpointerleave = () => {
-      x = y = down = 0;
-    };
+    if (dynamic && p.session) {
+      window.addEventListener("pointermove", follow, true);
+      window.addEventListener("blur", centre);
+      document.documentElement.addEventListener("pointerleave", centre);
+      target.onpointerleave = () => { down = 0; };
+    } else if (dynamic) {
+      target.onpointermove = follow;
+      target.onpointerleave = centre;
+    }
     target.onpointercancel = () => {
       down = 0;
     };
@@ -115,6 +127,8 @@ export function Stage(p: StageProps) {
       start = t;
       down = 0;
     };
+    let previous = p.response, priorState = p.state;
+    let smooth: Pose | undefined;
     let quality = 1, slow = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
@@ -133,10 +147,22 @@ export function Stage(p: StageProps) {
       gx += (x - gx) * (1 - Math.exp(-dt / 68));
       gy += (y - gy) * (1 - Math.exp(-dt / 68));
       const current = latest.current;
+      if (previous !== current.response) {
+        previous = current.response;
+        if (previous) { reaction = previous.kind; start = t; }
+      }
+      if (t - start >= 1100 || (priorState !== "think" && current.state === "think" && (reaction === "success" || reaction === "failure")))
+        reaction = undefined;
+      priorState = current.state;
       const pose = sample(t, current.state, 17, level(id, dt), gx, gy, reaction, t - start);
+      if (smooth) {
+        for (const k of ["headRoll","headX","headY","bodyLean","browL","browR","smile","blush"] as const)
+          pose[k] = smooth[k] + (pose[k] - smooth[k]) * (1 - Math.exp(-dt / 125));
+      }
+      smooth = pose;
       if (renderer)
         try {
-          renderer.render(Object.assign(pose, current.override), t, t - start < 1100 ? reaction : current.state);
+          renderer.render(Object.assign(pose, current.override), t, reaction ?? current.state);
         } catch {
           ready = false;
           sync();
@@ -268,6 +294,11 @@ export function Stage(p: StageProps) {
     return () => {
       alive = false;
       abort.abort();
+      if (dynamic && p.session) {
+        window.removeEventListener("pointermove", follow, true);
+        window.removeEventListener("blur", centre);
+        document.documentElement.removeEventListener("pointerleave", centre);
+      }
       cancelAnimationFrame(raf);
       io.disconnect();
       ro.disconnect();
@@ -284,13 +315,13 @@ export function Stage(p: StageProps) {
         target.onpointercancel =
           null;
     };
-  }, [id, still, signature, closed, reduce, s.motion, attempt]);
+  }, [id, still, signature, closed, reduce, s.motion, attempt, p.session]);
   const url = (s.motion === "static" || frame === bad ? still : frame) || "";
   return (
     <>
       <img ref={img} class="art" src={url||undefined} style={url?undefined:{display:"none"}} alt={p.name} onError={() => setBad(url)} />
       {!url&&!status.startsWith("标准 Live2D")&&<span class="portrait-placeholder">{p.name || id}</span>}
-      <canvas ref={canvas} class="art rig" aria-label={p.name} hidden />
+      <canvas ref={canvas} class="art rig" data-activity={p.state} aria-label={p.name} hidden />
       {s.motion && (
         <button
           class="engine"

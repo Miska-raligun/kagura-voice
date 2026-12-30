@@ -12,6 +12,9 @@ last = None
 stamp = 0
 due = False
 STATES = {"recording": "listen", "processing": "think", "playing": "speak",
+          "error": "idle", "no_speech": "idle", "discovering": "idle",
+          "continuous_on": "idle", "continuous_off": "idle",
+          "wake_on": "idle", "wake_off": "idle",
           "broadcast": "speak", "idle": "idle", "shake": "shake",
           "petted": "petted", "poked": "poked", "held": "held"}
 
@@ -42,6 +45,18 @@ def select(state, level, now):
     elif key in ("shake", "petted", "poked", "held") and dt > 1100:
         key = "idle"
     return asset((active.get(key) or active.get(STATES[state]) or active["idle"])[0])
+
+
+def alternatives(state, requested):
+    """An unreadable expression must not reveal the underlying conversation role."""
+    key = STATES.get(state)
+    if active and key:
+        base = asset((active.get(key) or active["idle"])[0])
+        idle = asset(active["idle"][0])
+        if base != requested:
+            yield base
+        if idle != base and idle != requested:
+            yield idle
 
 
 def tick(level):

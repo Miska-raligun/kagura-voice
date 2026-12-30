@@ -170,7 +170,7 @@ export function Core({
           ))}
           <p>
             去重后 {[...new Set(Object.values(frames))].reduce((n, f) => n + atob(f).length, 0)} 字节 ·
-            固件未经实测，自动使用 JPEG
+            当前使用 JPEG 多帧播放。RGB565 尚未通过实机验证。此处为本地预览，同步结果见设备页。
           </p>
         </>
       )}

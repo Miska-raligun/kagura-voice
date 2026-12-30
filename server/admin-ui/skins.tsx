@@ -24,7 +24,7 @@ import {
 
 type Assets = Record<string, string>;
 type Draft = { frames?: Assets; draftId: string; job?: string; skin: Skin; assets: Assets; locks: string[] };
-type Revision = { version: number; skin: Skin };
+type Revision = { version: number; skin: Skin; core?: { manifestHash: string } };
 const path = (id: string) => "/agents/" + enc(id) + "/skins";
 const drafts = new Map<string, Draft>();
 const dataUrl = (b64: string) => "data:image/" + (b64.startsWith("iVBOR") ? "png" : "jpeg") + ";base64," + b64;
@@ -152,7 +152,7 @@ export async function switchPreset(id: string, character: typeof characters[numb
   if (drafts.has(id) || (typeof indexedDB !== "undefined" && await localDraft("edit/" + id)))
     throw Error("有未保存的角色工坊草稿，请先在工坊处理");
   const skin = animatedPreset(character);
-  if (rows[0] && JSON.stringify(rows[0].skin) === JSON.stringify(skin)) {
+  if (rows[0]?.core && JSON.stringify(rows[0].skin) === JSON.stringify(skin)) {
     foreground(id);
     return;
   }

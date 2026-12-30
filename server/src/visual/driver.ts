@@ -48,28 +48,32 @@ export function sample(t: number, a: Activity, seed = 17, voice = 0, x = 0, y = 
   const shock = reaction === "poke" || reaction === "failure";
   if (happy) eye *= 1 - pulse;
   if (a === "sleep") eye = 0;
-  const gazeX = clamp(x + 0.06 * Math.sin(t * 0.002)),
-    gazeY = clamp(y + (a === "tool" ? -0.24 : a === "think" ? -0.48 : a === "listen" ? 0.46 : 0));
+  const listening = a === "recording" || a === "listen";
+  const thinking = a === "think";
+  const answering = a === "speak" || a === "playing";
+  const focused = a === "tool" || a === "approval";
+  const gazeX = clamp(x * (thinking ? 0.4 : 1) + (thinking ? 0.52 : 0.07 * Math.sin(t * 0.002)));
+  const gazeY = clamp(y * 0.75 + (focused ? -0.32 : thinking ? -0.65 : listening ? 0.53 : 0));
+  const tilt = listening ? 0.62 : thinking ? -0.55 : focused ? -0.18 : answering ? 0.22 : 0;
+  const smile = happy ? pulse : shock ? -pulse : answering ? 0.88 : listening ? 0.32 : thinking ? -0.55 : focused ? -0.34 : 0;
+  const brow = shock ? pulse : focused ? -0.8 : listening ? 0.65 : answering ? 0.35 : 0;
+  eye *= thinking ? 0.75 : focused ? 0.8 : answering ? 0.87 : 1;
   return {
-    gazeX,
-    gazeY,
-    headX: gazeX * 0.65,
-    headY: gazeY * 0.55,
-    headRoll: clamp(
-      0.06 * Math.sin(t * 0.0016) +
-        (a === "recording" ? 0.42 : 0) +
-        (reaction === "shake" ? Math.sin(age * 0.024) * pulse : happy ? pulse * 0.45 : 0),
-    ),
+    gazeX, gazeY,
+    headX: gazeX * 0.84,
+    headY: clamp(gazeY * 0.75 + (answering ? 0.28 * Math.sin(t * 0.005) : shock ? -pulse * 0.6 : 0)),
+    headRoll: clamp(tilt + 0.10 * Math.sin(t * 0.0016) + x * 0.23 +
+      (reaction === "shake" ? Math.sin(age * 0.024) * pulse : happy ? pulse * 0.68 : 0)),
     eyeOpenL: eye,
     eyeOpenR: eye,
-    browL: shock ? pulse : a === "tool" ? -0.4 : 0,
-    browR: shock ? pulse : a === "tool" ? -0.4 : 0,
+    browL: thinking ? -0.45 : brow,
+    browR: thinking ? 0.85 : brow,
     mouthOpen: clamp(voice, 0, 1),
-    smile: happy ? pulse : a === "speak" ? 0.4 : 0,
+    smile,
     breath: (1 - Math.cos((t * Math.PI) / 2000)) * 0.5,
-    blush: happy ? pulse : 0,
+    blush: happy ? pulse : answering ? 0.55 : 0,
     hairSwing: 0,
-    bodyLean: 0.15 * Math.sin(t * 0.001),
+    bodyLean: 0.18 * Math.sin(t * 0.001) + tilt * 0.65,
   };
 }
 export type Pose = ReturnType<typeof sample>;

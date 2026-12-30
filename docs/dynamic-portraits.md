@@ -84,3 +84,11 @@ vitest run test/visual-model.test.ts、两端 tsc、npm run build、node --check
 在设备页选择报告动画能力的 CoreS3，指定 Agent 并点「只跟随外观」。两个预设已附带 320×240 JPEG 动作，设备主动按摘要拉取。应用预设不升级固件。仅预览可展开工坊的动态立绘选项和 CoreS3 小节，打开时才请求对应的设备预览帧。修改绑定、画面构图或背景后需重新烘焙。
 
 资源维护使用 server/src/appearance.ts 中手工校准的锚点和现有 kagura-sunset.png、rin.png。开发机在 server 下 npm ci 后回仓库根运行 python tools/bake_presets.py，需 Chromium 和 Python Playwright。脚本调用工坊的 bake 函数，生成 server/src/visual/preset-frames.json，重复 JPEG 只存一份。普通构建不运行这个脚本。在 server 下执行 npm run build、node scripts/check-visual-bundle.mjs 和 npx vitest run test/bundled-portraits.test.ts 校验资源完整性。显卡后端和浏览器版本可能影响 JPEG 字节，改动前后应检查眼角、嘴部与构图。
+
+### rc.71 实机排查
+
+工坊展示本地预览，设备页展示目标包。JPEG 支持多个独立动作，RGB565 仍待实机测试。选择目标板，在「外观跟随」试用动态神乐或动态凛，确认目标包有 11 张不同画面，并等待「已同步」。试用会开启仅外观跟随，保留桌面草稿与对话身份。旧版本保存的包不会自动重烘焙。切换无包角色会保留上次目标。「解除并恢复原图」可退出。
+
+待机每约 4 秒眨眼。用板上语音测试倾听、思考、播放，桌面输入不会驱动板上的录音状态。流式口型需另行更新设备代码，音频缓冲不足时允许跳帧。验收时记录固件版本、播放是否断续、触摸中断和闭口复原。未做真机吞吐测试。
+
+构建后运行 `REACTION_SMOKE=1 python tools/portrait_smoke.py /path/neutral.png /tmp/poses`。用模拟心跳和对话事件验证无包提示、定向试用、窗口跟随和会话活动，在输出目录保存连续状态截图。`python tools/import_sim.py` 验证模拟扬声器与口型。`python tools/test_portrait.py` 验证本地播放器。以上均不连接真实设备。

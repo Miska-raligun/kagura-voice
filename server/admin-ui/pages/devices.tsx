@@ -2,7 +2,7 @@ import {control,route,windowId} from "../portrait/follow.ts";
 // 设备：绑定哪个 agent、在线状态与遥测、设备日志、崩溃报告、最近一条录音试听；监控页（拍照/直播/定时拍照）嵌入
 import { useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
-import { api, ago, download, enc, fmtTime } from "../api.ts";
+import { api, go, ago, download, enc, fmtTime } from "../api.ts";
 import { DeviceFiles } from "./devicefiles.tsx";
 import { ask, Badge, Btn, Card, Empty, Err, Field, Input, Select, Tabs, toast, useInterval, useLoad } from "../ui.tsx";
 
@@ -195,28 +195,50 @@ function AddPhone({ onDone }: { onDone: () => void }) {
   );
 }
 
-function VisualFollow({d,roles}:{d:any;roles:any[]}){
- const [s,reload]=useLoad(()=>api(route(d.id)),[d.id]);
- const [agents]=useLoad(()=>api<any[]>("/agents"));
- const [agent,pick]=useState(d.agent),[role,map]=useState("");
- useInterval(reload,3500);
- const set=async(mode:string)=>{
-  if(mode==="full"&&!await ask("资源就绪后同时切换设备对话角色至 "+role+"，确认绑定？"))return;
-  await api(route(d.id),{body:{owner:windowId(),mode,agent,role,confirmed:mode==="full"}});
-  control(d.id,mode!=="off");await reload()
- };
- if(!s)return null;
- return <Card title={"外观跟随 · "+d.id}>
- <p>当前对话 {d.agent} / {d.role} · 外观 {s.current||"原图"} · {s.paused?"已暂停，设备手动换角":s.mode==="off"?"已关闭":s.mode==="full"?"外观与对话":"仅外观"}</p>
- {!s.capable?<p>未报告动画能力，请确认固件版本。旧设备继续使用原图。</p>:<>
- <p>{s.expires>Date.now()?(s.owner===windowId()?"本窗口控制":"其他窗口控制")+" · 五分钟租约":"无活动控制窗口"}　{s.agent} v{s.revision} · {s.state==="active"&&!s.error?"已同步":s.state} {s.bytes}/{s.total} B　{s.error}</p>
- <div class="actions">
- <Select value={agent} onChange={v=>{pick(v);map("")}} options={(agents??[]).filter(a=>!a.external?.terminal).map(a=>[a.id,a.name])}/>
- <Btn onClick={()=>set("visual")}>只跟随外观</Btn>
- <Select value={role} onChange={map} options={[["","选择对话角色"],...roles.filter(r=>r.agent===agent).map(r=>[r.id,r.name] as [string,string])]}/>
- <Btn disabled={!role} onClick={()=>set("full")}>绑定并完整跟随</Btn>
- </div><small>只跟外观时，对话仍由 {d.agent} 处理。仅主动选择会话页的角色标签或应用外观触发跟随。</small>
- </>}
- <Btn disabled={s.mode==="off"} onClick={()=>set("off")}>解除并恢复原图</Btn>
- </Card>
+function VisualFollow({ d, roles }: { d: any; roles: any[] }) {
+  const [s, reload, error] = useLoad(() => api(route(d.id)), [d.id]);
+  const [targets, refresh, targetError] = useLoad(() => api<any[]>("/appearance/targets"));
+  const [selected, pick] = useState(() => {
+    try { return sessionStorage.getItem("kg-agent") || d.agent; } catch { return d.agent; }
+  });
+  const [role, map] = useState("");
+  const current = targets?.find(a => a.id === selected) ?? targets?.find(a => a.id === d.agent) ?? targets?.[0];
+  const agent = current?.id;
+  useInterval(reload, 3500);
+  const set = async (mode: string, preset?: "kagura" | "rin") => {
+    if (mode === "full" && !await ask("资源就绪后同时切换设备对话角色至 " + role + "，确认绑定？")) return;
+    await api(route(d.id), { body: { owner: windowId(), mode, agent, preset, role, confirmed: mode === "full" } });
+    control(d.id, mode !== "off");
+    await reload();
+  };
+  if (!s) return <Err msg={error}/>;
+  const labels: Record<string, string> = {idle:"待机",blink:"眨眼",listen:"倾听",think:"思考",speak:"闭口",half:"半开",open:"张口",petted:"抚摸",held:"长按",poked:"轻戳",shake:"摇晃"};
+  const status: Record<string, string> = {queued:"等待设备",downloading:"正在下载",verified:"校验通过，等待激活",failed:"同步失败",active:"已同步",off:"已关闭"};
+  const preview = s.preset === "rin" ? "动态凛" : "动态神乐";
+  return <Card title={"外观跟随 · " + d.id}>
+    <p>当前对话 {d.agent} / {d.role} · 外观 {s.state === "active" && s.preset ? preview : s.current || "原图"} ·
+      {s.paused ? "已暂停，设备手动换角" : s.mode === "off" ? "已关闭" : s.mode === "full" ? "外观与对话" : "仅外观"}</p>
+    {!s.capable ? <p>未报告动画能力，请先在「图片与代码」检查设备版本。</p> : <>
+      <p>{s.expires > Date.now() ? (s.owner === windowId() ? "本窗口控制" : "其他窗口控制") + " · 五分钟租约" : "无活动控制窗口"}　
+        {s.preset ? preview : s.agent} {s.revision ? "v" + s.revision : ""} · {status[s.state] ?? s.state} {s.bytes}/{s.total} B　{s.error}</p>
+      {s.manifestHash && <p>目标包 · {s.frameCount ? <>JPEG · {s.frameCount} 张不同画面 · {s.actions.map((k: string) => labels[k] ?? k).join("、")}</> : "清单不可读，请重新选择外观"}</p>}
+      <Err msg={targetError || error}/>
+      <div class="actions">
+        <Select value={agent ?? ""} onChange={v => { pick(v); map(""); }}
+          options={(targets ?? []).map(a => [a.id, a.name + " · " + a.skin + (a.ready ? " · 可同步" : " · 无设备包")])}/>
+        <Btn disabled={!current?.ready} onClick={() => set("visual")}>只跟随外观</Btn>
+        <Select value={role} onChange={map} options={[["","选择对话角色"], ...roles.filter(r=>r.agent===agent).map(r=>[r.id,r.name] as [string,string])]}/>
+        <Btn disabled={!role || !current?.ready} onClick={() => set("full")}>绑定并完整跟随</Btn>
+      </div>
+      {current && !current.ready && <p>{current.name} 尚无设备包。在工坊选择动态预设，或为自定义立绘烘焙设备预览，再点「应用外观」。
+        <Btn small onClick={() => go("agents", agent)}>打开角色工坊</Btn><Btn small onClick={refresh}>刷新</Btn></p>}
+      <div class="actions">
+        <Btn disabled={!agent} onClick={() => set("visual", "kagura")}>试用动态神乐</Btn>
+        <Btn disabled={!agent} onClick={() => set("visual", "rin")}>试用动态凛</Btn>
+      </div>
+      <small>试用会开启本机的仅外观跟随，保留桌面外观和设备对话角色。下一次主动切换智能体或应用外观时跟随新选择。</small>
+      <p class="muted">显示已同步后，在设备屏幕中间短按说话，观察倾听、思考和播放。待机时缓慢滑动屏幕可测试抚摸。</p>
+    </>}
+    <Btn disabled={s.mode === "off"} onClick={() => set("off")}>解除并恢复原图</Btn>
+  </Card>;
 }

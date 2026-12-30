@@ -41,3 +41,28 @@ it("persists A B A across reconnect, scopes notifications, validates role and ig
   f.pause("d");
   expect(() => f.choose("d", owner, "a")).toThrow();
 });
+
+it("缺设备包拒绝空清单，直接试用两套动画不改工坊和设备角色", () => {
+  const dir = mkdtempSync(tmpdir() + "/visual-preview-");
+  const ctx: any = {
+    cfg: { dataDir: dir },
+    roles: { get: () => ({ id: "old" }), set: () => { throw Error("must not switch"); } },
+    mqtt: { ok: false },
+    hb: { devices: new Map([["board", {data: {visual: 1}}]]) },
+  };
+  const f = new Follow(ctx, id => dir + "/" + id);
+  const req = { owner: "browser-12345678", mode: "visual" as const, agent: "legacy" };
+  saveSkin(dir + "/legacy", { base: 0, skin: preset(1) });
+  expect(() => f.configure("board", req)).toThrow("尚无设备包");
+  expect(f.get("board").selectionSeq).toBe(0);
+  const first = f.configure("board", { ...req, preset: "kagura" });
+  expect(first.total).toBeGreaterThan(0);
+  f.ack("board", {...first, state:"verified"});
+  f.ack("board", {...first, state:"active"});
+  expect(() => f.choose("board", req.owner, "legacy")).toThrow("尚无设备包");
+  expect(f.get("board")).toMatchObject({state:"active",manifestHash:first.manifestHash});
+  const second = f.configure("board", { ...req, preset: "rin" });
+  expect(second.manifestHash).not.toBe(first.manifestHash);
+  expect(() => f.configure("board", {...req, preset: "other" as any})).toThrow();
+  expect(saveSkin(dir + "/legacy", {base: 1,skin: preset()})[0].version).toBe(2);
+});

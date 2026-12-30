@@ -20,7 +20,7 @@ export function foreground(agent: string) {
           if (r.error) toast(d + " · " + r.error);
         })
         .catch((e) => {
-          controlled.delete(d);
+          if (/控制权|其他窗口/.test(String(e))) controlled.delete(d);
           toastErr(e);
         }),
     );

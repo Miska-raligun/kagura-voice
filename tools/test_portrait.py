@@ -44,7 +44,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert events[-2:]==["verified","active"] and draws==[b"a"]
     assert p.select("idle",0,0)==p.asset(a) and p.select("idle",0,4020)==p.asset(b)
     assert p.select("playing",1,0)==p.asset(b)
-    assert p.select("camera",0,0) is None
+    for state in ("error","no_speech","continuous_on","continuous_off","wake_on","wake_off","discovering"):
+        assert p.select(state,0,0)==p.asset(a)
+    for state in ("camera","streaming","wifi_setup"):
+        assert p.select(state,0,0) is None
+    assert list(p.alternatives("playing",p.asset(b)))==[p.asset(a)]
+    p.active["speak"]=[c,1,800]
+    assert list(p.alternatives("playing",p.asset(b)))==[p.asset(c),p.asset(a)]
+    assert not list(p.alternatives("idle",p.asset(a)))
+    del p.active["speak"]
     p.owner="idle"
     cfg.St.sleeping=True
     assert not p.tick(1)

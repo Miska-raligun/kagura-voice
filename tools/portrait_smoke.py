@@ -50,6 +50,55 @@ try:
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.set_default_timeout(15000)
+        if os.getenv("REACTION_SMOKE"):
+            # Feed the actual live stream reader deterministic NDJSON without an LLM.
+            page.add_init_script(r"""
+              const originalFetch = window.fetch;
+              window.fetch = (url, init) => {
+                if (!String(url).endsWith('/live')) return originalFetch(url, init);
+                return Promise.resolve(new Response(new ReadableStream({
+                  start(c) {
+                    window.live = e => c.enqueue(new TextEncoder().encode(JSON.stringify(e)+'\n'));
+                    window.live({type:'idle'});
+                    init.signal.addEventListener('abort', () => c.close());
+                  }
+                })));
+              };
+            """)
+            def board(path, data):
+                req = urllib.request.Request(url + path, data=json.dumps(data).encode(), headers={'Content-Type': 'application/json'})
+                return json.load(urllib.request.urlopen(req))
+            board('/heartbeat', dict(device_id='unit71', visual=1, visual_seq=0))
+            page.goto(url + '/admin#/devices')
+            page.locator('select').filter(has_text='无设备包').select_option('moon-test')
+            assert page.get_by_text('只跟随外观', exact=True).is_disabled()
+            page.get_by_text('试用动态凛',exact=True).click()
+            page.wait_for_function("async () => (await (await fetch('/api/admin/devices/unit71/visual')).json()).preset === 'rin'")
+            assert api('devices/unit71/visual')['frameCount'] > 3
+            assert not api('agents/moon-test/skins')
+            assert api('devices')[0]['agent']=='main'
+            page.goto(url + '/admin#/sessions/main')
+            page.wait_for_selector('figure canvas:visible')
+            def pose(name, state, event=None):
+                if event: page.evaluate('e => window.live(e)',event)
+                page.wait_for_selector('figure canvas[data-activity="'+state+'"]:visible')
+                page.wait_for_timeout(540)
+                page.locator('figure').screenshot(path=str(out / (name+'.png')))
+                print(name, state)
+            page.mouse.move(60, 140)
+            pose('left','idle')
+            page.mouse.move(810,680)
+            pose('right','idle')
+            page.locator('.composer textarea').focus()
+            pose('listening','listen')
+            pose('thinking','think',dict(type='start',run=dict(since=100, messages=[],partial=dict(text='',thinking=''),tools=[])))
+            pose('working','tool',dict(type='tool',name='test',running=True))
+            page.evaluate('() => window.live({type:"tool",name:"test",running:false})')
+            pose('reply','speak',dict(type='delta',kind='text',delta='你好'))
+            pose('done','idle',dict(type='end'))
+            assert not errors, errors
+            print('PASS')
+            sys.exit(0)
         import hashlib
         def board(path, data=None):
             req = urllib.request.Request(url + path, data=json.dumps(data).encode() if data else None, headers={'Content-Type': 'application/json'})

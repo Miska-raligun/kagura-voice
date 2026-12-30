@@ -677,6 +677,26 @@ def _fallback(resp, raw, head):
     return n
 
 
+def _stream_mouth(chunks, ends, queued):
+    """Sample only while waiting for the speaker, never while filling an empty slot."""
+    if not chunks or not queued or ui.portrait.owner not in ("playing", "broadcast"):
+        return
+    now = time.ticks_ms()
+    # Preserve headroom for the next refill. Skip late frames, not audio.
+    if time.ticks_diff(ends[queued - 1], now) < 200:
+        return
+    for index in range(max(0, queued - 2), queued):
+        start, duration, levels = chunks[index % 3]
+        age = time.ticks_diff(now, start)
+        if 0 <= age < duration and levels:
+            try:
+                ui._vis_set_level_norm(levels[min(len(levels)-1, age * len(levels) // duration)])
+                ui.visual_tick()
+            except Exception:
+                pass  # Never interrupt playback for an animation error.
+            return
+
+
 def stream_play(resp):
     """边下边播 HTTP 响应里的 WAV，返回收到的字节数（-1=失败）。触摸可中断。
 
@@ -712,6 +732,7 @@ def stream_play(resp):
         lens = [0, 0, 0]       # 每块缓冲当前装的 PCM 字节数
         k = 0                  # 已填满的块数
         queued = 0             # 已交给扬声器的块数
+        chunks = [None, None, None] if ui.portrait.active else None
         ends = []              # 每块的预计播完时刻（isPlaying 不支持按通道时用）
         stopped = False
         while True:
@@ -726,7 +747,7 @@ def stream_play(resp):
             eof = n < blk
             # 攒够预缓冲（或已经到头）才开始往扬声器里送
             while queued < k and (queued > 0 or k >= cfg.STREAM_PREBUF or eof):
-                if _wait_room(queued, ends):
+                if _wait_room(queued, ends, chunks):
                     stopped = True
                     break
                 j = queued % 3
@@ -744,6 +765,13 @@ def stream_play(resp):
                 prev = ends[-1] if ends else now
                 start = prev if time.ticks_diff(prev, now) > 0 else now
                 dur = lens[j] * 1000 // (cfg.SAMPLE_RATE * 2)
+                if chunks is not None:
+                    # Keep only three short envelopes. Do not copy the PCM or sample
+                    # stale bytes after a short last block.
+                    try:
+                        chunks[j] = (start, dur, _wav_envelope(mvs[j][:44 + lens[j]]))
+                    except Exception:
+                        chunks = None
                 ends.append(time.ticks_add(start, dur))
                 queued += 1
                 if queued == 1:
@@ -772,6 +800,7 @@ def stream_play(resp):
             if _touched():
                 stopped = True
                 break
+            _stream_mouth(chunks, ends, queued)
             _pump_safe()
             time.sleep_ms(20)
         if stopped:
@@ -787,12 +816,19 @@ def stream_play(resp):
         stats["err"] = str(e)
         return -1
     finally:
+        if ui.portrait.active:
+            try:
+                ui._vis_set_level_norm(0.0)
+                if ui.portrait.owner in ("playing", "broadcast"):
+                    ui.draw_state(ui.portrait.owner)
+            except Exception:
+                pass
         time.sleep(0.15)   # 让音频信号归零，避免 Speaker.end() 产生 pop 声
         Speaker.end()
         hw._wdt_feed()
 
 
-def _wait_room(queued, ends):
+def _wait_room(queued, ends, chunks=None):
     """等扬声器通道腾出一个槽。返回 True = 用户触摸要求停止。
 
     前两块直接进（一个在播一个排队）。之后：能按通道查深度就等到 <2；
@@ -811,6 +847,7 @@ def _wait_room(queued, ends):
                 return False
         elif time.ticks_diff(time.ticks_ms(), deadline) >= 0 or not _spk_any():
             return False
+        _stream_mouth(chunks, ends, queued)
         _pump_safe()
         time.sleep_ms(10)
 

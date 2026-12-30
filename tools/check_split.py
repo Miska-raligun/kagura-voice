@@ -3,71 +3,46 @@
 
 检查五件事：
   1. 每个模块引用的名字都能解析（本模块定义 / 显式 import / 固件星号导入提供的）
-  2. import 图无环
+  2. 模块初始化时的 import 图无环
   3. 没有模块用 `from cfg import <运行时可变量>`（会读到值拷贝，静默失效）
   4. 跨模块 `mod.attr` 引用不悬空
   5. `global` 声明的名字在本模块有人赋值
 用法: python3 tools/check_split.py
 """
-import ast, builtins, os, sys
+import ast, builtins, os, sys, symtable
 
 SRC = "device/src"
 MUTABLE = {"SERVER_BASE", "SERVER_URL", "VISION_URL", "UPLOAD_URL",
            "MQTT_BROKER", "SILENCE_THRESHOLD", "WAKE_THRESHOLD"}
 BUILTINS = set(dir(builtins)) | {"__name__", "__file__", "const"}
 
-def binds_of(node, deep=True):
-    """收集一个作用域里绑定的名字。"""
-    out = set()
-    for n in ast.walk(node) if deep else [node]:
-        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
-            out.add(n.id)
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            out.add(n.name)
-            if n is not node:
-                continue
-        elif isinstance(n, ast.arg):
-            out.add(n.arg)
-        elif isinstance(n, ast.ExceptHandler) and n.name:
-            out.add(n.name)
-        elif isinstance(n, (ast.Import, ast.ImportFrom)):
-            for a in n.names:
-                out.add((a.asname or a.name).split(".")[0])
-        elif isinstance(n, (ast.Global, ast.Nonlocal)):
-            out.update(n.names)
-    return out
-
-def loads_of(node):
-    return {n.id for n in ast.walk(node)
-            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-
 def analyse(path):
-    tree = ast.parse(open(path).read())
-    mod_binds = set()
-    for n in tree.body:
-        mod_binds |= binds_of(n, deep=not isinstance(n, (ast.FunctionDef, ast.ClassDef)))
-        if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
-            mod_binds.add(n.name)
-    # 顶层 for/if/try 里的绑定也算模块级
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.For, ast.If, ast.Try, ast.While)):
-            for st in ast.walk(n):
-                if isinstance(st, ast.Name) and isinstance(st.ctx, ast.Store):
-                    mod_binds.add(st.id)
-    undef = set()
-    for fn in [n for n in ast.walk(tree)
-               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        local = binds_of(fn)
-        undef |= loads_of(fn) - local - mod_binds - BUILTINS
-    top_loads = set()
-    for n in tree.body:
-        if not isinstance(n, (ast.FunctionDef, ast.ClassDef)):
-            top_loads |= loads_of(n)
-    undef |= top_loads - mod_binds - BUILTINS
-    imports = {a.name.split(".")[0] for n in ast.walk(tree)
-               if isinstance(n, ast.Import) for a in n.names}
-    imports |= {n.module.split(".")[0] for n in ast.walk(tree)
-                if isinstance(n, ast.ImportFrom) and n.module}
+    source = open(path).read()
+    tree = ast.parse(source)
+    # Resolve nested functions through Python's symbol table. Free variables
+    # (e.g. sync's local HTTP client in its acknowledgement closure) are local
+    # to an enclosing function, not missing globals.
+    module = symtable.symtable(source, path, "exec")
+    mod_binds = {s.get_name() for s in module.get_symbols() if s.is_local() or s.is_imported()}
+    tables = [module]
+    refs = set()
+    while tables:
+        table = tables.pop()
+        refs.update(s.get_name() for s in table.get_symbols() if s.is_referenced() and s.is_global())
+        tables.extend(table.get_children())
+    undef = refs - mod_binds - BUILTINS
+    # Deferred imports in function bodies execute after module initialization.
+    imports = set()
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Import):
+            imports.update(a.name.split(".")[0] for a in node.names)
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imports.add(node.module.split(".")[0])
+        pending.extend(ast.iter_child_nodes(node))
     fns = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
     return tree, mod_binds, undef, imports, fns
 

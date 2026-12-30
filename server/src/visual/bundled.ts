@@ -1,7 +1,7 @@
 // Server only. Do not send the JPEG library to the browser on initial load.
 import fs from "node:fs";
 import path from "node:path";
-import { baseSkin, bundledCharacter, type Skin } from "../appearance.ts";
+import { animatedPreset, baseSkin, bundledCharacter, type Skin } from "../appearance.ts";
 import { compile, sha } from "./core.ts";
 import library from "./preset-frames.json" with { type: "json" };
 
@@ -18,8 +18,8 @@ export function packagedCore(dir: string, skin: Skin) {
 }
 
 // An unedited default has no history. Materialize only on explicit device selection.
-export function defaultTarget(dir: string, agent: string) {
-  const skin = baseSkin(agent);
+export function defaultTarget(dir: string, agent: string, preset?: "kagura" | "rin", saved?: Skin) {
+  const skin = preset ? animatedPreset(preset) : saved ?? baseSkin(agent);
   const core = packagedCore(path.join(dir, "portraits"), skin);
   if (core) return { core, version: 0, visualId: "builtin-" + sha(skin.portrait).slice(0, 20) };
 }

@@ -97,6 +97,7 @@ export function Sessions({ arg }: { arg: string }) {
   const [hide,setHide] = useState(hidden);
   const [drawer,open] = useState(false);
   const skin = useSkin(agent);
+  const [response, setResponse] = useState<{key: string; kind: "success" | "failure"}>();
   const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"|"tool"}>();
   const name = agents?.find(a=>a.id===agent)?.name || agent;
   if (agent && (explicit || !recent.has(agent))) recent.set(agent,explicit || fresh(agent));
@@ -142,13 +143,13 @@ export function Sessions({ arg }: { arg: string }) {
       </>}>
         <Speaker.Provider value={{id:agent,name,skin}}>
           {key && <Conversation key={key} agent={agent} name={name} skey={key} onChange={reload}
-            mood={state=>setMood({id:key,state})}/>}
+            react={kind=>setResponse({key,kind})} mood={state=>setMood({id:key,state})}/>}
         </Speaker.Provider>
       </Split>
       </div>
       {!hide && skin && (art || scene || skin.model) && <figure key={agent} class="portrait">
         {scene && <img class="scene" src={scene} alt=""/>}
-        {(art || skin.model) && <Stage key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
+        {(art || skin.model) && <Stage session response={response?.key === key ? response : undefined} key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
         <figcaption><i>✦</i> {skin.name}</figcaption>
       </figure>}
     </div>
@@ -208,7 +209,7 @@ async function readLines(r: Response, on: (o: any) => void) {
  * 订阅会话的实时过程（服务端 Runtime.watchLive）：不管这一轮是网页发的、飞书 / 设备来的、还是 heartbeat / 待办，
  * 打开会话就能看到思考、工具调用和结果、正在生成的回复；中途切走再回来也接得上。断了 2 秒后重连。
  */
-function useLive(base: string, onEnd: () => Promise<void>): [LiveRun | null, boolean] {
+function useLive(base: string, onEnd: (outcome?: "success" | "failure") => Promise<void>): [LiveRun | null, boolean] {
   const [run, setRun] = useState<LiveRun | null>(null);
   // 知不知道她现在忙不忙（刚打开页面、还没连上时不知道，排着的先别发）
   const [known, setKnown] = useState(false);
@@ -221,18 +222,19 @@ function useLive(base: string, onEnd: () => Promise<void>): [LiveRun | null, boo
     const flush = () => { raf = 0; setKnown(true); setRun(cur ? { ...cur, messages: [...cur.messages], partial: { ...cur.partial }, tools: [...cur.tools] } : null); };
     const later = () => { if (!raf) raf = requestAnimationFrame(flush); };
     // 这一轮落盘了：先把历史重新拉回来再收起实时那块，免得中间空一下
-    const finish = (err?: string) => {
+    const finish = (err?: string, confirmed = false) => {
       const was = cur;
       cur = null;
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       if (err && !/终止/.test(err)) toast(err, "err");      // 主人自己点的「停止」不用报错
-      endRef.current().finally(() => { if (!cur || cur === was) flush(); });
+      const outcome = !confirmed || !was || /终止|取消|abort|cancel/i.test(err || "") ? undefined : err ? "failure" : "success";
+      endRef.current(outcome).finally(() => { if (!cur || cur === was) flush(); });
     };
     const handle = (e: any) => {
       if (e.type === "idle") setKnown(true);
       if (e.type === "start") { cur = e.run; later(); }
       else if (e.type === "idle") { if (cur) finish(); }
-      else if (e.type === "end") finish(e.error);
+      else if (e.type === "end") finish(e.error, true);
       else if (!cur) return;
       else if (e.type === "delta") { cur.partial[e.kind as "text" | "thinking"] += e.delta; later(); }
       else if (e.type === "message") { cur.messages.push(e.message); cur.partial = { thinking: "", text: "" }; later(); }
@@ -271,12 +273,17 @@ interface Queued { id: number; text: string; images: Img[]; files: Att[] }
 /** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
 const queues = new Map<string, Queued[]>();
 
-function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
+function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kind:"success"|"failure")=>void; name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const isExternal = !!agents?.find((a) => a.id === agent)?.external;
-  const [run, known] = useLive(base, async () => { await reload(); setPending(null); onChange(); });
+  const cancelled = useRef(false);
+  const [run, known] = useLive(base, async outcome => {
+    if (outcome && !cancelled.current) react(outcome);
+    cancelled.current = false;
+    await reload(); setPending(null); onChange();
+  });
   // 刚发出去、这一轮还没开始（排队 / 整理上下文）时先把自己说的话摆上
   const [pending, setPending] = useState<any>(null);
   const [sending, setSending] = useState(false);
@@ -319,6 +326,7 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
     let taken = false;
     setPending({ role: "user", content: [...images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })), ...(text ? [{ type: "text", text }] : []),
       ...files.map((f) => ({ type: "text", text: `[附件 ${f.name}（${(f.size / 1024).toFixed(1)}KB）]` }))] });
+    cancelled.current = false;
     setSending(true);
     try {
       const r = await fetch("/api/admin/chat?stream=1", {
@@ -329,7 +337,7 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
       taken = true;
       // 过程由 useLive 显示，这里只等结果（出错由实时那边提示）
       await readLines(r, () => {});
-    } catch (e) { toastErr(e); if (!taken) setBack({ text, images, files }); }
+    } catch (e) { toastErr(e); if (!taken) { react("failure"); setBack({ text, images, files }); } }
     setSending(false); setPending(null);
     reload(); onChange();
   };
@@ -358,8 +366,9 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
   };
   /** 终止正在跑的这一轮（问题和已经说出口的部分服务端会照样记下、注明被打断） */
   const stop = async () => {
+    cancelled.current = true;
     try { await api("/runs/cancel", { body: { key: `${agent}|${skey}` } }); }
-    catch (e: any) { if (!/已经结束/.test(String(e?.message))) toastErr(e); }
+    catch (e: any) { cancelled.current = false; if (!/已经结束/.test(String(e?.message))) toastErr(e); }
   };
 
   if (!s) return loadError ? <Err msg={loadError}/> : <div class="muted">加载中…</div>;

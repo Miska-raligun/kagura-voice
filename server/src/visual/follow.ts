@@ -21,6 +21,7 @@ type Target = {
   bytes: number;
   total: number;
   current?: string;
+  preset?: "kagura" | "rin";
   previousRole?: string;
   paused?: boolean;
 };
@@ -70,8 +71,11 @@ export class Follow {
       });
     return t;
   }
-  configure(dev: string, d: { owner: string; mode: Mode; agent: string; role?: string; confirmed?: boolean }) {
+  configure(dev: string, d: { owner: string; mode: Mode; agent: string; preset?: Target["preset"]; role?: string; confirmed?: boolean }) {
     const prev = this.get(dev);
+    if (d.preset !== undefined && (d.mode !== "visual" || !["kagura", "rin"].includes(d.preset)))
+      throw Error("预设试用仅支持外观跟随");
+    if (d.mode !== "off" && !d.agent) throw Error("请先选择智能体");
     if (!["visual", "full", "off"].includes(d.mode) || typeof d.owner !== "string" || !/^[-a-z0-9]{12,64}$/i.test(d.owner))
       throw Error("配置无效");
     if (d.mode !== "off" && this.ctx.hb.devices.get(dev)?.data.visual !== 1) throw Error("请先单独确认升级固件");
@@ -82,7 +86,7 @@ export class Follow {
     return this.queue(
       dev,
       { ...prev, owner: d.mode === "off" ? "" : d.owner, mode: d.mode, bindings, paused: false },
-      d.agent,
+      d.agent, d.preset,
     );
   }
   choose(dev: string, owner: string, agent: string) {
@@ -95,22 +99,22 @@ export class Follow {
     const t = this.get(dev);
     if (t.mode !== "off" && !t.paused) this.queue(dev, { ...t, paused: true, expires: 0, owner: "" }, "");
   }
-  private queue(dev: string, t: Target, id: string) {
+  private queue(dev: string, t: Target, id: string, preset?: Target["preset"]) {
     const agent = t.mode === "off" || t.paused ? "" : id;
     const role = agent && t.mode === "full" && Object.hasOwn(t.bindings, agent) ? t.bindings[agent] : "";
-    const rev = agent ? (readSkins(this.dir(agent))[0] ?? defaultTarget(this.dir(agent), agent)) : undefined;
-    const error =
-      agent && !rev?.core
-        ? "该角色尚未发布设备包"
-        : agent && t.mode === "full" && this.ctx.roles.find(role)?.agent !== agent
-          ? "请先绑定对话角色"
-          : "";
-    const core = !error && rev?.core ? rev.core : null;
+    const dir = agent ? this.dir(agent) : "";
+    const saved = agent && !preset ? readSkins(dir)[0] : undefined;
+    const rev = !agent ? undefined : saved?.core ? saved : defaultTarget(dir, agent, preset, saved?.skin);
+    // Reject before changing the target: an empty manifest is an explicit reset on firmware.
+    if (agent && !rev?.core) throw Error(agent + " 尚无设备包。可在设备页试用内置动画，或在工坊烘焙后应用外观。");
+    if (agent && t.mode === "full" && (!role || this.ctx.roles.find(role)?.agent !== agent))
+      throw Error("请先绑定对话角色");
+    const core = rev?.core;
     return this.save(
       dev,
       {
         ...t,
-        agent,
+        agent, preset,
         role: core ? role : "",
         previousRole: this.ctx.roles.get(dev).id,
         expires: t.owner ? Date.now() + 300000 : 0,
@@ -121,7 +125,7 @@ export class Follow {
         bytes: 0,
         total: core?.bytes ?? 0,
         state: "queued",
-        error,
+        error: "",
       },
       true,
     );

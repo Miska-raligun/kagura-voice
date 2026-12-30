@@ -43,3 +43,14 @@ it("rejects occlusion and invalid pivots; stable springs, fixed root and silent 
   env.reset();
   expect(env.update(0.001, 55)).toBe(0);
 });
+
+it("输入、思考、工具、文本和完成反应使用不同姿势，静音时没有口型", () => {
+  const listen = sample(0, "listen"), think = sample(0, "think"), tool = sample(0, "tool");
+  expect(listen.headRoll).toBeGreaterThan(0.45);
+  expect(think.headRoll).toBeLessThan(-0.4);
+  expect(think.browL).toBeLessThan(think.browR);
+  expect(tool.eyeOpenR).toBeLessThan(listen.eyeOpenR);
+  expect(sample(0, "speak")).toMatchObject({mouthOpen: 0, smile: 0.88});
+  expect(sample(0, "idle", 17, 0, 0, 0, "success", 550).blush).toBe(1);
+  expect(sample(0, "idle", 17, 0, 0, 0, "failure", 550).smile).toBeLessThan(0);
+});
