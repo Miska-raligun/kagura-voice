@@ -8,7 +8,7 @@ import { picture, surface, loadPlanes, RigRenderer } from "./rig.ts";
 import type { Skin } from "../../src/appearance.ts";
 
 export type Frames = Record<string, string>;
-export async function bake(url: string, scene: string, r: Rig, src: (h: string) => string) {
+export async function bake(url: string, scene: string, r: Rig, src: (h: string) => string, asset = "") {
   validateRig(r);
   const im = await picture(url),
     bg = scene ? await picture(scene) : null;
@@ -19,13 +19,16 @@ export async function bake(url: string, scene: string, r: Rig, src: (h: string) 
     h = (w * im.height) / im.width;
   gl.width = Math.round(w);
   gl.height = Math.min(1536, Math.round(h));
-  const model = new RigRenderer(gl, im, r, await loadPlanes(r, src));
+  const model = new RigRenderer(gl, im, r, await loadPlanes(r, src), asset);
   const frames: Frames = {};
   try {
     let t = 0;
     function take(key: string, a: Activity = "idle", voice = 0, reaction?: Reaction) {
       const p = sample(0, a, 17, voice, 0, 0, reaction, 550);
-      for (let i = 0; i < 20; i++) model.spring.advance((t += 1000 / 60), p.headRoll + p.headX);
+      // Reset inertia between independent stills. Mouth levels must share the
+      // same neutral hair and shoulders, regardless of the previous action.
+      t += 200;
+      model.spring.advance(t, p.headRoll + p.headX);
       model.render(p, t);
       c.fillStyle = "#efe9f5";
       c.fillRect(0, 0, 320, 240);
@@ -40,7 +43,7 @@ export async function bake(url: string, scene: string, r: Rig, src: (h: string) 
     take("blink", "sleep");
     take("listen", "recording");
     take("think", "think");
-    take("speak");
+    take("speak", "playing");
     take("half", "playing", 0.5);
     take("open", "playing", 1);
     take("petted", "idle", 0, "pet");
@@ -140,7 +143,7 @@ export function Core({
           let f: Frames;
           if (r) {
             try {
-              f = await bake(src(s.portrait), src(s.scene), r, src);
+              f = await bake(src(s.portrait), src(s.scene), r, src, s.portrait);
             } catch (e) {
               if (!confirm(String(e) + "，改用插画烘焙？")) return;
               f = await flatFrames(s, src, r.crop);

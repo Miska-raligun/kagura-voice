@@ -1,5 +1,6 @@
+import { separateScene } from "./silhouette.ts";
 import { clamp, type Pose } from "../../src/visual/driver.ts";
-import { deform, detect, Spring, type Rig, type Point } from "../../src/visual/rig.ts";
+import { weights, deform, detect, Spring, type Rig, type Point } from "../../src/visual/rig.ts";
 
 export async function picture(url: string) {
   const im = new Image();
@@ -113,19 +114,28 @@ function split(im: HTMLImageElement, r: Rig) {
           // Bend the original lip line around its centre without opening it for text streams.
           for (let i = 0; i < 2 * a; i += 2) {
             const u = i / a - 1;
-            const lift = p.smile * b * (0.58 * u * u - 0.13);
+            const lift = p.smile * b * (0.28 * u * u - 0.06);
             c.drawImage(mask.canvas, i, 0, 2, 2 * b, i - a, -b - lift, 2, 2 * b);
           }
         }
         else {
-          c.fillStyle = "#873c42";
+          // Keep the corners in place. Retain the original upper lip instead
+          // of replacing the whole mouth with a floating oval.
+          const half = a * 0.73, depth = b * k * 0.81;
+          c.drawImage(mask.canvas, -a, -b);
           c.beginPath();
-          c.ellipse(0, 0, a * 0.65, b * (0.06 + 0.68 * k), 0, 0, Math.PI * 2);
+          c.moveTo(-half, 0);
+          c.quadraticCurveTo(0, -depth * 0.35, half, 0);
+          c.bezierCurveTo(half * 0.52, depth, -half * 0.52, depth, -half, 0);
+          c.fillStyle = "#783544";
           c.fill();
-          c.fillStyle = "#ec8a86";
+          c.save();
+          c.clip();
+          c.fillStyle = "#e98c89";
           c.beginPath();
-          c.ellipse(0, b * k * 0.38, a * 0.43, b * k * 0.23, 0, 0, Math.PI * 2);
+          c.ellipse(0, depth * 0.78, half * 0.7, depth * 0.37, 0, 0, Math.PI * 2);
           c.fill();
+          c.restore();
         }
       } else {
         const k = key === "left" ? p.eyeOpenL : p.eyeOpenR;
@@ -165,7 +175,18 @@ function split(im: HTMLImageElement, r: Rig) {
 
 const vs = `#version 300 es
 layout(location=0) in vec2 pos; layout(location=1) in vec2 uv;
-out vec2 tex;void main(){tex=uv;gl_Position=vec4(pos.x*2.-1.,1.-pos.y*2.,0.,1.);}`;
+layout(location=2) in vec4 wx;
+layout(location=3) in vec3 wy;
+layout(location=4) in vec2 brow;
+uniform vec4 motionX;
+uniform vec3 motionY;
+uniform vec2 brows;
+out vec2 tex;
+void main(){
+  tex=uv;
+  vec2 q=pos+vec2(dot(wx,motionX),dot(wy,motionY)+dot(brow,brows));
+  gl_Position=vec4(q.x*2.-1.,1.-q.y*2.,0.,1.);
+}`;
 const fs = `#version 300 es
 precision highp float;in vec2 tex;uniform sampler2D img;out vec4 color;
 void main(){color=texture(img,tex);}`;
@@ -183,11 +204,13 @@ export class RigRenderer {
   readonly ratio: number;
   readonly missing: string[];
   readonly bytes: number;
+  private separated: boolean;
   constructor(
     public canvas: HTMLCanvasElement,
     im: HTMLImageElement,
     public rig: Rig,
     overlays: Record<string, HTMLImageElement> = {},
+    asset = "",
   ) {
     const gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -198,8 +221,10 @@ export class RigRenderer {
     if (!gl) throw Error("WebGL2 不可用");
     this.gl = gl;
     const { w, h, base, parts } = split(im, rig);
+    const scene = separateScene(base, asset);
+    this.separated = !!scene;
     this.ratio = w / h;
-    this.bytes = (w * h * (1 + Object.keys(overlays).length) + parts.reduce((n, p) => n + 4 * p.a * p.b, 0)) * 4;
+    this.bytes = (w * h * (1 + Number(!!scene) + Object.keys(overlays).length) + parts.reduce((n, p) => n + 4 * p.a * p.b, 0)) * 4;
     this.missing = ["left", "right", "mouth"].filter((k) => !parts.some((p) => p.key === k));
     try {
       const program = gl.createProgram()!;
@@ -217,6 +242,14 @@ export class RigRenderer {
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("着色器初始化失败");
       gl.useProgram(program);
+      const mx = gl.getUniformLocation(program, "motionX"),
+        my = gl.getUniformLocation(program, "motionY"),
+        brows = gl.getUniformLocation(program, "brows");
+      this.draws.push(p => {
+        gl.uniform4f(mx, p.headRoll, p.headX, p.hairSwing, p.bodyLean);
+        gl.uniform3f(my, p.headRoll, p.headY, p.breath);
+        gl.uniform2f(brows, p.browL, p.browR);
+      });
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -239,17 +272,28 @@ export class RigRenderer {
         for (const t of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, t, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        const v = new Float32Array((n + 1) ** 2 * 4),
-          indices: number[] = [],
-          coords: Point[] = [];
+        const stride = 13;
+        const v = new Float32Array((n + 1) ** 2 * stride), indices: number[] = [];
         for (let j = 0; j <= n; j++)
           for (let i = 0; i <= n; i++) {
             const k = j * (n + 1) + i;
-            coords.push(map(i / n, j / n));
-            v[4 * k + 2] = i / n;
-            v[4 * k + 3] = j / n;
+            const [x, y] = map(i / n, j / n);
+            v.set([x, y, i / n, j / n], k * stride);
+            if (image !== scene) v.set(weights(rig, x, y, fringe, this.ratio, this.separated), k * stride + 4);
             if (i < n && j < n) indices.push(k, k + 1, k + n + 1, k + 1, k + n + 2, k + n + 1);
           }
+        const vao = gl.createVertexArray();
+        if (!vao) throw Error("无法创建立绘网格");
+        this.clean.push(() => gl.deleteVertexArray(vao));
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+        let offset = 0;
+        [2, 2, 4, 3, 2].forEach((size, i) => {
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, offset * 4);
+          offset += size;
+        });
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
         this.draws.push((p) => {
@@ -257,18 +301,7 @@ export class RigRenderer {
           if (redraw?.(p)) {
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
           }
-          coords.forEach(([x, y], k) => {
-            const q = deform(rig, p, x, y);
-            v[k * 4] = q[0] + (fringe ? p.hairSwing * 0.035 * clamp((y - rig.left[1] + 0.13) / 0.4, 0, 1) : 0);
-            v[k * 4 + 1] = q[1];
-          });
-          gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-          gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
-          for (let i = 0; i < 2; i++) {
-            gl.enableVertexAttribArray(i);
-            gl.vertexAttribPointer(i, 2, gl.FLOAT, false, 16, i * 8);
-          }
-          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+          gl.bindVertexArray(vao);
           gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
         });
       };
@@ -280,6 +313,7 @@ export class RigRenderer {
         c.drawImage(image, 0, 0, w, h);
         mesh(c.canvas, 32, (x, y) => [x, y], undefined, key === "fringe");
       };
+      if (scene) mesh(scene, 1, (u,v) => [u,v]);
       plane("back");
       mesh(base.canvas, 56, (u, v) => [u, v]);
       for (const { layer, x, y, a, b, angle, draw } of parts)
@@ -314,7 +348,7 @@ export class RigRenderer {
     if (!this.last) return false;
     const r = this.rig,
       span = r.right[0] - r.left[0];
-    const [cx, cy] = deform(r, this.last, (r.left[0] + r.right[0]) / 2, r.left[1] - span * 0.55);
+    const [cx, cy] = deform(r, this.last, (r.left[0] + r.right[0]) / 2, r.left[1] - span * 0.55, this.ratio, this.separated);
     return Math.hypot((x - cx) / span, (y - cy) / (span * 0.69)) < 1.25;
   }
   dispose() {

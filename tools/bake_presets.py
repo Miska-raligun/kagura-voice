@@ -16,7 +16,7 @@ entry = """
 import { animatedPreset } from './src/appearance.ts';
 import { bake } from './admin-ui/portrait/Core.tsx';
 window.preset = animatedPreset;
-window.render = async (url, rig) => bake(url, '', rig, () => '');
+window.render = async (url, rig, asset) => bake(url, '', rig, () => '', asset);
 """
 result = {}
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as driver:
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as driver:
         skin = page.evaluate('name => window.preset(name)', name)
         png = (art / skin['portrait']).read_bytes()
         url = "data:image/png;base64," + base64.b64encode(png).decode()
-        frames = page.evaluate('([url, rig]) => window.render(url,rig)', [url, skin["rig"]])
+        frames = page.evaluate('([url, rig, asset]) => window.render(url,rig,asset)', [url, skin["rig"],skin['portrait']])
         if len({frames[k] for k in ("idle", "blink", "half", "open")}) != 4:
             raise ValueError("Missing eye or mouth animation")
         unique = list(dict.fromkeys(frames.values()))

@@ -129,10 +129,13 @@ export function Stage(p: StageProps) {
     };
     let previous = p.response, priorState = p.state;
     let smooth: Pose | undefined;
-    let quality = 1, slow = 0;
+    let quality = 1, slow = 0, next = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (now - last < 32) return;
+      if (now + 0.5 < next) return;
+      const interval = renderer instanceof RigRenderer && quality === 1 ? 1000 / 60 : 1000 / 30;
+      next = Math.max(next + interval, now + interval * 0.5);
+      if (!last || now - last > 100) next = now + interval;
       const dt = last ? Math.min(100, now - last) : 0;
       if (renderer instanceof RigRenderer && quality > .5 && target.height > 420) {
         slow = dt > 55 ? slow + 1 : Math.max(0, slow - 1);
@@ -156,8 +159,8 @@ export function Stage(p: StageProps) {
       priorState = current.state;
       const pose = sample(t, current.state, 17, level(id, dt), gx, gy, reaction, t - start);
       if (smooth) {
-        for (const k of ["headRoll","headX","headY","bodyLean","browL","browR","smile","blush"] as const)
-          pose[k] = smooth[k] + (pose[k] - smooth[k]) * (1 - Math.exp(-dt / 125));
+        for (const k of ["headRoll","headX","headY","bodyLean","browL","browR","smile","blush","gazeX","gazeY"] as const)
+          pose[k] = smooth[k] + (pose[k] - smooth[k]) * (1 - Math.exp(-dt / (k === "bodyLean" ? 235 : k.startsWith("gaze") ? 38 : 125)));
       }
       smooth = pose;
       if (renderer)
@@ -178,7 +181,7 @@ export function Stage(p: StageProps) {
     };
     const sync = () => {
       cancelAnimationFrame(raf);
-      last = 0;
+      next = last = 0;
       if (alive && visible && !document.hidden && ready && dynamic) raf = requestAnimationFrame(tick);
       else disconnect(id);
     };
@@ -257,7 +260,7 @@ export function Stage(p: StageProps) {
             const im = await picture(still),
               overlays = await loadPlanes(useRig, p.src);
             if (!alive) return;
-            const rig = new RigRenderer(target, im, useRig, overlays);
+            const rig = new RigRenderer(target, im, useRig, overlays, s.portrait);
             renderer = rig;
             resize();
             renderer.render(sample(0, "idle"), 0);

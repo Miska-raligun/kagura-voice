@@ -202,28 +202,42 @@ export class Spring {
     return this.x;
   }
 }
-export function deform(r: Rig, p: Pose, x: number, y: number): Point {
-  const [nx, ny] = r.neck,
-    dx = x - nx,
-    dy = y - ny,
-    span = r.right[0] - r.left[0];
-  const face = clamp((ny - y) / (span * 0.44) + 0.35, 0, 1),
-    edge = clamp(2.35 - Math.abs(dx) / span, 0, 1);
-  const head = face * edge,
-    body = clamp(1 - Math.abs(dy - span * 0.42) / (span * 1.3), 0, 1) * edge;
-  const tip = r.disabled.includes("hair")
-    ? 0
-    : clamp((y - r.left[1]) / span, 0, 1) * clamp(Math.abs(dx) / span - 0.45, 0, 1) * edge;
-  // Pin the canvas perimeter so the background never exposes a moving border.
-  const pin = clamp(Math.min(x, 1 - x, y, 1 - y) * 9, 0, 1);
-  const roll = p.headRoll * r.turn * 0.2;
+// Skin the torso from the waist up. The head rides on the shoulders and
+// pivots at the neck. In a separated scene the head contour can move freely.
+export function weights(r: Rig, x: number, y: number, fringe = false, aspect = 2/3, separated = false) {
+  const [nx, ny] = r.neck, dx = x - nx, dy = y - ny;
+  const span = r.right[0] - r.left[0];
+  const smooth = (n: number) => {
+    const u = clamp(n, 0, 1);
+    return u*u*(3 - 2*u);
+  };
+  const width = span * aspect;
+  const edge = separated ? 1 : smooth(2.6 - Math.abs(dx) / span);
+  const pin = separated ? 1 : smooth(Math.min(x,1-x,y,1-y)*8);
+  const head = smooth(0.82 - dy / width) * edge;
+  const body = smooth(1 - Math.max(0, dy) / Math.max(0.1, 0.94-ny)) * edge;
+  const tip = r.disabled.includes("hair") ? 0 :
+    smooth((y - r.left[1]) / width) * smooth(Math.abs(dx) / span - 0.52) * edge;
+  const roll = pin * head * r.turn * (separated ? 0.105 : 0.06);
   const brow = (eye: Point) => {
     const u = (x - eye[0]) / (span * 0.34), v = (y - eye[1] + 0.19 * span) / (span * 0.11);
     return Math.max(0, 1 - u * u - v * v);
   };
-  const lift = (brow(r.left) * p.browL + brow(r.right) * p.browR) * span * 0.038;
+  const lift = -pin * width * 0.032;
+  // Coefficients for the X and Y dot products in the vertex shader.
   return [
-    x + pin * (head * (-dy * roll * 1.5 + span * 0.17 * p.headX * r.turn) + tip * p.hairSwing * 0.025 + body * p.bodyLean * 0.024),
-    y + pin * (head * (dx * roll * 0.66 + span * 0.12 * p.headY * r.turn) - p.breath * body * 0.008 - lift),
+    -dy * roll / aspect, pin * head * span * 0.095 * r.turn,
+    pin * tip * 0.012 + (fringe ? 0.024 * smooth((y - r.left[1] + 0.13) / 0.4) : 0),
+    pin * body * (separated ? 0.035 : 0.016),
+    dx * roll * aspect, pin * head * width * 0.095 * r.turn, -pin * body * 0.005,
+    lift * brow(r.left), lift * brow(r.right),
+  ];
+}
+
+export function deform(r: Rig, p: Pose, x: number, y: number, aspect = 2/3, separated = false): Point {
+  const w = weights(r, x, y, false, aspect, separated);
+  return [
+    x + w[0]*p.headRoll + w[1]*p.headX + w[2]*p.hairSwing + w[3]*p.bodyLean,
+    y + w[4]*p.headRoll + w[5]*p.headY + w[6]*p.breath + w[7]*p.browL + w[8]*p.browR,
   ];
 }
