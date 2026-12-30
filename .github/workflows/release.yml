@@ -1,339 +1,22 @@
 name: release
-
-# 打安装包并发布（§9）。Windows、Linux、macOS（临时签名，未经 Apple 公证）。
-# 两种发布方式（都会先构建 → 在 CI 上装上安装包跑完整契约测试 → 通过才发布）：
-#   - 推 v* tag
-#   - 改 server/packaging/release-version.txt 并推到分支：由本工作流在该提交上创建 v<版本> tag 并发布
-#     （给不能直接推 tag 的环境用，例如只允许推分支的自动化会话）
-# 其它情况（改了打包相关文件 / 手动触发）只构建和验证，产物在 Actions artifact 里。
-# 产物：kagura-app-<版本>-<平台>-node<版本>-s<启动器>.cjs.br（在线更新只换代码用的，不到 2MB，见 server/src/launcher.ts）、
-#       Kagura-<版本>-macOS-<架构>.zip、Kagura-Setup-<版本>.exe、Kagura-<版本>-x86_64.AppImage、kagura_<版本>_amd64.deb、kagura-device-<版本>.zip、SHA256SUMS
-on:
-  push:
-    tags: ["v*"]
-    branches: [feat/kagura-agent-server, main]
-    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "tools/pack_device.py", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
-  pull_request:
-    paths: ["docs/design/kagura-desktop/**", "server/packaging/**", "server/scripts/**", "server/src/util/desktop.ts", "server/src/cli.ts", "server/src/launcher.ts", ".github/workflows/release.yml"]
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  meta:
-    runs-on: ubuntu-22.04
-    outputs:
-      ver: ${{ steps.v.outputs.ver }}
-      publish: ${{ steps.v.outputs.publish }}
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 2 }
-      - name: 版本号与是否发布
-        id: v
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "ver=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT; echo "publish=true" >> $GITHUB_OUTPUT
-          elif [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --name-only HEAD^ HEAD | grep -qx server/packaging/release-version.txt; then
-            ver=$(tr -d ' \r\n' < server/packaging/release-version.txt)
-            if git ls-remote --exit-code --tags origin "refs/tags/v$ver" >/dev/null; then
-              echo "v$ver 已经发布过，只构建不发布"; echo "ver=$ver" >> $GITHUB_OUTPUT; echo "publish=false" >> $GITHUB_OUTPUT
-            else
-              echo "ver=$ver" >> $GITHUB_OUTPUT; echo "publish=true" >> $GITHUB_OUTPUT
-            fi
-          else
-            echo "ver=0.0.0-dev.${GITHUB_RUN_NUMBER}" >> $GITHUB_OUTPUT; echo "publish=false" >> $GITHUB_OUTPUT
-          fi
-          cat $GITHUB_OUTPUT
-
-  linux:
-    needs: meta
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "24.22.1", cache: npm, cache-dependency-path: server/package-lock.json }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - name: 构建单文件可执行
-        working-directory: server
-        env: { KAGURA_VERSION: "${{ needs.meta.outputs.ver }}" }
-        run: |
-          npm ci
-          node scripts/build.mjs src/main.ts dist/kagura.cjs
-          node scripts/sea.mjs dist/kagura.cjs dist/kagura
-          node scripts/make-icon.mjs
-          test "$(./dist/kagura --version)" = "$KAGURA_VERSION"
-          node scripts/app-pack.mjs dist/kagura.cjs "$KAGURA_VERSION" dist
-      - name: 发布前检查服务端和管理界面
-        if: needs.meta.outputs.publish == 'true'
-        working-directory: server
-        run: |
-          npm run typecheck
-          npx tsc --noEmit -p admin-ui
-          npm test
-      - name: 打 deb 与 AppImage
-        working-directory: server
-        run: bash packaging/linux/build.sh "${{ needs.meta.outputs.ver }}"
-      - name: 打固件包
-        run: python tools/pack_device.py "${{ needs.meta.outputs.ver }}" server/dist
-      - name: 装上 deb，对安装好的程序跑契约测试（OpenClaw 模式 + 内置 agent 模式）
-        run: |
-          sudo dpkg -i server/dist/kagura_*_amd64.deb
-          node server/packaging/desktop-smoke.mjs /usr/bin/kagura
-          test -L /usr/bin/kagura && test -f /usr/lib/systemd/user/kagura.service
-          pip install "paho-mqtt==1.6.1" pytest requests
-          cd contract-tests
-          KAGURA_SERVER_CMD=/usr/bin/kagura python -m pytest -q
-          KAGURA_BRAIN=pi KAGURA_SERVER_CMD=/usr/bin/kagura python -m pytest -q
-          sudo dpkg -r kagura
-          test ! -e /usr/bin/kagura
-      - name: AppImage 冒烟
-        env: { APPIMAGE_EXTRACT_AND_RUN: "1" }
-        run: |
-          app=$(ls $PWD/server/dist/Kagura-*-x86_64.AppImage)
-          "$app" --version
-          node server/packaging/desktop-smoke.mjs "$app"
-          cd contract-tests
-          KAGURA_SERVER_CMD="$app" python -m pytest -q test_00_smoke.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-linux
-          path: |
-            server/dist/*.deb
-            server/dist/*.AppImage
-            server/dist/kagura-device-*.zip
-            server/dist/kagura-app-*.cjs.br
-          retention-days: 14
-
-  windows:
-    needs: meta
-    runs-on: windows-latest
-    defaults:
-      run: { shell: bash }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "24.22.1", cache: npm, cache-dependency-path: server/package-lock.json }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - name: 构建单文件可执行
-        working-directory: server
-        env: { KAGURA_VERSION: "${{ needs.meta.outputs.ver }}" }
-        run: |
-          npm ci
-          node scripts/build.mjs src/main.ts dist/kagura.cjs
-          node scripts/sea.mjs dist/kagura.cjs dist/kagura
-          node scripts/gui-exe.mjs dist/kagura.exe dist/kagura-tray.exe
-          node scripts/make-icon.mjs
-          test "$(./dist/kagura.exe --version | tr -d '\r')" = "$KAGURA_VERSION"
-          node scripts/app-pack.mjs dist/kagura.cjs "$KAGURA_VERSION" dist
-          # 小更新冒烟用的两个「新版本」：一个正常，一个启动 3 秒后崩
-          KAGURA_VERSION=99.0.1 node scripts/build.mjs src/main.ts smoke/good.cjs
-          KAGURA_VERSION=99.0.2 node scripts/build.mjs src/main.ts smoke/bad.cjs
-          node -e 'const fs=require("fs"),f="smoke/bad.cjs",m="const __kagura_import_meta_url";const s=fs.readFileSync(f,"utf8");if(!s.includes(m))process.exit(1);fs.writeFileSync(f,s.replace(m,()=>`if(!process.argv.includes("--version"))setTimeout(()=>{throw new Error("SMOKE-BOOM")},3000);\n`+m))'
-          node scripts/app-pack.mjs smoke/good.cjs 99.0.1 smoke/feed
-          node scripts/app-pack.mjs smoke/bad.cjs 99.0.2 smoke/feed
-      - name: 编译桌面窗口（KaguraApp.exe）
-        shell: pwsh
-        run: server\packaging\windows\app\build.ps1
-      - name: 打安装包（Inno Setup）
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc "/DAppVersion=${{ needs.meta.outputs.ver }}" server\packaging\windows\kagura.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-ChildItem server\dist\Kagura-Setup-*.exe
-      - name: 静默安装，检查防火墙规则与快捷方式
-        shell: pwsh
-        run: |
-          $setup = (Get-ChildItem server\dist\Kagura-Setup-*.exe).FullName
-          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS="firewall"' -Wait
-          if (-not (Test-Path "$env:ProgramFiles\Kagura\kagura.exe")) { throw "没装上" }
-          netsh advfirewall firewall show rule name=Kagura
-          if ($LASTEXITCODE -ne 0) { throw "防火墙规则没加上" }
-          & "$env:ProgramFiles\Kagura\kagura.exe" --version
-      - name: 托盘版冒烟：不开控制台也能起服务、写日志、正常退出
-        shell: pwsh
-        run: |
-          $tray = "$env:ProgramFiles\Kagura\kagura-tray.exe"
-          if (-not (Test-Path $tray)) { throw "没装上 kagura-tray.exe" }
-          $data = Join-Path $env:RUNNER_TEMP "kagura-tray-smoke"
-          $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5390"; $env:KAGURA_MQTT_PORT = "11390"; $env:KAGURA_STREAM_PORT = "15390"
-          $env:KAGURA_DISC_PORT = "15391"; $env:KAGURA_FAKE_PROVIDERS = "1"; $env:KAGURA_NO_TRAY = "1"
-          $p = Start-Process $tray -ArgumentList '--tray','--no-browser' -PassThru
-          $ok = $false
-          for ($i = 0; $i -lt 30; $i++) { Start-Sleep 1; try { $h = Invoke-RestMethod http://127.0.0.1:5390/health -TimeoutSec 2; if ($h.app -eq 'kagura') { $ok = $true; break } } catch {} }
-          if (-not $ok) { Get-Content "$data\logs\kagura.log" -ErrorAction SilentlyContinue; throw "托盘版没起来" }
-          if (-not (Select-String -Path "$data\logs\kagura.log" -Pattern "管理界面" -Quiet)) { throw "托盘版没写日志" }
-          Invoke-RestMethod -Method Post http://127.0.0.1:5390/api/admin/quit -TimeoutSec 5 | Out-Null
-          Start-Sleep 3
-          if (-not $p.HasExited) { Stop-Process $p -Force; throw "退出命令没生效" }
-      - name: 桌面窗口冒烟：服务端没在跑也能打开、第二次点不多开、关窗口不关服务端、没有 WebView2 时退回浏览器
-        shell: pwsh
-        run: server\packaging\windows\app\smoke.ps1 "$env:ProgramFiles\Kagura" server\dist\window-smoke
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: window-smoke, path: server/dist/window-smoke, if-no-files-found: ignore, retention-days: 14 }
-      - name: 对安装好的程序跑契约测试（OpenClaw 模式 + 内置 agent 模式）
-        run: |
-          pip install "paho-mqtt==1.6.1" pytest requests
-          cd contract-tests
-          exe='"C:/Program Files/Kagura/kagura.exe"'
-          KAGURA_SERVER_CMD="$exe" python -m pytest -q
-          KAGURA_BRAIN=pi KAGURA_SERVER_CMD="$exe" python -m pytest -q
-      - name: 在线更新冒烟：运行中的托盘版下载安装包、静默重装、自己重新拉起
-        shell: pwsh
-        run: |
-          # 本地假发布源：「新版本」就是刚打好的这个安装包，digest 按 GitHub 的格式给
-          $feed = Join-Path $env:RUNNER_TEMP "feed"; New-Item -ItemType Directory -Force $feed | Out-Null
-          Copy-Item (Get-ChildItem server\dist\Kagura-Setup-*.exe).FullName "$feed\Kagura-Setup-99.0.0.exe"
-          $f = Get-Item "$feed\Kagura-Setup-99.0.0.exe"
-          $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-          $rel = @(@{ tag_name = "v99.0.0"; draft = $false; html_url = ""; body = "smoke"; published_at = ""
-            assets = @(@{ name = $f.Name; size = $f.Length; digest = "sha256:$sha"; browser_download_url = "http://127.0.0.1:8765/$($f.Name)" }) })
-          ConvertTo-Json -InputObject $rel -Depth 5 | Set-Content -Encoding utf8 "$feed\releases.json"
-          $srv = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory',$feed -PassThru -WindowStyle Hidden
-
-          $data = Join-Path $env:RUNNER_TEMP "kagura-update-smoke"
-          $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5391"; $env:KAGURA_MQTT_PORT = "11391"; $env:KAGURA_STREAM_PORT = "15392"
-          $env:KAGURA_DISC_PORT = "15393"; $env:KAGURA_NO_TRAY = "1"; $env:KAGURA_NO_PROMPT = "1"
-          $env:KAGURA_RELEASES_API = "http://127.0.0.1:8765/releases.json"
-          $base = "http://127.0.0.1:5391"
-          function Up { try { (Invoke-RestMethod "$base/health" -TimeoutSec 2).app -eq 'kagura' } catch { $false } }
-          function ListenPid { (Get-NetTCPConnection -LocalPort 5391 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
-          function Dump { Write-Host "--- update.log"; Get-Content "$data\updates\update.log" -ErrorAction SilentlyContinue
-            Write-Host "--- updates/"; Get-ChildItem "$data\updates" -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-String | Write-Host
-            Write-Host "--- state"; try { Invoke-RestMethod "$base/api/admin/update" -TimeoutSec 3 | ConvertTo-Json -Depth 5 } catch { Write-Host "（服务端没响应）" }
-            Write-Host "--- processes"; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'kagura|powershell|Kagura-Setup' } | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap | Out-String -Width 300 | Write-Host
-            Write-Host "--- kagura.log"; Get-Content "$data\logs\kagura.log" -Tail 60 -ErrorAction SilentlyContinue }
-
-          Start-Process "$env:ProgramFiles\Kagura\kagura-tray.exe" -ArgumentList '--tray','--no-browser' | Out-Null
-          for ($i = 0; $i -lt 30 -and -not (Up); $i++) { Start-Sleep 1 }
-          if (-not (Up)) { Dump; throw "托盘版没起来" }
-          $pid0 = ListenPid
-          Invoke-RestMethod -Method Post "$base/api/admin/update/check" -ContentType 'application/json' -Body '{}' | Out-Null
-          $u = Invoke-RestMethod "$base/api/admin/update"
-          if (-not $u.info.newer) { $u | ConvertTo-Json -Depth 5; Dump; throw "没查到假发布源里的新版本" }
-          Invoke-RestMethod -Method Post "$base/api/admin/update/install" -ContentType 'application/json' -Body '{}' | Out-Null
-
-          $ok = $false
-          for ($i = 0; $i -lt 240; $i++) {
-            Start-Sleep 1
-            $log = Get-Content "$data\updates\update.log" -Raw -ErrorAction SilentlyContinue
-            if ($log -match 'relaunched' -and (Up) -and (ListenPid) -ne $pid0) { $ok = $true; break }
-            if ($log -match 'uac-declined|server still running') { break }
-          }
-          Dump
-          if (-not $ok) { throw "在线更新后服务没有被重新拉起" }
-          if ($log -notmatch 'installer exit 0') { throw "安装程序没有正常退出" }
-          Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
-          Stop-Process $srv -Force -ErrorAction SilentlyContinue
-      - name: 小更新冒烟：只换代码、自己重启；新版本一启动就崩的，自动退回上一版
-        shell: pwsh
-        run: |
-          $feed = Resolve-Path server\smoke\feed
-          function Publish($v) {
-            $f = Get-Item "$feed\kagura-app-$v-*.br"
-            $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-            $rel = @(@{ tag_name = "v$v"; draft = $false; html_url = ""; body = "smoke"; published_at = ""
-              assets = @(@{ name = $f.Name; size = $f.Length; digest = "sha256:$sha"; browser_download_url = "http://127.0.0.1:8766/$($f.Name)" }) })
-            ConvertTo-Json -InputObject $rel -Depth 5 | Set-Content -Encoding utf8 "$feed\releases.json"
-          }
-          $srv = Start-Process python -ArgumentList '-m','http.server','8766','--bind','127.0.0.1','--directory',$feed -PassThru -WindowStyle Hidden
-          $data = Join-Path $env:RUNNER_TEMP "kagura-small-smoke"
-          $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5392"; $env:KAGURA_MQTT_PORT = "11392"; $env:KAGURA_STREAM_PORT = "15394"
-          $env:KAGURA_DISC_PORT = "15395"; $env:KAGURA_NO_TRAY = "1"; $env:KAGURA_NO_PROMPT = "1"
-          $env:KAGURA_RELEASES_API = "http://127.0.0.1:8766/releases.json"
-          $base = "http://127.0.0.1:5392"
-          function State { try { Invoke-RestMethod "$base/api/admin/update" -TimeoutSec 3 } catch { $null } }
-          function Dump { Write-Host "--- state"; State | ConvertTo-Json -Depth 5 | Write-Host; Get-ChildItem "$data\app" -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-String | Write-Host
-            Get-Content "$data\app\current.json" -ErrorAction SilentlyContinue; Write-Host "--- kagura.log"; Get-Content "$data\logs\kagura.log" -Tail 80 -ErrorAction SilentlyContinue }
-          function WaitFor($what, $sec, $cond) { for ($i = 0; $i -lt $sec; $i++) { $s = State; if ($s -and (& $cond $s)) { return }; Start-Sleep 1 }; Dump; throw $what }
-          function Update($v) {
-            Publish $v
-            Invoke-RestMethod -Method Post "$base/api/admin/update/check" -ContentType 'application/json' -Body '{}' | Out-Null
-            if (-not (State).size.small) { Dump; throw "没认出 $v 的代码包" }
-            Invoke-RestMethod -Method Post "$base/api/admin/update/install" -ContentType 'application/json' -Body '{}' | Out-Null
-          }
-          Start-Process "$env:ProgramFiles\Kagura\kagura-tray.exe" -ArgumentList '--tray','--no-browser' | Out-Null
-          WaitFor "托盘版没起来" 30 { param($s) $true }
-          Update "99.0.1"
-          WaitFor "小更新后没有跑起新版本" 90 { param($s) $s.current -eq '99.0.1' }
-          Start-Sleep 17          # 过了 15 秒才算确认能用，之后的更新起不来就退回它
-          Update "99.0.2"
-          WaitFor "坏版本没有退回上一版" 90 { param($s) $s.current -eq '99.0.1' -and $s.fallback.version -eq '99.0.2' }
-          Dump
-          Invoke-RestMethod -Method Post "$base/api/admin/quit" -TimeoutSec 5 | Out-Null
-          Stop-Process $srv -Force -ErrorAction SilentlyContinue
-          Start-Sleep 3
-      - name: 托盘版起子进程不弹窗口（经 MCP、经扩展；关掉兜底的对照组里扩展必须会弹，不然这个检查没意义）
-        shell: pwsh
-        run: |
-          $probe = Join-Path $env:RUNNER_TEMP "probe.ps1"
-          @'
-          param($out)
-          Add-Type -Namespace K -Name W -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
-          $h = [K.W]::GetConsoleWindow()
-          Set-Content -Path $out -Value $(if ($h -ne [IntPtr]::Zero -and [K.W]::IsWindowVisible($h)) { 'visible' } else { 'hidden' })
-          '@ | Set-Content -Encoding utf8 $probe
-          function Run($label, $show) {
-            $data = Join-Path $env:RUNNER_TEMP "kagura-window-$label"
-            New-Item -ItemType Directory -Force "$data\extensions" | Out-Null
-            $ps = @('/c','powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',$probe)
-            @{ mcpServers = @{ probe = @{ command = 'cmd'; args = $ps + "$data\mcp.txt" } } } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM "$data\mcp.json"
-            $argv = ConvertTo-Json -Compress "powershell -NoProfile -ExecutionPolicy Bypass -File ""$probe"" ""$data\ext.txt"""
-            "import { exec } from 'node:child_process';`nexport default function () { exec($argv); }" | Set-Content -Encoding utf8NoBOM "$data\extensions\probe.ts"
-            $env:KAGURA_DATA_DIR = $data; $env:KAGURA_PORT = "5393"; $env:KAGURA_MQTT_PORT = "11393"; $env:KAGURA_STREAM_PORT = "15396"
-            $env:KAGURA_DISC_PORT = "15397"; $env:KAGURA_FAKE_PROVIDERS = "1"; $env:KAGURA_NO_TRAY = "1"; $env:KAGURA_NO_PROMPT = "1"
-            $env:KAGURA_SHOW_WINDOWS = $show
-            $p = Start-Process "$env:ProgramFiles\Kagura\kagura-tray.exe" -ArgumentList '--tray','--no-browser' -PassThru
-            for ($i = 0; $i -lt 60 -and -not ((Test-Path "$data\mcp.txt") -and (Test-Path "$data\ext.txt")); $i++) { Start-Sleep 1 }
-            Start-Sleep 1
-            $r = "mcp=$(Get-Content "$data\mcp.txt" -ErrorAction SilentlyContinue) ext=$(Get-Content "$data\ext.txt" -ErrorAction SilentlyContinue)"
-            Write-Host "$label : $r"
-            if ($r -notmatch 'mcp=\w+ ext=\w+') { Get-Content "$data\logs\kagura.log" -Tail 60 -ErrorAction SilentlyContinue | Write-Host }
-            try { Invoke-RestMethod -Method Post http://127.0.0.1:5393/api/admin/quit -TimeoutSec 5 | Out-Null } catch {}
-            Start-Sleep 3
-            if (-not $p.HasExited) { Stop-Process $p -Force }
-            return $r
-          }
-          $control = Run "control" "1"
-          $fixed = Run "fixed" ""
-          if ($control -ne 'mcp=hidden ext=visible') { throw "对照组没有弹窗口，检查方法失效：$control" }
-          if ($fixed -ne 'mcp=hidden ext=hidden') { throw "还会弹窗口：$fixed" }
-      - name: 静默卸载，规则一并删掉
-        shell: pwsh
-        run: |
-          Start-Process "$env:ProgramFiles\Kagura\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
-          Start-Sleep 3
-          if (Test-Path "$env:ProgramFiles\Kagura\kagura.exe") { throw "卸载后程序还在" }
-          netsh advfirewall firewall show rule name=Kagura
-          if ($LASTEXITCODE -eq 0) { throw "卸载后防火墙规则还在" }
-          exit 0
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-windows
-          path: |
-            server/dist/Kagura-Setup-*.exe
-            server/dist/kagura-app-*.cjs.br
-          retention-days: 14
-
   macos:
-    needs: meta
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: server
     env:
-      KAGURA_VERSION: ${{ needs.meta.outputs.ver }}
+      KAGURA_VERSION: 1.0.0-rc.70
     steps:
       - uses: actions/checkout@v4
+        with: { ref: 5b5e43ff2694dced3b42b5610c3ccf048d03bcbc }
       - uses: actions/setup-node@v4
         with: { node-version: "24.22.1", cache: npm, cache-dependency-path: server/package-lock.json }
       - uses: actions/setup-python@v5
@@ -369,25 +52,48 @@ jobs:
 
   publish:
     permissions:
+      actions: read
       contents: write
-    if: needs.meta.outputs.publish == 'true'
-    needs: [meta, linux, windows, macos]
+    needs: macos
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with: { ref: 5b5e43ff2694dced3b42b5610c3ccf048d03bcbc }
+      - name: 核对同一标签的三个成功任务
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52656552532/jobs > jobs.json
+          for os in windows linux 'macos (macos-15-intel)'; do
+            jq -e --arg os "$os" --arg sha "$(git rev-parse HEAD)" '.jobs | any(.name == $os and .head_sha == $sha and .conclusion == "success")' jobs.json
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52656552532
+          github-token: ${{ github.token }}
+          pattern: "release-*"
+          path: out
+          merge-multiple: true
       # 只合并 release-* 产物：window-smoke 的截图和日志不进发布包（rc.68 混进去过）
       - uses: actions/download-artifact@v4
         with: { path: out, pattern: "release-*", merge-multiple: true }
       - name: 校验和
-        run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+        run: |
+          cd out
+          test "$(ls -1 | wc -l)" -eq 8
+          test -s Kagura-1.0.0-rc.70-macOS-arm64.zip
+          test -s Kagura-1.0.0-rc.70-macOS-x86_64.zip
+          test -s Kagura-Setup-1.0.0-rc.70.exe
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: 发布说明只放这一版的（带上全部历史的话每个版本 70KB，查更新要拉好几份，慢的网就超时）
-        run: python server/scripts/release-notes.py server/packaging/RELEASE_NOTES.md "${{ needs.meta.outputs.ver }}" > notes.md && cat notes.md
+        run: python server/scripts/release-notes.py server/packaging/RELEASE_NOTES.md "1.0.0-rc.70" > notes.md && cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
           # tag 不存在时（release-version.txt 方式）在本次提交上创建
-          tag_name: v${{ needs.meta.outputs.ver }}
-          target_commitish: ${{ github.sha }}
-          name: Kagura ${{ needs.meta.outputs.ver }}
+          tag_name: v1.0.0-rc.70
+          target_commitish: 5b5e43ff2694dced3b42b5610c3ccf048d03bcbc
+          name: Kagura 1.0.0-rc.70
           files: out/*
           body_path: notes.md
-          prerelease: ${{ contains(needs.meta.outputs.ver, '-') }}
+          prerelease: true
