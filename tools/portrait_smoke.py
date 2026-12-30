@@ -77,6 +77,13 @@ try:
             assert api('devices/unit71/visual')['frameCount'] > 3
             assert not api('agents/moon-test/skins')
             assert api('devices')[0]['agent']=='main'
+            page.locator('select').filter(has_text='无设备包').select_option('main')
+            page.get_by_text('绑定并完整跟随', exact=True).click()
+            page.get_by_role('alertdialog').get_by_text('确定', exact=True).click()
+            page.wait_for_function("async () => (await (await fetch('/api/admin/devices/unit71/visual')).json()).mode === 'full'")
+            target = api('devices/unit71/visual')
+            assert target['role'] == '' and target['agent'] == 'main', target
+            print('default role confirmed')
             page.goto(url + '/admin#/sessions/main')
             page.wait_for_selector('figure canvas:visible')
             def pose(name, state, event=None):

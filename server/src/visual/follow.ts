@@ -80,7 +80,7 @@ export class Follow {
       throw Error("配置无效");
     if (d.mode !== "off" && this.ctx.hb.devices.get(dev)?.data.visual !== 1) throw Error("请先单独确认升级固件");
     if (d.mode !== "off" && prev.owner !== d.owner && prev.expires > Date.now()) throw Error("其他窗口正在控制此设备");
-    if (d.mode === "full" && (!d.confirmed || !d.role || this.ctx.roles.find(d.role)?.agent !== d.agent))
+    if (d.mode === "full" && (d.confirmed !== true || typeof d.role !== "string" || this.ctx.roles.find(d.role)?.agent !== d.agent))
       throw Error("请选择并确认此 Agent 对应的角色");
     const bindings = d.mode === "full" ? { ...prev.bindings, [d.agent]: d.role! } : {};
     return this.queue(
@@ -101,13 +101,14 @@ export class Follow {
   }
   private queue(dev: string, t: Target, id: string, preset?: Target["preset"]) {
     const agent = t.mode === "off" || t.paused ? "" : id;
-    const role = agent && t.mode === "full" && Object.hasOwn(t.bindings, agent) ? t.bindings[agent] : "";
+    const bound = !!agent && t.mode === "full" && Object.hasOwn(t.bindings, agent);
+    const role = bound ? t.bindings[agent] : "";
     const dir = agent ? this.dir(agent) : "";
     const saved = agent && !preset ? readSkins(dir)[0] : undefined;
     const rev = !agent ? undefined : saved?.core ? saved : defaultTarget(dir, agent, preset, saved?.skin);
     // Reject before changing the target: an empty manifest is an explicit reset on firmware.
     if (agent && !rev?.core) throw Error(agent + " 尚无设备包。可在设备页试用内置动画，或在工坊烘焙后应用外观。");
-    if (agent && t.mode === "full" && (!role || this.ctx.roles.find(role)?.agent !== agent))
+    if (agent && t.mode === "full" && (!bound || this.ctx.roles.find(role)?.agent !== agent))
       throw Error("请先绑定对话角色");
     const core = rev?.core;
     return this.save(
@@ -173,7 +174,10 @@ export class Follow {
       (d.state === "active" && t.state !== "verified")
     )
       throw Error("无效回执");
-    if (d.state === "verified" && t.role) {
+    // The default role can have id "". A paused or visual-only target must
+    // never set the conversation role, even if that empty ID exists.
+    const full = t.mode === "full" && !t.paused && !!t.agent && !!t.manifestHash;
+    if (d.state === "verified" && full) {
       const roles = this.ctx.roles;
       if (
         roles.find(t.role)?.agent !== t.agent ||
@@ -183,7 +187,7 @@ export class Follow {
         throw Error("对话角色已变更");
     }
     if (d.state === "failed") {
-      if (t.state === "verified" && t.role && t.previousRole && this.ctx.roles.get(dev).id === t.role)
+      if (t.state === "verified" && full && t.previousRole !== undefined && this.ctx.roles.get(dev).id === t.role)
         this.ctx.roles.set(dev, t.previousRole);
       t.error = String(d.error || "同步失败").slice(0, 120);
     }
@@ -193,7 +197,7 @@ export class Follow {
     } else if (d.state === "downloading" && Number.isSafeInteger(d.bytes))
       t.bytes = Math.min(t.total, Math.max(t.bytes, d.bytes!));
     this.save(dev, { ...t, state: d.state });
-    return d.state === "verified" ? { role: t.role } : {};
+    return d.state === "verified" && full ? { switchRole: true, role: t.role } : {};
   }
 }
 export function pauseFollow(ctx: Ctx, dev: string) {

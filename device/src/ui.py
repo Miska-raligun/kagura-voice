@@ -330,8 +330,28 @@ def _ui_invalidate():
     """
     global _drawn_key
     portrait.owner = None
+    _mouth_cache.clear()
     _drawn_key = None
     _vis_invalidate()
+
+
+# Cache only the three compressed playback poses. No decoded frame buffers,
+# and no retained data when there is little heap left for audio and networking.
+_mouth_cache = {}
+
+
+def _background_data(filename, state):
+    hot = portrait.last and state in ("playing", "broadcast")
+    if not hot or not hasattr(gc, "mem_free") or gc.mem_free() < 1536 * 1024:
+        _mouth_cache.clear()
+        hot = False
+    if hot and filename in _mouth_cache:
+        return _mouth_cache[filename]
+    with open(filename, "rb") as f:
+        data = f.read()
+    if hot and len(data) <= 32768 and len(_mouth_cache) < 3:
+        _mouth_cache[filename] = data
+    return data
 
 
 def _backgrounds(state, requested, legacy):
@@ -414,11 +434,11 @@ def draw_state(state, force=False):
     img_shown = False
     for filename in _backgrounds(state, bg_path, want_bg):
         try:
-            with open(filename, "rb") as _f:
-                tgt.drawJpg(_f.read(), 0, 0)
+            tgt.drawJpg(_background_data(filename, state), 0, 0)
             img_shown = True
             break
         except Exception as e:
+            _mouth_cache.clear()
             print("img err:", e)
             # Transient decode errors must not blacklist active portrait frames.
             if filename == bg_path and not portrait.last and want_bg != "img_bg":
@@ -494,6 +514,7 @@ def draw_state(state, force=False):
     _vis_set_state(state, color)
     if portrait.active and state in ("playing", "broadcast"):
         _vis_set_level_norm(level)
+    return img_shown
 
 
 def _mk_canvas(w, h, psram):

@@ -1,3 +1,4 @@
+import { Roles } from "../src/roles.ts";
 import { expect, it } from "vitest";
 import { Follow } from "../src/visual/follow.ts";
 import { saveSkin } from "../src/skins.ts";
@@ -65,4 +66,36 @@ it("缺设备包拒绝空清单，直接试用两套动画不改工坊和设备�
   expect(second.manifestHash).not.toBe(first.manifestHash);
   expect(() => f.configure("board", {...req, preset: "other" as any})).toThrow();
   expect(saveSkin(dir + "/legacy", {base: 1,skin: preset()})[0].version).toBe(2);
+});
+
+it("distinguishes the empty default role from no binding, including retries and rollback", () => {
+  const dir = mkdtempSync(tmpdir() + "/default-role-");
+  const roles = new Roles([{id:"",name:"默认",agent:"main"}, {id:"r",name:"第二",agent:"other"}], dir+"/roles.json");
+  const ctx: any = {roles, cfg:{dataDir:dir}, mqtt:{ok:false},
+    hb:{devices:new Map([["d",{data:{visual:1}}]])}};
+  const f = new Follow(ctx, id => dir + "/" + id);
+  const req = {owner:"browser-12345678",mode:"full" as const,agent:"main",confirmed:true};
+  roles.set("d","r");
+  expect(() => f.configure("d", req)).toThrow();
+  expect(() => f.configure("d", {...req,role:"r"})).toThrow();
+  expect(() => f.configure("d", {...req,role:"",confirmed:false})).toThrow();
+  const visual = f.configure("d",{...req,mode:"visual"});
+  expect(f.ack("d",{...visual,state:"verified"})).toEqual({});
+  expect(roles.get("d").id).toBe("r");
+  const a = f.configure("d",{...req,role:""});
+  expect(roles.get("d").id).toBe("r");
+  for (let i=0;i<2;i++)
+    expect(f.ack("d",{...a,state:"verified"})).toEqual({switchRole:true,role:""});
+  expect(roles.get("d").id).toBe("");
+  f.ack("d",{...a,state:"failed"});
+  expect(roles.get("d").id).toBe("r");
+  const b = f.choose("d",req.owner,"main");
+  f.ack("d",{...b,state:"verified"});
+  f.ack("d",{...b,state:"active"});
+  saveSkin(dir+"/other",{base:0,skin:preset(),frames:{idle:encode({width:320,height:240,data:Buffer.alloc(307200)}).data.toString("base64")}});
+  expect(() => f.choose("d",req.owner,"other")).toThrow("绑定");
+  const c = f.configure("d",{...req,agent:"other",role:"r"});
+  f.ack("d",{...c,state:"verified"});
+  f.ack("d",{...c,state:"failed"});
+  expect(roles.get("d").id).toBe("");
 });

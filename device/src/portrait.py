@@ -171,7 +171,9 @@ def sync():
         if n < seq or not n:
             return
         if n == seq and h == manifest:
-            ack("verified")
+            result = ack("verified")
+            if result.get("switchRole") or result.get("role"):
+                ui.set_role(result["role"])
             ack("active")
             return
         files = {}
@@ -228,18 +230,23 @@ def sync():
         seq, manifest, active, owner = n, h, files, None
         ui._img_missing.clear()
         ui._ui_invalidate()
+        # Legacy servers also sent role="" for visual-only requests.
+        # Only an explicit switchRole flag may select the empty default ID.
+        switch = result.get("switchRole") or result.get("role")
+        old_role = cfg.St.role if switch else None
         try:
-            ui.draw_state("idle", True)
-            if h and asset(files["idle"][0]) in ui._img_missing:
+            if switch:
+                ui.set_role(result["role"])
+            shown = ui.draw_state("idle", True)
+            if h and shown is False:
                 raise ValueError("idle draw failed")
         except Exception:
             ota._remove(ptr)
             seq, manifest, active = previous
+            if switch:
+                ui.set_role(old_role)
             ui._ui_invalidate()
             raise
-        if result.get("role"):
-            ui.set_role(result["role"])
-            ui.draw_state("idle", True)
         ack("active")
     except Exception as e:
         print("[visual]", e)

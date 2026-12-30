@@ -360,6 +360,24 @@ for _depth_ok in (True, False):
              snd.stream_summary()))
 
 # 流式回复只在扬声器等待间隙取样，不覆盖在播 PCM，停播恢复闭口。
+import tempfile
+_saved_gc, _saved_last = ui.gc, ui.portrait.last
+with tempfile.TemporaryDirectory() as _dir:
+    ui.gc = types.SimpleNamespace(mem_free=lambda: 2*1024*1024)
+    for _index in range(4):
+        _filename = os.path.join(_dir, str(_index))
+        ui.portrait.last = _filename
+        with open(_filename, "wb") as _f:
+            _f.write(b"jpeg")
+        assert ui._background_data(_filename, "playing") == b"jpeg"
+        if _index == 0:
+            os.remove(_filename)
+            assert ui._background_data(_filename, "playing") == b"jpeg"
+    assert len(ui._mouth_cache)==3
+    ui.gc.mem_free = lambda: 120000
+    ui._background_data(_filename, "playing")
+    assert not ui._mouth_cache
+ui.gc, ui.portrait.last = _saved_gc, _saved_last
 _before = ui.portrait.active, ui.portrait.last
 ui.portrait.active = {"idle": ["a"*64, 10, 4000], "speak": ["b"*64, 10, 800]}
 ui.portrait.last = ui.portrait.asset("c"*64)

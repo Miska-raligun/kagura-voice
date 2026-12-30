@@ -201,12 +201,18 @@ function VisualFollow({ d, roles }: { d: any; roles: any[] }) {
   const [selected, pick] = useState(() => {
     try { return sessionStorage.getItem("kg-agent") || d.agent; } catch { return d.agent; }
   });
-  const [role, map] = useState("");
+  const [choice, map] = useState("");
   const current = targets?.find(a => a.id === selected) ?? targets?.find(a => a.id === d.agent) ?? targets?.[0];
   const agent = current?.id;
+  // "" is a valid role ID. Encode only the selector, never the wire value.
+  const matches = roles.filter(r => r.agent === agent);
+  const selectedRole = matches.length === 1 ? matches[0] : matches.find(r => "role:" + r.id === choice);
+  const role = selectedRole?.id;
   useInterval(reload, 3500);
   const set = async (mode: string, preset?: "kagura" | "rin") => {
-    if (mode === "full" && !await ask("资源就绪后同时切换设备对话角色至 " + role + "，确认绑定？")) return;
+    if (mode === "full" && (!selectedRole || !await ask(
+      "资源就绪后，" + d.id + " 的对话将由 " + selectedRole.name + "（" + agent + "）处理，并切换到 " + current.skin + "。确认绑定？"
+    ))) return;
     await api(route(d.id), { body: { owner: windowId(), mode, agent, preset, role, confirmed: mode === "full" } });
     control(d.id, mode !== "off");
     await reload();
@@ -216,7 +222,7 @@ function VisualFollow({ d, roles }: { d: any; roles: any[] }) {
   const status: Record<string, string> = {queued:"等待设备",downloading:"正在下载",verified:"校验通过，等待激活",failed:"同步失败",active:"已同步",off:"已关闭"};
   const preview = s.preset === "rin" ? "动态凛" : "动态神乐";
   return <Card title={"外观跟随 · " + d.id}>
-    <p>当前对话 {d.agent} / {d.role} · 外观 {s.state === "active" && s.preset ? preview : s.current || "原图"} ·
+    <p>当前对话 {d.agent} / {d.role || "默认角色"} · 外观 {s.state === "active" && s.preset ? preview : s.current || "原图"} ·
       {s.paused ? "已暂停，设备手动换角" : s.mode === "off" ? "已关闭" : s.mode === "full" ? "外观与对话" : "仅外观"}</p>
     {!s.capable ? <p>未报告动画能力，请先在「图片与代码」检查设备版本。</p> : <>
       <p>{s.expires > Date.now() ? (s.owner === windowId() ? "本窗口控制" : "其他窗口控制") + " · 五分钟租约" : "无活动控制窗口"}　
@@ -227,9 +233,12 @@ function VisualFollow({ d, roles }: { d: any; roles: any[] }) {
         <Select value={agent ?? ""} onChange={v => { pick(v); map(""); }}
           options={(targets ?? []).map(a => [a.id, a.name + " · " + a.skin + (a.ready ? " · 可同步" : " · 无设备包")])}/>
         <Btn disabled={!current?.ready} onClick={() => set("visual")}>只跟随外观</Btn>
-        <Select value={role} onChange={map} options={[["","选择对话角色"], ...roles.filter(r=>r.agent===agent).map(r=>[r.id,r.name] as [string,string])]}/>
-        <Btn disabled={!role || !current?.ready} onClick={() => set("full")}>绑定并完整跟随</Btn>
+        <Select value={selectedRole ? "role:" + role : ""} onChange={map}
+          options={[["",matches.length ? "选择对话角色" : "没有匹配角色"], ...matches.map(r=>["role:" + r.id,r.name + " · " + (r.id || "默认角色")] as [string,string])]}/>
+        <Btn disabled={!selectedRole || !current?.ready} onClick={() => set("full")}>绑定并完整跟随</Btn>
       </div>
+      {current && !matches.length && <p>没有指向 {current.name} 的设备对话角色。可只跟随外观，或选择已有设备角色的原生智能体。</p>}
+      {matches.length > 1 && !selectedRole && <p>有多个匹配角色，请先选择一个对话角色。</p>}
       {current && !current.ready && <p>{current.name} 尚无设备包。在工坊选择动态预设，或为自定义立绘烘焙设备预览，再点「应用外观」。
         <Btn small onClick={() => go("agents", agent)}>打开角色工坊</Btn><Btn small onClick={refresh}>刷新</Btn></p>}
       <div class="actions">
