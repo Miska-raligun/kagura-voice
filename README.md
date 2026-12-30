@@ -15,26 +15,27 @@
 一个中文 AI 伙伴：电脑上的服务端负责思考、记事、按时提醒；你可以在网页、手机、飞书 / QQ 上和她聊天、说话。
 有 M5Stack CoreS3 的话，她还能住在桌上的小设备里听、说、看、被摸——硬件是可选的，没有也能用。
 
-- **装上就能用**：Windows / Linux 安装包，一个程序包含全部服务（不用装 Python、Node、mosquitto、OpenClaw）
+- **装上就能用**：Windows / macOS / Linux 安装包，一个程序包含全部服务（不用装 Python、Node、mosquitto、OpenClaw）
 - **自带 agent 系统**：人设文件、长期记忆、定时任务、heartbeat 主动关心、多个角色互相协作
 - **能指挥外部编程 agent**（1.0.0-rc.61 起）：Claude Code、Codex、Gemini CLI 等从列表里选、填项目目录就能接进来（Windows 版也可以用装在 WSL 里的）；对她说「让 Codex 修一下这个 bug」，它执行命令、改文件前先问你批准；还能把一件活分给 1～4 个外部 agent 在各自副本里并行做、挑一份合并。注：发布说明注明真实外部 agent 完整干一次活、以及 WSL 方式，都还没在真实环境完整验证过
 - **模型自己选**：DeepSeek、通义、Kimi、智谱、Claude、GPT、Gemini、本机 Ollama……都由你自己填，不预设
 - **本机管理界面**：浏览器打开就能改人设、看对话、管定时任务、接 IM，不用碰配置文件
-- **1.0.0-rc.67 修复版**：没有新功能，修了 118 个 bug（语音提醒时间、停直播后摄像头真的停、工具不重复执行、手机/网页聊天、打印机、代理、记忆整理等）；安全上堵住没设口令时借监控页越权操作，升级后请到监控页检查有没有不认识的定时拍照计划（旧计划仍按本人算）。设备经反向代理连入不再自动受信，确需此用法的配置见发布说明
+- **1.0.0-rc.68**：新增桌面窗口（Windows 用 WebView2、macOS 用 WKWebView，Linux 优先开 Chromium 系独立窗口、没有时用默认浏览器；关窗后后台服务继续运行，可在设置里选「退出服务端」）；打开管理界面就能聊天，「智能体」里可预览暮色、静谧、月下主题、上传自己的头像与立绘或恢复历史版本，切换角色会保留本页消息草稿（图像生成需单独配置、每次生成前会请求确认）；审阅外部任务、待办和定时任务时可逐行写意见再一起发回修改。本版含桌面程序和新图标，请用对应平台的完整安装包；macOS 提供 Apple 芯片和 Intel 两种下载。从 rc.67 之前升级的，还请到监控页检查有没有不认识的定时拍照计划（rc.67 堵住了没设口令时借监控页越权操作，旧计划仍按本人算）
 
 ## 下载安装
 
-最新版 [1.0.0-rc.67](https://github.com/Miska-raligun/kagura-voice/releases/tag/v1.0.0-rc.67)（预发布），到 [Releases](https://github.com/Miska-raligun/kagura-voice/releases) 下载：
+最新版 [1.0.0-rc.68](https://github.com/Miska-raligun/kagura-voice/releases/tag/v1.0.0-rc.68)（预发布），到 [Releases](https://github.com/Miska-raligun/kagura-voice/releases) 下载：
 
 | 系统 | 文件 | 怎么装 |
 |---|---|---|
-| Windows 10/11 | `Kagura-Setup-x.y.z.exe` | 双击安装。会自动放行防火墙、可选开机自启，装完打开设置向导。平时在右下角托盘运行，不占窗口 |
+| Windows 10/11（64 位） | `Kagura-Setup-x.y.z.exe` | 双击安装。会自动放行防火墙、可选开机自启，装完打开管理界面 |
 | Debian / Ubuntu | `kagura_x.y.z_amd64.deb` | `sudo apt install ./kagura_*.deb`，再 `systemctl --user enable --now kagura` |
 | 其它 Linux | `Kagura-x.y.z-x86_64.AppImage` | `chmod +x` 后运行 |
+| macOS（Apple 芯片 / Intel） | `Kagura-x.y.z-macOS-arm64.zip` / `Kagura-x.y.z-macOS-x86_64.zip` | 解压后拖到「应用程序」 |
 | CoreS3 固件（可选） | `kagura-device-x.y.z.zip` | 有 CoreS3 才需要：按包里的「烧录说明.md」上传到设备 |
 
 > 安装包暂未签名，Windows 可能提示「未知发布者」：点「更多信息 → 仍要运行」。
-> macOS 版暂不发布（代码可以编译，等有开发者账号再签名发布）。
+> macOS 版仅临时签名、未经 Apple 公证，系统可能阻止首次打开。`SHA256SUMS` 是校验和。
 
 ## 第一次用
 
