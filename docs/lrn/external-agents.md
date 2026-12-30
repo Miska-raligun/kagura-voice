@@ -21,7 +21,9 @@
 - **进程启动不挂在某一轮的取消上**：几个会话可能一起等它启动（第一次 npx 下载要一会儿），叫停的那一轮自己不等就行。
 - **接回会话**：`sessions.ext` 存 ACP 会话 id 和目录，进程重启后 resume → load → 新开；load 会把历史重放一遍，那时还没挂 sink，不会混进这一轮。接不上要在会话里说一声。
 - **它不占并发名额、不压缩、看门狗不管**：一轮可能一两个小时，占名额会把自己的 agent 饿死。
-- **派活用 `external_task`**（和 `sessions_spawn` 共用 `spawnSub`），一律后台；`sessions_send` / `sessions_spawn` 指向外部的会被拒并提示换工具。
+- **派活用 `external_task`**，省略 `when` 时沿用 `spawnSub` 即时后台执行。`sessions_send` / `sessions_spawn` 指向外部的会被拒并提示换工具。
+- **定时派发**用 `external_task({agent:"codex", task:"跑测试并总结", when:"今天 22:30"})`。也可用 `+20m`、服务器本地日期时间、`22:30`（下一次）或 `今晚`（依赖静默自动执行开关）。只支持一名已授权的 ACP 执行者和新任务，不能指定会话或关闭隔离。
+- `task_add(worker, when)` 与外部 Agent 页「定时派发」共用待办。一次性、固定间隔、cron 的 agentTurn 可指定 worker，到点入队，定时任务成功仅表示入队，执行结果看待办。每个执行者滚动 5 小时最多启动 3 条外部待办，预约超额会拒绝，积压时等到有额度。忙时串行，按队列轮询派发。静默期间不打扰，按待办汇报时间返回原会话或投递目标，管理端无投递目标时记到委托人的 reports 会话。
 - **注册表坑**：Windows 上有的 `cmd` 混用正反斜杠；有的包是裸文件；有的没给 sha256（给了就必须对）。只收 https，解压路径不许跳出目录。
 - **密钥**：`external.env` 导出时不勾密钥就清空（`backup.ts` 的 `stripFile`）。`external_agents/` 是可重新下载的程序，不进备份。
 

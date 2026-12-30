@@ -130,6 +130,9 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
     try { await fn(); } catch (e: any) { setErr(String(e?.message ?? e)); }
     setBusy(""); reload();
   };
+  const [queue, refresh] = useLoad(() => api<any>("/tasks"));
+  useInterval(refresh, 10000);
+  const pending = queue?.tasks.filter((t: any) => t.worker === a.id && ["queued", "running"].includes(t.status));
   const test = () => run("test", async () => { await api(`/external/${enc(a.id)}/test`, { body: {} }); toast("连接正常"); await reloadUsage(); });
   // 刚加进来 / 还没连过：自动连一次，好知道登录没有、有哪些模式
   useEffect(() => { if (st && st.state === "stopped" && !st.modes.length && !busy) void test(); }, [!!st]);
@@ -140,6 +143,8 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   const ask = st?.modes.find((m: any) => m.value === st.askMode);
   return <>
     <Card title="连接" actions={<>
+      <Btn small onClick={() => go("tasks", "new|" + a.id)}>定时派发</Btn>
+      <Btn small onClick={() => go("tasks")}>待办{pending && " · 排队或进行中 " + pending.length}</Btn>
       <Btn small onClick={test} disabled={!!busy}>{busy === "test" ? "连接中…" : "测试连接"}</Btn>
       {x.registry_id && <Btn small disabled={!!busy} onClick={() => run("update", async () => { const r = await api(`/external/${enc(a.id)}/update`, { body: {} }); toast(r.changed ? `已换到 ${r.version}` : "已经是最新的"); })}>检查更新</Btn>}
       {(st?.state === "running" || st?.state === "starting") && <Btn small disabled={!!busy && st.state === "running"} onClick={() => run("stop", () => api(`/external/${enc(a.id)}/stop`, { body: {} }))}>停止进程</Btn>}</>}>

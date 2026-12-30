@@ -499,7 +499,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
   post("/api/admin/tasks", (req) => {
     const d = req.json() ?? {};
-    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? ""), trusted: true, source: "admin", worker: d.worker ? String(d.worker) : undefined }), 201);
+    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? (d.worker ? "webchat" : "")), trusted: true, source: "admin", worker: d.worker ? String(d.worker) : undefined }), 201);
   });
   patch("/api/admin/tasks/<id>", (req) => {
     const d = req.json() ?? {};

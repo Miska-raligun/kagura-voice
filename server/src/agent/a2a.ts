@@ -7,6 +7,8 @@
 //   - 死锁：对方的 main 会话已经在调用链上（A 等 B、B 又要等 A）→ 拒绝并提示直接回复
 //   - 子 agent 不能再 spawn，也不能 send（同 OpenClaw 的 team 预设）
 // 所有调用记进 system.sqlite 的 a2a_log，管理界面可追踪。
+import { externalWhen } from "./tools/tasks.ts";
+import type { TaskQueue } from "./tasks.ts";
 import type { Works } from "./external/works.ts";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -218,16 +220,31 @@ export class A2A {
       if (ext.length) tools.push({
         name: "external_task", label: "交给外部编程 agent",
         description: "把一件编程 / 项目里的活交给外部 agent 在后台做（它在自己的项目目录里读写文件、执行命令；需要批准的操作系统会直接问主人）。立即返回，做完结果自动交回给你。"
+          + "指定时间请填 when（+20m、22:30、日期时间或今晚）。只排一名执行者，到点按待办规则派发，Git 项目使用独立副本，静默结束后按汇报设置送回。每个执行者任意 5 小时最多 3 条待办。"
           + "task 要写完整：它看不到你和主人的对话。接着上次的活往下做就把上次返回的会话名填进 session，它还记得前面的。"
           + (this.works ? "要改的东西多、主人想先看改动再决定、或者主目录正在用：isolate 填 true，它在项目的单独副本（git worktree）里做，做完由主人决定合并还是丢弃。想让几个各做一份来比：agent 填几个 id，用逗号隔开。" : "")
           + "\n可以交给："
           + ext.map((p) => `${p.id}（${p.name}，项目 ${p.external!.cwd}）`).join("；"),
-        parameters: Type.Object({ agent: Type.String(), task: Type.String(), session: Type.Optional(Type.String({ description: "上次返回的会话名（接着做时填）" })),
+        parameters: Type.Object({ agent: Type.String(), task: Type.String(), when: Type.Optional(Type.String({description:"省略立即派发；+20m、22:30、2026-10-24 08:00 或今晚"})), session: Type.Optional(Type.String({ description: "上次返回的会话名（接着做时填）" })),
           ...(this.works ? { isolate: Type.Optional(Type.Boolean({ description: "在单独的副本里做" })) } : {}) }),
         execute: async (_id, p: any) => {
           const ids = [...new Set(String(p.agent).split(/[,，、\s]+/).filter(Boolean))];
           const no = ids.find((id) => !ext.some((e) => e.id === id));
           if (no !== undefined || !ids.length) return fail(`没有外部 agent ${no ?? ""}，可以用的：${ext.map((e) => e.id).join("、")}`);
+          if (p.run_at !== undefined) return fail("定时派发请用 when，例如 +20m 或 22:30");
+          if (p.when !== undefined) {
+            if (!this.tasks || scope.purpose === "task") return fail("当前上下文不能安排外部待办");
+            if (ids.length !== 1 || p.session || p.isolate === false) return fail("定时派发仅支持单个执行者的新任务，不能指定 session 或关闭副本");
+            try {
+              const run_at = externalWhen(p.when);
+              const err = this.check(scope, ids[0]);
+              if (err) return fail(err);
+              const origin = scope.channel === "webchat" ? "webchat:" + scope.sessionKey : scope.origin || (scope.deviceId ? "device:" + scope.deviceId : "webchat");
+              const t = this.tasks.add({agent: agent.id, worker: ids[0], title: p.task, detail: p.task, run_at, origin, source: "agent", trusted: true});
+              const s = this.tasks.settings();
+              return ok(JSON.stringify({id:t.id,worker:t.worker,status:t.status,run_at,when:run_at === null ? (s.auto ? s.window : "静默自动执行已关闭，需手动启动") : new Date(run_at*1000).toLocaleString("zh-CN"),report_at:s.report_at}));
+            } catch(e:any) {return fail(e.message)}
+          }
           if (this.works && !p.session && (ids.length > 1 || p.isolate)) return this.spawnWork(scope, agent, ids, String(p.task));
           if (ids.length > 1) return fail("接着做一次只能找一个");
           p.agent = ids[0];
@@ -276,6 +293,7 @@ export class A2A {
   /** 派一个子任务出去（sessions_spawn / external_task 共用） */
   /** 外部任务（单独副本、合并）；没有就只能直接在项目目录里做 */
   works: Works | null = null;
+  tasks: TaskQueue | null = null;
 
   private async spawnSub(scope: RunScope, agent: AgentInfo, p: { task: string; agent?: string; wait?: boolean; session?: string }) {
     const to = p.agent || agent.id;
