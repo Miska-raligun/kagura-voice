@@ -35,7 +35,14 @@ function load(url: string) {
   image.src = url;
   return image.decode().then(() => image);
 }
-export function useSkin(id: string) {
+const fromDevice = new WeakSet<Skin>();
+export function useSkin(id: string, compact = false) {
+  const [version, bump] = useState(0);
+  useEffect(()=>{
+    const changed=(e: Event)=>{if ((e as CustomEvent).detail===id) bump(v=>v+1)};
+    window.addEventListener("kg-skin",changed);
+    return ()=>window.removeEventListener("kg-skin",changed);
+  },[id]);
   const [ready, set] = useState<{ id: string; skin: Skin }>();
   useEffect(() => {
     if (!id) return;
@@ -45,7 +52,8 @@ export function useSkin(id: string) {
       try {
         const rows = await api<Revision[]>(path(id));
         const skin = rows[0] ? validateSkin(rows[0].skin) : baseSkin(id);
-        await Promise.all(
+        if (!rows.length || (!skin.avatar && !skin.portrait)) fromDevice.add(skin);
+        if (!compact) await Promise.allSettled(
           [...new Set([skin.avatar, skin.portrait, skin.scene, skin.idle])].filter(Boolean).map((k) => load(source(id, k))),
         );
         if (active) set({ id, skin });
@@ -56,20 +64,26 @@ export function useSkin(id: string) {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, version, compact]);
   return ready?.id === id ? ready.skin : undefined;
 }
 export function Face({ id, name, skin }: { id: string; name: string; skin?: Skin }) {
-  const url = source(id, skin?.avatar ?? "");
-  const [bad, set] = useState("");
-  return url && url !== bad ? (
-    <img class="kg-face" src={url} alt="" onError={() => set(url)} />
+  const image = source(id, skin?.avatar || skin?.portrait || "");
+  const device = id && skin && fromDevice.has(skin) ? "/api/admin/device-avatar/" + enc(id) : "";
+  const [bad, set] = useState<string[]>([]);
+  const url = device && !bad.includes(device) ? device : image;
+  return url && !bad.includes(url) ? (
+    <img class="kg-face" src={url} alt="" onError={() => set(prev => [...prev, url])} />
   ) : (
     <span class="kg-face">{Array.from(name || id)[0]}</span>
   );
 }
-export function TabFace({ id, name }: { id: string; name: string }) {
-  return <Face id={id} name={name} skin={useSkin(id)} />;
+export function TabFace({ id, name, portrait }: { id: string; name: string; portrait?: boolean }) {
+  const skin = useSkin(id,true);
+  const [bad,failed] = useState("");
+  const art = skin && source(id,skin.portrait);
+  if(portrait && art && bad!==art) return <img class="kg-face" src={art} alt="" loading="lazy" onError={()=>failed(art)}/>;
+  return <Face id={id} name={name} skin={skin} />;
 }
 
 const labels = {
@@ -167,6 +181,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
     const next = await save(id, d, rows[0]?.version ?? 0);
     if (seq.current === before) drafts.delete(id);
     setRows(next);
+    window.dispatchEvent(new CustomEvent("kg-skin",{detail:id}));
     toast("外观已应用");
   };
   if (create) create.current = (agent) => save(agent, d, 0).then(() => {});
@@ -290,6 +305,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
   return (
     <details class="atelier">
       <summary>✦　角色工坊 · {s.name}</summary>
+      <p class="muted">选一个预设即可使用。也可以选「头像」或「立绘」上传本地图片。{create?"创建时一起保存。":"预览满意后点「应用外观」。"}</p>
       <div class="atelier-grid">
         <div class="look" style={palette(s)}>
           {url("scene") && <img class="scene" src={url("scene")} />}
@@ -309,19 +325,6 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
               </Btn>
             ))}
           </div>
-          <input
-            aria-label="皮肤名称"
-            maxlength={48}
-            value={s.name}
-            onInput={(e) => patch({ name: e.currentTarget.value })}
-          />
-          <textarea
-            aria-label="外观描述"
-            placeholder="一句话描述角色的外观与场景"
-            maxlength={1200}
-            value={s.description}
-            onInput={(e) => patch({ description: e.currentTarget.value })}
-          />
           <div class="actions">
             <select
               aria-label="图片类型"
@@ -355,6 +358,22 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
               e.currentTarget.value = "";
               if (f) upload(f).catch(toastErr);
             }}
+          />
+          <small class="muted">{layer==="avatar"?"头像用于消息和角色列表，建议正方形。":layer==="portrait"?"竖版人物图，透明底可以配独立场景。":layer==="scene"?"背景放在人物后方。":"只在对应状态显示，留空沿用立绘。"}</small>
+          <details class="customize"><summary>自定义名称、配色与生成</summary>
+          <p class="muted">锁定可在切换预设时保留该项。取色在本机完成，生成前会单独确认。</p>
+          <input
+            aria-label="皮肤名称"
+            maxlength={48}
+            value={s.name}
+            onInput={(e) => patch({ name: e.currentTarget.value })}
+          />
+          <textarea
+            aria-label="外观描述"
+            placeholder="一句话描述角色的外观与场景"
+            maxlength={1200}
+            value={s.description}
+            onInput={(e) => patch({ description: e.currentTarget.value })}
           />
           {config?.service && layer === "portrait" && (
             <div class="actions">
@@ -423,6 +442,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
             ))}
           </div>
           {contrast(s.ink, s.bubble) < 4.5 && <small class="over">请提高气泡与文字的对比度</small>}
+          </details>
         </div>
       </div>
       <div class="actions">
@@ -431,6 +451,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
             应用外观
           </Btn>
         )}
+        <details><summary>历史与导入导出</summary><div class="actions">
         {rows.length > 0 && (
           <select
             aria-label="历史皮肤"
@@ -463,6 +484,7 @@ function Editor({ id, name, initial, create }: { id: string; name: string; initi
             }}
           />
         </label>
+        </div></details>
       </div>
     </details>
   );

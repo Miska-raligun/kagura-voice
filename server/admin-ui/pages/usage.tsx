@@ -4,7 +4,7 @@ import { api, money } from "../api.ts";
 import { Card, Empty, Err, Select, useLoad } from "../ui.tsx";
 import { Quota } from "./external.tsx";
 
-const COLORS = ["#7c6cf0", "#e0789b", "#3fb8a5", "#e3a33b", "#5b9be8", "#a0a0a0"];
+const COLORS = ["var(--kg-action)", "var(--kg-accent)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--muted)"];
 
 export function Usage() {
   const [days, setDays] = useState("30");

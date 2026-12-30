@@ -37,9 +37,42 @@ const drafts = new Map<string,{text:string;images:Img[];files:Att[]}>();
 function fresh(id:string) { return id+":webchat:"+Date.now().toString(36); }
 function hidden() { try { return localStorage.getItem("kg-hide-art")==="1"; } catch { return false; } }
 
+function AgentPicker({ agents, agent, choose }: { agents: any[]; agent: string; choose: (id:string)=>void }) {
+  const [open, show] = useState(false);
+  const [runs, refresh] = useLoad(() => api<any[]>("/runs"));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const name = agents.find(a => a.id===agent)?.name || agent;
+  useEffect(()=>{ if(open)void refresh(); },[open]);
+  useEffect(()=>{
+    if(!open)return;
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"){show(false);trigger.current?.focus()}};
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[open]);
+  return <div class="cast" onFocusOut={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) show(false)}}>
+    <button class="agent-trigger" ref={trigger} aria-expanded={open} aria-controls="agent-drawer" onClick={()=>show(!open)}>
+      <TabFace id={agent} name={name}/><strong>{name}</strong><span aria-hidden="true">⌄</span>
+    </button>
+    {open && <>
+      <div class="cast-cover" onClick={()=>show(false)}/>
+      <section id="agent-drawer" aria-label="选择智能体">
+        <header>切换智能体 <small>{agents.length}</small></header>
+        {agents.map(a=><button key={a.id} aria-pressed={a.id===agent} onClick={()=>{show(false);choose(a.id);trigger.current?.focus()}}>
+          <TabFace id={a.id} name={a.name} portrait/>
+          <span><strong>{a.name}</strong><small>{a.external?"外部 · ":""}{runs?.some(r=>r.agent===a.id)?"执行中":runs?"空闲":"状态未知"}</small></span>
+          {a.id===agent&&<b aria-label="当前智能体">✓</b>}
+        </button>)}
+      </section>
+    </>}
+  </div>
+}
+
 export function Sessions({ arg }: { arg: string }) {
   const [agents] = useLoad(()=>api<any[]>("/agents"));
-  const agent = arg.split("|")[0] || agents?.[0]?.id || "";
+  const available = (agents ?? []).filter(a=>!a.external?.terminal);
+  const requestedId = arg.split("|")[0];
+  const agent = (!agents || available.some(a=>a.id===requestedId)) && requestedId || available[0]?.id || "";
+  useEffect(()=>{if(agent&&agents)window.dispatchEvent(new CustomEvent("kg-agent",{detail:agent}))},[agent,!!agents]);
   const requested = arg.split("|").slice(1).join("|");
   const explicit = requested.startsWith(agent+":") ? requested : "";
   const [hide,setHide] = useState(hidden);
@@ -65,9 +98,7 @@ export function Sessions({ arg }: { arg: string }) {
     <div class={"studio"+(drawer?" history-open":"")} style={skin?palette(skin):{}}>
       <div class="stage">
         <div class="switcher">
-          <div class="cast">{agents?.map(a=><button key={a.id} aria-pressed={agent===a.id}
-            onClick={()=>select(a.id,recent.get(a.id) || fresh(a.id))}>
-            <TabFace id={a.id} name={a.name}/>{a.name}</button>)}</div>
+          <AgentPicker agents={available} agent={agent} choose={id=>select(id,recent.get(id) || fresh(id))}/>
           <button title="会话历史与定时任务消息" aria-expanded={drawer} onClick={()=>open(!drawer)}>历史</button>
           <button title="新对话" onClick={newChat}>＋</button>
           <button class="toggle-art" onClick={()=>{setHide(!hide);try{localStorage.setItem("kg-hide-art",hide?"0":"1");}catch{}}}>{hide?"显示":"隐藏"}立绘</button>

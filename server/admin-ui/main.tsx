@@ -1,4 +1,5 @@
 // Kagura 管理界面：本机浏览器打开 http://127.0.0.1:5000/admin。所有数据走 /api/admin/*。
+import { palette, useSkin } from "./skins.tsx";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
@@ -48,7 +49,7 @@ const GROUPS: [string, Page[]][] = [
     ["settings", "设置", "gear", Settings],
   ]],
 ];
-const glyphs:Record<string,string> = {sessions:"chat",agents:"agents",memory:"memory",jobs:"tasks",devices:"devices",plugins:"extensions",settings:"settings"};
+const glyphs:Record<string,string> = {sessions:"chat",agents:"agents",memory:"memory",jobs:"tasks",tasks:"tasks",devices:"devices",plugins:"extensions",settings:"settings"};
 const PAGES = GROUPS.flatMap(([, p]) => p);
 
 /** #/agents/mio → ["agents", "mio"] */
@@ -64,13 +65,17 @@ function useRoute(): [string, string] {
 }
 
 type Theme = "dark" | "light" | "auto";
-const loadTheme = (): Theme => { try { return (localStorage.getItem("kagura-theme") as Theme) || "dark"; } catch { return "dark"; } };
+const loadTheme = (): Theme => { try { return (localStorage.getItem("kagura-theme") as Theme) || "light"; } catch { return "light"; } };
 
 function ThemeSwitch() {
   const [t, setT] = useState<Theme>(loadTheme());
   useEffect(() => {
-    document.documentElement.dataset.theme = t;
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const apply = () => { document.documentElement.dataset.theme = t === "auto" ? (media?.matches ? "dark" : "light") : t; };
+    apply();
+    media?.addEventListener?.("change", apply);
     try { localStorage.setItem("kagura-theme", t); } catch { /* 无痕窗口 */ }
+    return () => media?.removeEventListener?.("change", apply);
   }, [t]);
   const opts: [Theme, IconName, string][] = [["dark", "moon", "深色"], ["light", "sun", "浅色"], ["auto", "monitor", "跟随系统"]];
   return <div class="theme">{opts.map(([v, i, l]) => <button class={t === v ? "on" : ""} title={l} onClick={() => setT(v)}><Icon name={i} /></button>)}</div>;
@@ -78,6 +83,18 @@ function ThemeSwitch() {
 
 function App() {
   const [page, arg] = useRoute();
+  const [lastAgent, remember] = useState(() => { try { return sessionStorage.getItem("kg-agent") || ""; } catch { return ""; } });
+  const selected = page === "sessions" ? arg.split("|")[0] || lastAgent : lastAgent;
+  const skin = useSkin(selected, true);
+  useEffect(() => {
+    const select = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      remember(id);
+      try { sessionStorage.setItem("kg-agent", id); } catch {}
+    };
+    window.addEventListener("kg-agent", select);
+    return () => window.removeEventListener("kg-agent", select);
+  }, []);
   const [menu, setMenu] = useState(false);
   const [ver, setVer] = useState("");
   const cur = PAGES.find((p) => p[0] === page) ?? PAGES[0];
@@ -85,20 +102,14 @@ function App() {
   useEffect(() => { document.title = `${cur[1]} · Kagura`; setMenu(false); }, [page]);
   useEffect(() => { api("/overview").then((d) => setVer(d.version ?? "")).catch(() => {}); }, []);
   return (
-    <div class={page==="sessions" ? "app desktop" : "app"}>
+    <div class={"app desktop"+(page==="sessions"?" chatting":"")} style={skin ? palette(skin) : {}}>
       <aside class={`side ${menu ? "open" : ""}`}>
-        <div class="brand"><div class="logo">{page==="sessions"?"✦":"K"}</div><div><b>Kagura</b><small>{ver ? `v${ver}` : "admin"}</small></div></div>
+        <div class="brand"><div class="logo">✦</div><div><b>Kagura</b><small>{ver ? `v${ver}` : "admin"}</small></div></div>
         <nav>
-          {page==="sessions" ? <>
-            {Object.keys(glyphs).map(id=><a class={id===page?"on":""} href={"#/"+id}>
-              <i class={"kg-icon kg-icon-"+glyphs[id]}/>{PAGES.find(p=>p[0]===id)?.[1]}</a>)}
-            <details><summary>更多功能</summary>{PAGES.filter(([id])=>!glyphs[id]).map(([id,label,icon])=>
-              <a href={"#/"+id}><Icon name={icon}/>{label}</a>)}</details>
-          </> : GROUPS.map(([g, pages]) => (
-            <div class="nav-group"><span>{g}</span>
-              {pages.map(([id, label, icon]) => <a class={id === cur[0] ? "on" : ""} href={`#/${id}`}>{glyphs[id] ? <i class={"kg-icon kg-icon-"+glyphs[id]}/> : <Icon name={icon} />}{label}</a>)}
-            </div>
-          ))}
+          {Object.keys(glyphs).map(id=><a key={id} class={id===page?"on":""} href={id==="sessions" && lastAgent ? "#/sessions/"+encodeURIComponent(lastAgent) : "#/"+id}>
+            <i class={"kg-icon kg-icon-"+glyphs[id]}/>{PAGES.find(p=>p[0]===id)?.[1]}</a>)}
+          <details open={!glyphs[page]}><summary>更多功能</summary>{PAGES.filter(([id])=>!glyphs[id]).map(([id,label,icon])=>
+            <a key={id} class={id===page?"on":""} href={"#/"+id}><Icon name={icon}/>{label}</a>)}</details>
         </nav>
         <div class="side-foot"><span><i class="dot" />运行中</span><ThemeSwitch /></div>
       </aside>
