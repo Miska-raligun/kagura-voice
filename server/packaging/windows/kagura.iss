@@ -23,7 +23,7 @@ DisableProgramGroupPage=yes
 OutputDir={#Root}\dist
 OutputBaseFilename=Kagura-Setup-{#AppVersion}
 SetupIconFile={#Root}\dist\icon.ico
-UninstallDisplayIcon={app}\kagura.exe
+UninstallDisplayIcon={app}\branding\icon.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -51,7 +51,7 @@ Source: "{#Root}\dist\kagura.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\dist\kagura-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 桌面窗口：管理界面的壳（packaging/windows/app/build.ps1 编译）。拆成小文件放在一起，不自解压
 Source: "{#Root}\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Root}\dist\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\dist\icon.ico"; DestDir: "{app}\branding"; Flags: ignoreversion
 Source: "{#Root}\dist\tray.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\packaging\windows\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
@@ -68,17 +68,17 @@ Type: files; Name: "{localappdata}\Kagura\window.txt"
 
 [INI]
 Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5000/admin"
-Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "IconFile"; String: "{app}\icon.ico"
+Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "IconFile"; String: "{app}\branding\icon.ico"
 Filename: "{app}\管理界面.url"; Section: "InternetShortcut"; Key: "IconIndex"; String: "0"
 
 [Icons]
-Name: "{group}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\icon.ico"
-Name: "{group}\Kagura 服务端（显示窗口，排障用）"; Filename: "{app}\kagura.exe"; IconFilename: "{app}\icon.ico"
-Name: "{group}\用浏览器打开管理界面"; Filename: "{app}\管理界面.url"; IconFilename: "{app}\icon.ico"
+Name: "{group}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\branding\icon.ico"; IconIndex: 0
+Name: "{group}\Kagura 服务端（显示窗口，排障用）"; Filename: "{app}\kagura.exe"; IconFilename: "{app}\branding\icon.ico"; IconIndex: 0
+Name: "{group}\用浏览器打开管理界面"; Filename: "{app}\管理界面.url"; IconFilename: "{app}\branding\icon.ico"; IconIndex: 0
 Name: "{group}\使用说明"; Filename: "{app}\使用说明.txt"
 Name: "{group}\卸载 Kagura"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\icon.ico"
-Name: "{userstartup}\Kagura"; Filename: "{app}\kagura-tray.exe"; Parameters: "--tray --no-browser"; IconFilename: "{app}\icon.ico"; Tasks: autostart
+Name: "{autodesktop}\Kagura"; Filename: "{app}\KaguraApp.exe"; IconFilename: "{app}\branding\icon.ico"; IconIndex: 0
+Name: "{userstartup}\Kagura"; Filename: "{app}\kagura-tray.exe"; Parameters: "--tray --no-browser"; IconFilename: "{app}\branding\icon.ico"; IconIndex: 0; Tasks: autostart
 
 [Run]
 ; 防火墙：按程序放行（TCP 5000/1883/5002、UDP 5001 都是它开的）；所有网络类型——
