@@ -126,7 +126,7 @@ function Activity({ agent }: {agent:string}) {
     {runs.map((r:any)=><a onClick={()=>go("sessions",agent+"|"+r.session)}>
       {r.stage} · {r.tool || r.purpose} · {r.secs} 秒<progress aria-label="执行中"/></a>)}
     {devices.map((x:any)=><a onClick={()=>go("devices")}>{x.name || x.id} · 在线</a>)}
-    {data?.setup_needed && <a onClick={()=>go("settings","wizard")}>尚未配置模型 · 打开设置向导 →</a>}
+    {data?.setup_needed && <a onClick={()=>go("settings","wizard")}>接入模型开始文字聊天 · 无需语音设备 →</a>}
   </div>;
 }
 

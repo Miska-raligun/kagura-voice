@@ -6,7 +6,7 @@ import { MqttHub } from "./mqtt.ts";
 import { StreamHub } from "./stream.ts";
 import { startDiscovery } from "./discovery.ts";
 import { Ctx } from "./ctx.ts";
-import { SpeechHub } from "./voice/hub.ts";
+import { SpeechHub, speechReady } from "./voice/hub.ts";
 import { OpenClawBrain } from "./brain/openclaw.ts";
 import { FakeProviders } from "./fake.ts";
 import { PiBrain } from "./brain/pi.ts";
@@ -139,7 +139,7 @@ async function main() {
   if (speech) {
     const name = (id: string) => cfg.speech.providers.find((p) => p.id === id)?.name || id;
     console.log(`语音: 识别 ${name(cfg.speech.asr)} · 合成 ${name(cfg.speech.tts)}`);
-    try { if (await speech.warmup()) console.log("百度 token OK"); }
+    try { if (speechReady(cfg, "asr") && await speech.warmup()) console.log("百度 token OK"); }
     catch (e: any) { console.log(`⚠️  百度 token 获取失败（语音识别暂不可用）: ${e.message}`); }
   }
 

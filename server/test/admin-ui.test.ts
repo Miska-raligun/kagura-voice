@@ -163,3 +163,27 @@ it("角色切换：不同会话保留各自的输入草稿", async () => {
   render(h(Sessions,props("main")),root);
   await until(()=>box()?.value).toBe("只给 A 的话");
 });
+
+it("首次配置：模型测试失败保留草稿，成功才保存，未配置语音也能开始聊天", async () => {
+  const { Settings } = await load("../admin-ui/pages/settings.tsx");
+  let saved = false, ok = false;
+  const calls = serve({
+    "GET /config": () => ({ config: { models: { providers: [] } } }),
+    "GET /setup": () => ({ left: saved ? 0 : 1, steps: { model: { done: saved, ref: "main/chat" }, name: {}, device: { devices: [] }, phone: {}, im: { channels: [] }, voice: { optional: true }, images: {} } }),
+    "POST /models/test": () => ok ? { ok, reply: "好" } : { ok, error: "无效 Key" },
+    "PUT /config": () => { saved = true; return { restart_needed: [] }; },
+  });
+  const root = mount(Settings, { arg: "wizard" });
+  await until(() => root.textContent).toContain("先接入一个聊天模型");
+  const inputs = all(root, "input");
+  type(inputs[0], "http://localhost:1234/v1"); await sleep(20);
+  type(inputs[2], "chat"); await sleep(20);
+  all(root, "button", "测试通过后保存")[0].click();
+  await until(() => root.textContent).toContain("无效 Key");
+  expect(saved).toBe(false);
+  expect(calls.find(c => c.path === "/models/test")?.body.models.providers[0].models[0].id).toBe("chat");
+  ok = true;
+  all(root, "button", "测试通过后保存")[0].click();
+  await until(() => root.textContent).toContain("开始聊天");
+  expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
+});

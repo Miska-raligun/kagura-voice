@@ -52,7 +52,7 @@ export function Overview() {
       )}
       {d.setup_needed ? (
         <Card title="未配置模型" class="warn">
-          <p class="muted">内置 agent 需要一个 OpenAI 兼容的模型服务商。</p>
+          <p class="muted">先连接一个聊天模型即可使用文字对话。语音和设备可稍后设置。</p>
           <button class="btn primary" onClick={() => go("settings", "wizard")}>开始设置</button>
         </Card>
       ) : d.setup_left > 0 && (

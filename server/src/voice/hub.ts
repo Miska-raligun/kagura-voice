@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import { stripMarkdown, pyHead, pyLen } from "../util/text.ts";
 import { wavHeader, SAMPLE_RATE, normalizeLoudness } from "../util/wav.ts";
 import { BaiduVoice, pruneDir, TTS_CACHE_MAX_FILES, type BaiduEndpoints, BAIDU_ENDPOINTS } from "./baidu.ts";
+import type { Config } from "../config.ts";
 import type { Voice, VoiceRef, SynthOpts } from "./types.ts";
 
 export type SpeechKind = "baidu" | "openai" | "minimax";
@@ -51,6 +52,18 @@ export function parseSpeechConfig(raw: any): SpeechConfig {
   if (!list.some((p) => p.kind === "baidu")) list.unshift({ id: "baidu", kind: "baidu", name: "百度" });
   const has = (id: unknown) => typeof id === "string" && list.some((p) => p.id === id);
   return { asr: has(raw?.asr) ? raw.asr : list[0].id, tts: has(raw?.tts) ? raw.tts : list[0].id, providers: list };
+}
+
+/** 仅判断配置是否足够发起请求，连通性由试听验证。兼容本地免 Key 的 OpenAI 接口。 */
+export function speechReady(cfg: Pick<Config, "speech" | "baidu">, what: "asr" | "tts", override?: string): boolean {
+  const ready = (id: string) => {
+    const p = cfg.speech.providers.find(p => p.id === id);
+    if (!p) return false;
+    const b = cfg.baidu;
+    if (p.kind === "baidu") return !!(what === "asr" ? b.asrKey.trim() && b.asrSecret.trim() : b.ttsKey.trim() && b.ttsSecret.trim());
+    return !!(p.api_key?.trim() || (p.kind === "openai" && p.base_url?.trim()));
+  };
+  return (!!override && ready(override)) || ready(cfg.speech[what]);
 }
 
 const trimSlash = (s: string) => s.replace(/\/+$/, "");

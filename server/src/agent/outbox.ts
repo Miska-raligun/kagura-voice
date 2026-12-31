@@ -35,6 +35,7 @@ export interface OutboxDeps {
   policy(): PushPolicy;
   rolePush(): RolePush;
   presence(): "home" | "away" | null;
+  canSpeak?(agentId: string | null, dev: string): boolean;
   onlineDevices(): string[];
   knownDevices(): string[];
   /** 随身设备（配对过的手机 / 平板）：不受「不在家不播」限制，同样合适时排在家里的设备后面 */
@@ -82,16 +83,23 @@ export class Outbox {
 
   /** 选设备：点名的（能去、或是还没见过的新设备）→ 当前绑定这个角色的 → 任意能去的；同样合适时家里的设备优先 */
   target(s: Pick<Say, "agentId" | "device" | "relay" | "mirror">): string | undefined {
-    const ok = this.eligible(s);
+    const ready = (id: string) => this.d.canSpeak?.(s.agentId, id) ?? true;
+    const ok = this.eligible(s).filter(ready);
     if (s.device) {
       if (ok.includes(s.device)) return s.device;
       // 还没发过心跳的新设备照样推（但没开页面的手机、不在家时的家里设备不算）
       const fresh = !this.d.knownDevices().includes(s.device) && !this.portable(s.device);
-      if (fresh && (s.relay ? this.d.policy() !== "never" : this.allowed())) return s.device;
+      if (fresh && ready(s.device) && (s.relay ? this.d.policy() !== "never" : this.allowed())) return s.device;
     }
     const homeFirst = (list: string[]) => list.find((d) => !this.portable(d)) ?? list[0];
     const bound = s.agentId ? ok.filter((d) => this.d.roleAgent(d) === s.agentId) : [];
     return homeFirst(bound) ?? homeFirst(ok);
+  }
+
+  /** 在让模型写朗读版之前用同一套路由预检。角色不符时顺带朗读不会留言。 */
+  canMirror(agentId: string) {
+    const dev = this.target({ agentId, mirror: true });
+    return !!dev && (this.d.rolePush() !== "hold" || !this.d.hasRole(agentId) || this.d.roleAgent(dev) === agentId);
   }
 
   /** 兼容旧调用：按默认（非 relay、非 mirror）选设备 */
@@ -146,6 +154,7 @@ export class Outbox {
     const go = async () => {
       if (!this.allowed()) return;
       const agent = this.d.roleAgent(dev);
+      if (this.d.canSpeak?.(agent, dev) === false) return;
       this.held = this.held.filter((h) => Date.now() / 1000 - h.at < HOLD_SECS);
       const due = this.held.filter((h) => h.dev === dev && h.agentId === agent);
       if (!due.length) { this.save(); return; }

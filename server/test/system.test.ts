@@ -111,3 +111,36 @@ describe("MCP 的回调发生在某一轮里（工具触发了重连）", () => 
     await vi.waitFor(() => expect(lastText("main:mcp:printer")).toContain("打印好了"));
   });
 });
+
+describe("文字优先，朗读要同时有设备和语音服务", () => {
+  it("没有设备或 TTS 时不写朗读版、不请求口语摘要、不提供传话工具；配置后即时可用", async () => {
+    const spoken = vi.spyOn(sys.runtime, "spoken").mockResolvedValue("摘要");
+    expect(sys.voiceFirst!("main", "webchat")).toBeUndefined();
+    await sys.mirror!("main", "长回复".repeat(100), "webchat");
+    ctx.cfg.fakeProviders = false;
+    online();
+    expect(sys.voiceFirst!("main", "webchat")).toBeUndefined();
+    await sys.mirror!("main", "长回复".repeat(100), "im");
+    expect(spoken).not.toHaveBeenCalled();
+    expect(pushed).toHaveLength(0);
+    fake.llmQueue.push({ tool_calls: [{ name: "announce", args: { text: "消息" } }], then: "收到" });
+    await run();
+    const tool = sys.runtime.store("main").history("main:main").find(x => x.msg.role === "toolResult");
+    expect(tool?.msg).toMatchObject({ isError: true });
+    ctx.cfg.speech.providers.push({ kind: "openai", id: "local", base_url: "http://localhost:9900" });
+    sys.registry.update("main", { tts_provider: "local" });
+    expect(sys.voiceFirst!("main", "webchat")).toBeTypeOf("function");
+    expect(sys.voiceFirst!("mio", "webchat")).toBeUndefined();
+    ctx.cfg.voicePush = "never";
+    expect(sys.voiceFirst!("main", "webchat")).toBeUndefined();
+  });
+  it("无合成配置的主动消息保留手机通知", async () => {
+    online();
+    ctx.cfg.fakeProviders = false;
+    const send = vi.fn(async () => 1);
+    ctx.webpush = { clients: () => ["phone"], send } as any;
+    expect(await sys.outbox!.say({ text: "提醒", agentId: "main", source: "job" })).toMatchObject({ played: false, notified: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(pushed).toHaveLength(0);
+  });
+});

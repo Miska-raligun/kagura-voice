@@ -27,7 +27,7 @@ import { nextWindowStart } from "../agent/tasks.ts";
 import { inActiveHours } from "../agent/cron.ts";
 import { Roles } from "../roles.ts";
 import { parseToolsConfig, parseVoicePush } from "../config.ts";
-import { SpeechHub, parseSpeechConfig, minimaxClone, minimaxActivate, minimaxListCloned } from "../voice/hub.ts";
+import { SpeechHub, speechReady, parseSpeechConfig, minimaxClone, minimaxActivate, minimaxListCloned } from "../voice/hub.ts";
 import { ClonedVoices } from "../voice/minimax-voices.ts";
 import { GLOBAL_OWNER } from "../agent/skills.ts";
 import { registerAdminChat } from "./admin-chat.ts";
@@ -113,13 +113,10 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
    * 必需的只有模型（网页聊天随时能用）；语音在接了硬件设备或手机之后才算必需。硬件设备、手机、飞书 / QQ、图片、名字都是可选的——
    * 不假定主人有哪种设备（以前把 CoreS3 当成必选，没有它的人永远「还差一步」）
    */
+  const hasDefaultModel = () => models.list().some(m => m.ref === models.defaultRef());
   const setupStatus = () => {
-    const sp = ctx.cfg.speech, b = ctx.cfg.baidu;
-    const ready = (id: string, what: "asr" | "tts") => {
-      const p = sp.providers.find((x) => x.id === id);
-      if (!p) return false;
-      return p.kind === "baidu" ? !!(what === "asr" ? b.asrKey && b.asrSecret : b.ttsKey && b.ttsSecret) : !!(p.base_url || p.api_key);
-    };
+    const sp = ctx.cfg.speech;
+    const asr = speechReady(ctx.cfg, "asr"), tts = speechReady(ctx.cfg, "tts");
     const t = Date.now() / 1000;
     const phones = new Set((ctx.clients?.list() ?? []).map((c) => c.id));
     const devs = [...ctx.hb.devices.entries()].filter(([id]) => !phones.has(id)).map(([id, rec]) => ({ id, online: t - rec.ts < 180 }));
@@ -134,8 +131,8 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const steps = {
       // 名字：首次启动的默认 agent 叫「小助手」，起个名字就算做完（不想改也不影响用）
       name: { done: !!first && first.name !== DEFAULT_AGENT_NAME, optional: true, agent: first?.id ?? "", name: first?.name ?? "" },
-      model: { done: !!models.defaultRef(), ref: models.defaultRef() },
-      voice: { done: ready(sp.asr, "asr") && ready(sp.tts, "tts"), optional: !voiceNeeded, asr: ready(sp.asr, "asr"), tts: ready(sp.tts, "tts"), asr_provider: sp.asr, tts_provider: sp.tts },
+      model: { done: hasDefaultModel(), ref: models.defaultRef() },
+      voice: { done: asr && tts, optional: true, asr, tts, asr_provider: sp.asr, tts_provider: sp.tts },
       device: { done: devs.length > 0, optional: true, devices: devs },
       phone: { done: phones.size > 0, optional: true },
       im: { done: ims.length > 0, optional: true, channels: ims.map((c) => ({ kind: c.kind, name: c.name, state: c.state })) },
@@ -157,7 +154,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
       failing_jobs: sched().list().filter((j) => j.last_status === "error"),
       heartbeats: sched().list().filter((j) => j.kind === "heartbeat").map((j) => ({ agent: j.agent, enabled: j.enabled, last_status: j.last_status, last_run: j.last_run })),
       models: models.list(),
-      setup_needed: !models.defaultRef(), setup_left: setupStatus().left,
+      setup_needed: !hasDefaultModel(), setup_left: setupStatus().left,
       version: VERSION, update: ctx.updates?.info ?? null,
       channels: sys.channels.status(),
       runs: runtime.activeRuns(),

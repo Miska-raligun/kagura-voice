@@ -24,14 +24,25 @@ const URL_HINTS: [string, string, string][] = [
 
 const TABS: [string, string][] = [["wizard", "快速开始"], ["models", "模型"], ["tools", "工具"], ["voice", "语音"], ["update", "更新"], ["backup", "备份"], ["misc", "系统"]];
 
+async function restartServer() {
+  if (!await ask("重启服务端？进行中的对话会中断。")) return;
+  await api("/restart", { body: {} });
+  toast("正在重启…");
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try { const r = await fetch("/health"); if (r.ok && i > 2) { toast("已重启"); location.reload(); return; } } catch { /* 还没起来 */ }
+  }
+  toast("未能重新连接，请稍后刷新", "err");
+}
+
 export function Settings({ arg }: { arg: string }) {
   const [d, reload, err] = useLoad(() => api("/config"));
   const [tab, setTab] = useState(TABS.some(([t]) => t === arg) ? arg : "models");
   useEffect(() => { if (TABS.some(([t]) => t === arg)) setTab(arg); }, [arg]);   // #/settings/update 等直接打开对应标签
+  const [setup, reloadSetup] = useLoad(() => api<any>("/setup"));
+  useEffect(() => { if (!arg && setup?.steps.model.done === false) setTab("wizard"); }, [arg, setup?.steps.model.done]);
   if (!d) return <Err msg={err} />;
   const cfg = d.config;
-  // 必需的几步（模型、语音、设备）都做完就不再显示「快速开始」（直接打开 #/settings/wizard 仍可用）
-  const [setup, reloadSetup] = useLoad(() => api<any>("/setup"));
   const configured = (cfg.models?.providers ?? []).length > 0 && setup?.left === 0;
   const tabs = TABS.filter(([t]) => t !== "wizard" || !configured || tab === "wizard");
   const save = async (patch: any) => {
@@ -42,11 +53,11 @@ export function Settings({ arg }: { arg: string }) {
   return (
     <>
       {d.fake && <div class="notebox">测试模式：模型设置不生效。</div>}
-      {cfg.brain === "openclaw" || (!cfg.brain && !(cfg.models?.providers ?? []).length) ? <div class="notebox">当前大脑为 OpenClaw。切换到内置 agent 并重启后，以下设置才生效。</div> : null}
+      {tab !== "wizard" && d.brain === "openclaw" ? <div class="notebox">当前大脑为 OpenClaw。切换到内置 agent 并重启后，以下设置才生效。</div> : null}
       <Tabs value={tab} onChange={(t) => go("settings", t)} tabs={tabs} />
       {tab === "wizard" && <>
-        {setup && <Checklist s={setup} reload={reloadSetup} />}
-        {(!setup || !setup.steps.model.done) && <Wizard cfg={cfg} save={async (p) => { await save(p); reloadSetup(); }} done={() => reloadSetup()} />}
+        {setup && !setup.steps.model.done && <Wizard cfg={cfg} save={async (p) => { await save(p); reloadSetup(); }} />}
+        {setup?.steps.model.done && <Checklist s={setup} reload={reloadSetup} switching={cfg.brain === "pi" && setup.brain === "openclaw"} />}
       </>}
       {tab === "models" && <Models cfg={cfg} save={save} />}
       {tab === "tools" && <Tools cfg={cfg} save={save} />}
@@ -62,7 +73,7 @@ export function Settings({ arg }: { arg: string }) {
  * 上手清单：每一步做没做完、去哪做、能不能当场试。
  * 不假定主人有哪种设备：网页聊天随时能用，硬件设备 / 手机 / 飞书·QQ 都是可选的，有一种就能跟她说话
  */
-function Checklist({ s, reload }: { s: any; reload: () => void }) {
+function Checklist({ s, reload, switching }: { s: any; switching: boolean; reload: () => void }) {
   useInterval(reload, 5_000);                         // 设备第一次连上来、手机扫完码，这里自己打勾
   const [busy, setBusy] = useState(false);
   const st = s.steps;
@@ -90,19 +101,20 @@ function Checklist({ s, reload }: { s: any; reload: () => void }) {
   const devs: any[] = st.device.devices;
   const ims: any[] = st.im.channels;
   return (
-    <Card title={s.left ? `快速开始（还差 ${s.left} 步）` : "快速开始"}>
+    <Card title="文字聊天已就绪">
+      <div class="okbox">默认模型 · {st.model.ref}　<Btn kind="primary" onClick={() => go("sessions")}>开始聊天</Btn></div>
+      {switching && <p class="muted">管理页可以直接聊天。设备仍在使用 OpenClaw，切换到内置大脑需重启服务端。 <Btn small onClick={restartServer}>重启服务端</Btn></p>}
+      <p class="muted">以下配置都可稍后完成。只打字时，无需语音服务或硬件。</p>
       <div class="steps">
         {st.name.agent && row(st.name, "给她起个名字", <div class="row"><Input value={name} onInput={setName} placeholder="比如：小澪" /></div>,
           <Btn small kind={st.name.done ? undefined : "primary"} onClick={saveName} disabled={!name.trim() || name.trim() === st.name.name}>保存</Btn>)}
-        {row(st.model, "模型", st.model.done ? st.model.ref : "她用哪个模型思考：在下面填服务商地址、模型名和 Key", st.model.done ? <Btn small onClick={() => go("settings", "models")}>改</Btn> : null)}
         {row(st.voice, "语音", st.voice.done ? `识别：${st.voice.asr_provider}　合成：${st.voice.tts_provider}`
-          : st.voice.optional ? "只打字聊天用不着；接了硬件设备或手机、要说话时再填"
+          : st.voice.optional ? "语音合成用于朗读，语音识别用于听你说话。可在「语音」中分别设置。"
           : `${st.voice.asr ? "" : "语音识别"}${!st.voice.asr && !st.voice.tts ? "和" : ""}${st.voice.tts ? "" : "语音合成"}还没填 Key`,
           <>{st.voice.tts && <Btn small onClick={tryVoice} disabled={busy}>试听</Btn>}<Btn small kind={st.voice.done || st.voice.optional ? undefined : "primary"} onClick={() => go("settings", "voice")}>{st.voice.done ? "改" : "去填"}</Btn></>)}
       </div>
-      <p class="muted" style={{ margin: "14px 0 4px" }}>怎么和她说话（网页聊天随时能用，下面这些有一样就行）：</p>
+      <p class="muted" style={{ margin: "14px 0 4px" }}>更多聊天方式</p>
       <div class="steps">
-        {row({ done: true }, "网页聊天", "在「会话」里直接打字", <Btn small onClick={() => go("sessions")}>去聊</Btn>)}
         {row(st.phone, "手机 / 平板", st.phone.done ? "已配对" : "扫码把手机变成一台设备：打字、说话、收通知", <Btn small onClick={() => go("devices")}>添加手机</Btn>)}
         {row(st.im, "飞书 / QQ", st.im.done ? ims.map((c) => `${c.name || c.kind}（${c.state === "online" ? "在线" : c.state}）`).join("、") : "在常用的聊天软件里找她", <Btn small onClick={() => go("channels")}>接入</Btn>)}
         {row(st.device, "硬件设备", devs.length ? devs.map((d) => `${d.id}${d.online ? "（在线）" : "（离线）"}`).join("、")
@@ -113,19 +125,32 @@ function Checklist({ s, reload }: { s: any; reload: () => void }) {
   );
 }
 
-function Wizard({ cfg, save, done }: { cfg: any; save: (p: any) => Promise<void>; done: () => void }) {
+function Wizard({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
+  const existing = cfg.models?.providers ?? [];
   const [f, set] = useState({ id: "main", api: "openai-completions", base_url: "", api_key: "", model: "", image: false });
-  const [test, setTest] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const finish = async () => {
-    const providers = [...(cfg.models?.providers ?? []).filter((p: any) => p.id !== f.id),
-      { id: f.id, api: f.api, base_url: f.base_url, api_key: f.api_key, models: [{ id: f.model, input: f.image ? ["text", "image"] : ["text"] }] }];
-    await save({ brain: "pi", models: { ...(cfg.models ?? {}), providers, default: `${f.id}/${f.model}` } });
-    setTest(await api("/models/test", { body: { ref: `${f.id}/${f.model}` } }));
+    const id = f.id.trim(), model = f.model.trim(), base_url = f.base_url.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(base_url)) return setError("请填写以 http:// 或 https:// 开头的接口地址。");
+    if (id.includes("/") || existing.some((p: any) => p.id.trim() === id)) return setError("请用不含 / 的新服务商 ID。要修改已有配置，请打开「模型」。");
+    const provider = { id, api: f.api, base_url, api_key: f.api_key.trim(), models: [{ id: model, input: f.image ? ["text", "image"] : ["text"] }] };
+    const ref = `${id}/${model}`;
+    setBusy(true);
+    setError("");
+    try {
+      const test = await api("/models/test", { body: { ref, models: { providers: [provider] } } });
+      if (!test.ok || !test.reply?.trim()) return setError(test.error || "模型没有返回正文，请检查模型名和接口类型。");
+      await save({ brain: "pi", models: { ...cfg.models, providers: [...existing, provider], default: ref } });
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
   };
   return (
-    <Card title="接入模型">
-      <p class="muted">选择服务商以填入接口地址，再填写模型名和 API Key。</p>
-      <div class="chips">{URL_HINTS.map(([n, u, a]) => <a class="chip" onClick={() => set({ ...f, base_url: u, api: a })}>{n}</a>)}</div>
+    <Card title="先接入一个聊天模型">
+      <p class="muted">只需这一步就能打字聊天。语音、手机和硬件都可以稍后配置。</p>
+      {existing.length > 0 && <p>已有服务商，可直接到 <a onClick={() => go("settings", "models")}>模型设置</a> 选择默认模型。</p>}
+      <p class="muted">选择服务商自动填入地址，再输入模型 ID 和 API Key。本地免密接口可留空 Key。</p>
+      <div class="chips">{URL_HINTS.map(([n, u, a]) => <a class="chip" onClick={() => set({ ...f, base_url: u, api: a, api_key: f.base_url === u ? f.api_key : "" })}>{n}</a>)}</div>
       <div class="form">
         <Field label="接口类型"><Select value={f.api} onChange={(v) => set({ ...f, api: v })} options={APIS} /></Field>
         <Field label="接口地址"><Input value={f.base_url} onInput={(v) => set({ ...f, base_url: v })} placeholder="https://…/v1" /></Field>
@@ -134,10 +159,8 @@ function Wizard({ cfg, save, done }: { cfg: any; save: (p: any) => Promise<void>
         <Field label="服务商 id" hint="引用格式：服务商 id/模型名"><Input value={f.id} onInput={(v) => set({ ...f, id: v })} /></Field>
         <Field label="多模态"><Toggle checked={f.image} onChange={(v) => set({ ...f, image: v })} label="支持图片输入" /></Field>
       </div>
-      <Btn kind="primary" onClick={finish} disabled={!f.base_url || !f.model}>保存并测试</Btn>
-      {test && (test.ok
-        ? <div class="okbox">✓ 连接成功（{test.ms}ms）：{test.reply}<br />重启服务端后启用内置 agent。<Btn onClick={done}>完成</Btn></div>
-        : <div class="errbox">连接失败：{test.error}</div>)}
+      <Btn kind="primary" onClick={finish} disabled={busy || !f.id.trim() || !f.base_url.trim() || !f.model.trim()}>{busy ? "正在测试连接…" : "测试通过后保存"}</Btn>
+      {error && <div class="errbox">未保存。请检查地址、接口类型、模型 ID 和 Key。<br />{error}</div>}
     </Card>
   );
 }
@@ -535,16 +558,7 @@ function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any
       </Card>
       <Card title="重启与退出">
         <p class="muted">IM 中主人也可发送 <code>/restart</code>。</p>
-        <Btn kind="danger" onClick={async () => {
-          if (!await ask("重启服务端？进行中的对话会中断。")) return;
-          await api("/restart", { body: {} });
-          toast("正在重启…");
-          for (let i = 0; i < 40; i++) {
-            await new Promise((r) => setTimeout(r, 1000));
-            try { const r = await fetch("/health"); if (r.ok && i > 2) { toast("已重启"); location.reload(); return; } } catch { /* 还没起来 */ }
-          }
-          toast("未能重新连接，请稍后刷新", "err");
-        }}>重启服务端</Btn>
+        <Btn kind="danger" onClick={restartServer}>重启服务端</Btn>
         <Btn kind="danger" onClick={async () => {
           if (!await ask("退出后台服务？对话、定时任务和设备连接都会停止，需要重新启动 Kagura。")) return;
           try {

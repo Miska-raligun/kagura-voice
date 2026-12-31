@@ -10,6 +10,7 @@ import type { AgentInfo } from "../registry.ts";
 import type { PhotoSchedules } from "../../jobs/photoSchedules.ts";
 
 export interface DeviceHost {
+  canAnnounce?(agentId: string): boolean;
   /** 传话：在家里设备上播一句给家里人听（经出口，不看主人在不在家） */
   announce(text: string, agentId: string, device?: string): Promise<{ played: boolean; reason?: string }>;
   captureAndWait(dev: string): Promise<[string | null, string | null]>;
@@ -67,7 +68,7 @@ export function deviceTools(host: DeviceHost) {
         async execute() { return ok(host.presence() || "不知道（设备还没上报过）"); },
       },
       // 只在可信会话里有：陌生人不能让家里的设备开口
-      ...(scope.trusted && scope.channel !== "device" ? [{
+      ...(scope.trusted && scope.channel !== "device" && (scope.purpose === "list" || host.canAnnounce?.(agent.id) !== false) ? [{
         name: "announce", label: "传话",
         description: "只在主人明确要你「跟家里说一声 / 在家里播一下 / 告诉家里人」时调用：在家里的设备上把这句话播给家里的人听。"
           + "平时的回复不要用它——你的回复会不会在设备上念由系统决定。",

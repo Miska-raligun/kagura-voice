@@ -27,6 +27,7 @@ export class BaiduToken {
   constructor(private key: string, private secret: string, private name: string, private url = BAIDU_ENDPOINTS.token) {}
 
   async get(): Promise<string> {
+    if (!this.key.trim() || !this.secret.trim()) throw new Error(`未配置百度 ${this.name}，请在设置 → 语音中填写 Key 和 Secret`);
     if (this.token && Date.now() / 1000 < this.expire) return this.token;
     this.inflight ??= this.fetch().finally(() => (this.inflight = null));
     return this.inflight;

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Config, Dirs, RoleDef } from "./config.ts";
 import { foreignSite, json, viaProxy, type Req, type Res } from "./http/router.ts";
+import { speechReady } from "./voice/hub.ts";
 import type { Voice, VoiceRef } from "./voice/types.ts";
 import type { Brain } from "./brain/types.ts";
 import type { MqttHub } from "./mqtt.ts";
@@ -119,6 +120,11 @@ export class Ctx {
   }
 
   // ── 推送 ──
+  canSpeak(agentId?: string | null, dev?: string) {
+    const provider = agentId ? this.agentVoice?.(agentId)?.provider : dev ? this.roles.get(dev).tts_provider : undefined;
+    return this.cfg.fakeProviders || speechReady(this.cfg, "tts", provider);
+  }
+
 
   /**
    * TTS 合成 → 存盘 → MQTT 通知设备下载播放。
@@ -132,6 +138,7 @@ export class Ctx {
     const cur = this.roles.get(dev);
     const role = agentId ? (cur.agent === agentId ? cur : this.roles.all().find((r) => r.agent === agentId)) : cur;
     const ref = role ? roleVoice(role) : this.agentVoice?.(agentId!) ?? roleVoice(cur);
+    if (!opts?.fixed && !this.cfg.fakeProviders && !speechReady(this.cfg, "tts", ref.provider)) return false;
     const notify = (fname: string) => {
       // 手机页面要把这句话显示出来；CoreS3 不需要，MQTT 包保持原样
       const isPhone = !!this.clients?.list().some((c) => c.id === dev);

@@ -134,3 +134,14 @@ it("异步回复：等着的那次轮询断开了，下一次来取照样拿到�
   const g = await fetch(base); await g.arrayBuffer();
   expect({ status: g.status, photo: g.headers.get("x-need-photo"), role: g.headers.get("x-role") }).toEqual({ status: 200, photo: "1", role: "mio" });
 });
+
+it("配对手机纯文字模式保留完整回复并结束轮询，不排队合成", async () => {
+  const before = said.length;
+  const p = new PendingReply({ dev: "phone", userText: "u", voice, per: 0, textOnly: true, headers: {},
+    run: async emit => { emit({ type: "text", delta: "第一句。第二句。" }); return "第一句。第二句。"; } });
+  handler = res => void p.serve(res, 1000);
+  const r = await fetch(base);
+  expect(r.headers.get("x-reply-done")).toBe("1");
+  expect(p.reply()).toBe("第一句。第二句。");
+  expect(said).toHaveLength(before);
+});

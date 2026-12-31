@@ -48,6 +48,7 @@ export function registerChat(r: Router, ctx: Ctx) {
     run: PendingOpts["run"]): Res => {
     const p = replies.start({
       dev, userText, voice: ctx.voice, per: roleVoice(role), headers, run,
+      textOnly: !!ctx.clients?.list().some(c => c.id === dev) && !ctx.canSpeak(null, dev),
       log: (s) => console.log(`[${dev}] ${s}`),
       done: (r) => {
         ctx.hb.seen(dev);

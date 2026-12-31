@@ -44,6 +44,7 @@ export interface RunRecord {
 }
 
 export interface SchedulerHost {
+  canSpeak?(agentId: string, device?: string): boolean;
   /** 投递回复。返回实际投递到哪（空串 = 没投递） */
   deliver(agentId: string, delivery: string, text: string, meta?: { announced?: boolean; source?: string; /** job:<id>：记进接收方会话时带上 */ ref?: string }): Promise<string>;
   /** 设备或会话正忙（idleOnly 用） */
@@ -341,11 +342,11 @@ export class Scheduler {
   private async runAgent(j: Job): Promise<RunResult> {
     const agent = this.agents.get(j.agent)!;
     // auto 多半也是念出来（出口挑在线的设备 / 手机），按语音写
-    const voice = j.delivery.startsWith("device:") || j.delivery === "auto";
-    const dev = voice ? j.delivery.slice("device:".length) : undefined;
+    const dev = j.delivery.startsWith("device:") ? j.delivery.slice("device:".length) : undefined;
+    const voice = (!!dev || j.delivery === "auto") && (this.host.canSpeak?.(agent.id, dev) ?? true);
     const main = `${agent.id}:main`;
     const base = {
-      agentId: agent.id, channel: "system", deviceId: dev, spokenTo: dev, voiceDelivery: voice,
+      agentId: agent.id, channel: "system", deviceId: dev, spokenTo: voice ? dev : undefined, voiceDelivery: voice,
       purpose: j.kind === "heartbeat" ? "heartbeat" : "cron",
       // 不可信的会话（IM 陌生人）里让 agent 建的任务，跑起来也不可信——不能借定时任务绕过执行命令的限制
       trusted: !j.untrusted,

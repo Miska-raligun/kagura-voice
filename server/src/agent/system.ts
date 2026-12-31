@@ -213,6 +213,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     policy: () => ctx.cfg.voicePush ?? "presence",
     rolePush: () => ctx.cfg.rolePush ?? "hold",
     presence, onlineDevices: online,
+    canSpeak: (id, dev) => ctx.canSpeak(id, dev),
     knownDevices: () => [...ctx.hb.devices.keys(), ...(ctx.clients?.list() ?? []).map((c) => c.id)],
     portable: (dev) => sys.isPhone(dev),
     // 页面关着的手机：开了通知的发一条系统通知（标题是说话的那个 agent）
@@ -239,7 +240,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
    */
   const mirror = async (agentId: string, text: string, source: string, meta?: { announced?: boolean; voice?: string }) => {
     if (registry.get(agentId)?.external) return;          // 外部 agent 的回复是代码和报告，不念
-    if (meta?.announced || !text || !outbox.allowed()) return;
+    if (meta?.announced || !text || !outbox.canMirror(agentId)) return;
     if (meta?.voice) return;          // 她写了朗读版，生成过程中已经念了
     try {
       const t0 = Date.now();
@@ -251,7 +252,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   };
   /** 朗读版一写完就念（生成还在继续）：只在按策略会念的时候让她写 */
   const voiceFirst = (agentId: string, source: string) => {
-    if (!outbox.allowed() || registry.get(agentId)?.external) return undefined;
+    if (!outbox.canMirror(agentId) || registry.get(agentId)?.external) return undefined;
     return (v: string) => {
       const t0 = Date.now();
       void outbox.say({ text: v, agentId, mirror: true, source })
@@ -263,6 +264,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   sys.mirror = mirror;
   sys.voiceFirst = voiceFirst;
   const scheduler = new Scheduler(ctx.dirs.systemDb, runtime, registry, {
+    canSpeak: (id, dev) => !!outbox.pick(id, dev),
     async deliver(agentId, delivery, text, meta) {
       const tag = meta?.source || "定时任务";
       if (delivery.startsWith("device:") || delivery === "auto") {
@@ -300,7 +302,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     const ref = refs.join(" ");
     if (origin.startsWith("device:") || origin === "auto") {
       const dev = origin === "auto" ? undefined : origin.slice("device:".length);
-      const said = await runtime.spoken(agentId, text).catch(() => text);
+      const said = outbox.pick(agentId, dev) ? await runtime.spoken(agentId, text).catch(() => text) : text;
       const r = await outbox.say({ text: said || text, agentId, device: dev, source: "task" });
       if ((r.played || r.held) && (r.device || dev)) void runtime.note(agentId, runtime.sessionKey(agentId, "device", (r.device || dev)!), tag, text, ref);
       return r.played ? `device:${r.device}` : r.held ? `held:${r.device}` : r.notified ? "notified" : r.reason ? `muted:${r.reason}` : "";
@@ -462,6 +464,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   runtime.addTools(cronTools(scheduler));
   runtime.presence = () => ctx.presenceText();
   runtime.addTools(deviceTools({
+    canAnnounce: (agentId) => !!outbox.target({ agentId, relay: true }),
     announce: (text, agentId, device) => outbox.say({ text, agentId, device, relay: true, source: "announce" }),
     captureAndWait: (dev) => ctx.captureAndWait(dev),
     presence: () => ctx.presenceText(),

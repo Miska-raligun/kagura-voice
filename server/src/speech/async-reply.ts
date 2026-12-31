@@ -23,6 +23,7 @@ export interface PendingOpts {
   dev: string;
   userText: string;
   voice: Voice;
+  textOnly?: boolean; // 配对手机未配置合成：沿用轮询取消和 /chat/last，不排音频
   per: number | VoiceRef;
   /** 首段额外带的响应头（X-Role 等） */
   headers: Record<string, string>;
@@ -91,6 +92,7 @@ export class PendingReply {
 
   constructor(private o: PendingOpts) {
     const enqueue = (s: string) => {
+      if (o.textOnly) return;
       if (this.first === null) this.first = s; else if (this.firstClosed) this.textAfterFirst = true;
       if (!this.firstClosed) { this.firstLen += s.length; this.firstText += s; this.firstClosed = endsSentence(s) || this.firstLen >= LONG_SENTENCE; }
       const it: { text: string; wav?: Promise<string | null> } = { text: s };
