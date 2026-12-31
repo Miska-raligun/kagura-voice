@@ -14,6 +14,7 @@ import ubinascii
 import uos
 
 import cfg
+import scd40
 import portrait
 import hw
 import clock
@@ -415,7 +416,8 @@ def draw_state(state, force=False):
     # 思考时她在干什么（"在搜网页"…）。进了 key：换了一句才重画，同一句反复轮询不闪
     note = _note[:19] if (state == "processing" and _FONT_CN and _note) else None
 
-    key = (bg_path, cm_color, wm_color, right_str, color, face, status, chat_key, note)
+    env = scd40.label if state == "idle" and scd40.snapshot() else ""
+    key = (env, bg_path, cm_color, wm_color, right_str, color, face, status, chat_key, note)
     if not force and key == _drawn_key:
         return
     _drawn_key = key
@@ -469,6 +471,10 @@ def draw_state(state, force=False):
         tgt.drawString("ROLE", 158, 6)
     tgt.setTextColor(0x666666, 0x666666)
     tgt.drawString(right_str, max(206, 310 - len(right_str) * 10), 6)
+
+    if env:
+        tgt.setTextColor(0xffffff, 0xffffff)
+        tgt.drawString(env, 6, 29)
 
     # ── 3：kaomoji（只在背景图都没读到时兜底显示）────────────
     if not img_shown:

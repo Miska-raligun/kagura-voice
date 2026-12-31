@@ -1,3 +1,4 @@
+import { registerEnvironment } from "./environment.ts";
 import {Follow} from "../visual/follow.ts";
 // 推送、远程拍照、设备诊断（心跳/崩溃上报/状态）、在家状态、摇一摇与触摸、杂项。
 import fs from "node:fs";
@@ -106,12 +107,15 @@ export function registerDevice(r: Router, ctx: Ctx) {
   });
 
   // ── 心跳 / 诊断 ──
+  const environment = registerEnvironment(r);
   r.post("/heartbeat", (req) => {
     const data = req.json();
     const d = data && typeof data === "object" && !Array.isArray(data) ? data : {};
     const dev = validateDeviceId(d.device_id ?? "cores3");
     const logs = Array.isArray(d.logs) ? d.logs : [];
     delete d.logs;
+    if ((d.device_id ?? "cores3") === dev) environment(dev, d.environment);
+    delete d.environment;
     ctx.hb.beat(dev, d, logs);
     ctx.noteDevice(dev, req.remoteAddr);
     if(d.visual===1){

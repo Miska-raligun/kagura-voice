@@ -8,6 +8,7 @@ import time
 import gc
 
 import cfg
+import scd40
 import hw
 import clock
 import ui
@@ -150,6 +151,11 @@ def loop():
 
     # 网络自检（WiFi 掉线自动重连）+ 心跳上报
     diag.net_watch_tick()
+    if not cfg.St.busy:
+        old_label = scd40.label
+        scd40.tick()
+        if old_label != scd40.label and not cfg.St.sleeping and ui.portrait.owner == "idle":
+            ui.draw_state("idle")
     diag.heartbeat_tick()
 
     # BLE 在家感知（非阻塞定期扫描）

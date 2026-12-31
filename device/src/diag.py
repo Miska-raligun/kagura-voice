@@ -13,6 +13,7 @@ import uos
 import requests as urequests
 
 import cfg
+import scd40
 import hw
 import clock
 import ui
@@ -241,6 +242,9 @@ def heartbeat_tick():
         "vad": [cfg.NOISE_FLOOR, cfg.SILENCE_THRESHOLD, cfg.WAKE_THRESHOLD],
         "vol": hw._volume,     # 当前音量（0.1~1.0），管理界面的滑块显示它
     }
+    sample = scd40.snapshot()
+    if sample:
+        payload["environment"] = sample
     payload.update(_ota_info)    # fw / res / fwv：管理界面据此判断设备文件是不是最新
     import portrait
     payload.update(portrait.info())
