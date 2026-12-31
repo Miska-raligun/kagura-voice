@@ -59,7 +59,7 @@ export interface Config {
   /** 可选：嵌入接口（OpenAI 兼容 /embeddings），没配就只用关键词检索 */
   embedding: { baseUrl: string; apiKey: string; model: string } | null;
   /** timeoutSecs：多少秒没有任何进展（出字、工具执行）就中断；maxSecs：一轮总时长上限 */
-  runtime: { maxConcurrency: number; timeoutSecs: number; maxSecs: number; maxToolCalls: number; maxTurnTokens: number; /** 监工（agent/watchdog.ts），false = 关 */ watchdog?: boolean;
+  runtime: { maxConcurrency: number; timeoutSecs: number; maxSecs: number; maxToolCalls: number; maxTurnTokens: number; /** 监工（agent/watchdog.ts），false = 关 */ watchdog?: boolean; thinkingGuard?: boolean;
     /** 工具按需加载（agent/toolgroups.ts），false = 像以前一样每轮全给 */ lazyTools?: boolean };
   a2a: { enabled: boolean; maxHops: number; perPairPerMin: number };
   /** 调度器 tick 间隔（秒）。测试里调小 */
@@ -128,7 +128,7 @@ export function parseToolsConfig(t: any = {}): ToolsConfig {
 
 export interface ModelDef {
   id: string; name?: string; input?: ("text" | "image")[]; reasoning?: boolean;
-  /** max_tokens：回复本身的上限（不含思考）——发请求时按思考等级另加预留，思考不会挤掉回复 */
+  /** max_tokens：回复本身的上限（不含思考）——发请求时按思考等级另加预留，两者仍共享上限 */
   context_window?: number; max_tokens?: number;
   /** 正常对话的思考：不填 = 服务商默认；off 关；low / medium / high 开并按等级给预留。内部小任务（压缩、念稿）一律关 */
   thinking?: "" | "off" | "low" | "medium" | "high";
@@ -240,7 +240,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     models,
     embedding: emb && emb.base_url && emb.model ? { baseUrl: String(emb.base_url), apiKey: String(emb.api_key ?? ""), model: String(emb.model) } : null,
     runtime: { maxConcurrency: Number(rt.max_concurrency ?? 4), timeoutSecs: Number(rt.timeout_secs ?? 120), maxSecs: Number(rt.max_secs ?? 1800),
-      maxToolCalls: rt.max_tool_calls === undefined || Number(rt.max_tool_calls) === 40 ? 80 : Number(rt.max_tool_calls), maxTurnTokens: Number(rt.max_turn_tokens ?? 2_000_000), watchdog: rt.watchdog !== false,
+      maxToolCalls: rt.max_tool_calls === undefined || Number(rt.max_tool_calls) === 40 ? 80 : Number(rt.max_tool_calls), maxTurnTokens: Number(rt.max_turn_tokens ?? 2_000_000), watchdog: rt.watchdog !== false, thinkingGuard: rt.thinking_guard !== false,
       // 假服务商模式（契约测试的脚本直接调管理类工具）默认关，显式写 true 才开
       lazyTools: rt.lazy_tools === undefined ? !fake : rt.lazy_tools !== false },
     a2a: { enabled: a2a.enabled ?? true, maxHops: Number(a2a.max_hops ?? 3), perPairPerMin: Number(a2a.per_pair_per_min ?? 10) },

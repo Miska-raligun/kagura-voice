@@ -655,6 +655,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if ("role_push" in patch) { ctx.cfg.rolePush = next.role_push === "switch" ? "switch" : "hold"; hot.push("role_push"); }
     if (patch.runtime) {
       runtime.setLimits({
+        thinkingGuard: next.runtime.thinking_guard !== false,
         timeoutSecs: Number(next.runtime.timeout_secs) || undefined, maxSecs: Number(next.runtime.max_secs) || undefined,
         maxToolCalls: Number(next.runtime.max_tool_calls) || undefined, maxTurnTokens: next.runtime.max_turn_tokens === undefined || next.runtime.max_turn_tokens === "" ? undefined : Number(next.runtime.max_turn_tokens),
       });

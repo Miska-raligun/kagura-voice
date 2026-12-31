@@ -422,7 +422,7 @@ function turnInfo(msgs: any[], end: number) {
   const c = msgs[end].msg?.kctx;
   const t = c?.trace;
   if (!total && !t) return null;              // 主动开口记进来的那种：没调模型、也没组装上下文
-  const tip = [total ? `${k(total)} token` : "", sum.cost ? money(sum.cost) : "", calls.length > 1 ? `${calls.length} 次调用` : "",
+  const tip = [total ? `${k(total)} token` : "", sum.cost ? money(sum.cost) : "", (c?.calls ?? calls.length) > 1 ? `${c?.calls ?? calls.length} 次调用` : "",
     t ? `${t.files.length} 个人设文件` : "", c?.recall?.hits?.length ? `回忆 ${c.recall.hits.length} 条` : "",
     t?.summary ? "带较早对话摘要" : "", c?.guard ? `⚠️ ${c.guard}，已叫停` : ""].filter(Boolean).join(" · ");
   const body = <>
@@ -444,6 +444,7 @@ function turnInfo(msgs: any[], end: number) {
     {total > 0 && <>
       <h5>Token</h5>
       <div>输入 {k(sum.input)} · 缓存读 {k(sum.cacheRead)} · 缓存写 {k(sum.cacheWrite)} · 输出 {k(sum.output)}{sum.reasoning ? `（思考 ${k(sum.reasoning)}）` : ""}{sum.cost ? ` · ${money(sum.cost)}` : ""}</div>
+      {c?.reasoningLimited && <div>已触发纯思考保护，合计包含上次推理已返回的用量。</div>}
       {c && <div>上下文 ≈ 系统提示 {k(c.sys)} + 工具定义 {k(c.tools)} + 历史 {k(c.hist)} = {k(c.sys + c.tools + c.hist)}（窗口 {k(c.win)}）</div>}
       {calls.length > 1 && <table>
         <thead><tr><th>#</th><th>输入</th><th>缓存读</th><th>缓存写</th><th>输出</th><th>费用</th></tr></thead>

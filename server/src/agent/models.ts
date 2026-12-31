@@ -47,7 +47,7 @@ export type ThinkingLevel = "" | "off" | "low" | "medium" | "high";
 
 /**
  * 思考预留：加在「回复上限」之上的 token。这几家（MiniMax / DeepSeek / 智谱 / OpenAI 兼容）都把思考算进 max_tokens，
- * 改不了；我们把用户填的上限当成回复本身的额度，另按等级加一笔给思考，思考就挤不掉回复了。
+ * 改不了；我们把用户填的上限当成回复本身的额度，另按等级加一笔给思考，但两者仍共享上限。
  * 不填（服务商默认）时多数推理型模型照样会想，也留一些。
  */
 export const THINK_RESERVE: Record<ThinkingLevel, number> = { "": 4096, off: 0, low: 2048, medium: 6144, high: 16384 };
@@ -179,7 +179,7 @@ export class ModelRegistry {
    */
   chatStream = (model: Model<any>, ctx: any, opts?: SimpleStreamOptions) => {
     const level: ThinkingLevel = runScope()?.noThink ? "off" : this.thinkingOf(model);
-    const extra = model.provider === "fake" ? undefined : thinkingParams(model.baseUrl ?? "", level, model.provider, model.id);
+    const extra = model.provider === "fake" ? undefined : runScope()?.noThink ? this.noThinkingParams(model) : thinkingParams(model.baseUrl ?? "", level, model.provider, model.id);
     return this.models.streamSimple(model, ctx, {
       ...opts,
       maxTokens: opts?.maxTokens ?? (model.maxTokens || DEFAULT_MAX_TOKENS) + THINK_RESERVE[level],

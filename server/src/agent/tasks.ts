@@ -349,6 +349,7 @@ export class TaskQueue {
           + "删除、付钱、对外发消息这类不可撤回的事不要做，需要主人拍板的写进汇报。"
           + "最后用几句话汇报做了什么、结果在哪、还有什么要主人处理——这段汇报会原样转给主人。）\n" + budget + "\n" + FINISH_RULE;
       let r: RunResult | null = null, verdict: Verdict = { v: "none", why: "", body: "" }, rounds = 0;
+      let noThink = false;
       let guardContinues = 0, pushbacks = 0, nextPrompt = first;
       const t0ms = Date.now();
       for (; rounds <= MAX_ROUNDS + MAX_GUARD_CONTINUES + MAX_PUSHBACKS; rounds++) {
@@ -360,10 +361,11 @@ export class TaskQueue {
             agentId: who, sessionKey: sessionKeyOf(t), kind: "isolated", channel: "system", purpose: "task",
             trusted: t.trusted, origin: t.origin || undefined, signal: ac.signal, maxSecs: Math.max(30, left),
             toolAllow: (n) => !n.startsWith("task_"),
-            text: nextPrompt,
+            text: nextPrompt, noThink,
           });
           usage.input += r.usage.input; usage.output += r.usage.output; usage.cost += r.usage.cost;
           guarded = r.guard ?? "";
+          noThink ||= !!r.reasoningLimited; // 只影响这件待办的自动续轮，手动重开恢复模型配置
         } catch (e: any) {
           // 叫停了还不停、被强制中止：也是额度用完，不是真出错
           if (!String(e?.message ?? "").startsWith(GUARD_STOP)) throw e;
@@ -414,8 +416,8 @@ export class TaskQueue {
       if (this.get(id)?.status === "cancelled") return;
       const msg = String(e?.message || e);
       // 外部 agent 到点被叫停：已经做的都在它的副本 / 会话里，算没做完，可以接着做
-      const half = !!t.worker && /超时/.test(msg);
-      this.save({ ...this.get(id)!, status: half ? "partial" : "failed", ...(half ? { result: await this.tail(t) } : {}), error: msg, finished: nowS(), updated: nowS() });
+      const half = (!!t.worker && /超时/.test(msg)) || msg.startsWith("纯思考超限");
+      this.save({ ...this.get(id)!, status: half ? "partial" : "failed", ...(half && t.worker ? { result: await this.tail(t) } : {}), error: msg, finished: nowS(), updated: nowS() });
       console.log(`[tasks] ⚠️  「${t.title}」失败: ${msg}`);
     } finally {
       this.ctl.delete(id);

@@ -508,7 +508,7 @@ function Speech({ cfg, save }: { cfg: any; save: (p: any) => Promise<void> }) {
 
 function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any) => Promise<void> }) {
   const [p, setP] = useState({ port: cfg.port ?? 5000, mqtt_port: cfg.mqtt_port ?? 1883, disc_port: cfg.disc_port ?? 5001, stream_port: cfg.stream_port ?? 5002 });
-  const [rt, setRt] = useState({ max_concurrency: cfg.runtime?.max_concurrency ?? 4, timeout_secs: cfg.runtime?.timeout_secs ?? 120, max_secs: cfg.runtime?.max_secs ?? 1800,
+  const [rt, setRt] = useState({ thinking_guard: cfg.runtime?.thinking_guard !== false, max_concurrency: cfg.runtime?.max_concurrency ?? 4, timeout_secs: cfg.runtime?.timeout_secs ?? 120, max_secs: cfg.runtime?.max_secs ?? 1800,
     max_tool_calls: cfg.runtime?.max_tool_calls === undefined || cfg.runtime?.max_tool_calls === 40 ? 80 : cfg.runtime.max_tool_calls, max_turn_tokens: cfg.runtime?.max_turn_tokens ?? 2000000 });
   return (
     <>
@@ -517,6 +517,7 @@ function Misc({ cfg, dataDir, save }: { cfg: any; dataDir: string; save: (p: any
           <Field label="最大并发" hint="重启后生效"><Input type="number" value={rt.max_concurrency} onInput={(v) => setRt({ ...rt, max_concurrency: Number(v) })} /></Field>
           <Field label="无进展超时（秒）" hint="多久没有出字、没有工具在执行就中断"><Input type="number" value={rt.timeout_secs} onInput={(v) => setRt({ ...rt, timeout_secs: Number(v) })} /></Field>
           <Field label="单轮总时长上限（秒）" hint="长任务的兜底，默认 1800"><Input type="number" value={rt.max_secs} onInput={(v) => setRt({ ...rt, max_secs: Number(v) })} /></Field>
+          <Field label="纯思考保护" hint="长时间只有思考、没有正文或工具调用时，尝试关闭思考继续一次。高思考等级和待办有更长时限。"><Toggle checked={rt.thinking_guard} onChange={(v) => setRt({ ...rt, thinking_guard: v })} label="启用" /></Field>
           <Field label="单轮工具调用上限" hint="默认 80，到了就让她停手汇报，待办 ×3"><Input type="number" value={rt.max_tool_calls} onInput={(v) => setRt({ ...rt, max_tool_calls: Number(v) })} /></Field>
           <Field label="单轮 token 上限" hint="默认 200 万，0 = 不限。算的是这一轮新增的内容（工具结果、她写的），不算每次重发的上下文"><Input type="number" value={rt.max_turn_tokens} onInput={(v) => setRt({ ...rt, max_turn_tokens: Number(v) })} /></Field>
         </div>

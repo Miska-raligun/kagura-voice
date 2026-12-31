@@ -106,7 +106,7 @@ export function continueText(m: any): string {
   const tail = Array.from(text.trimEnd()).slice(-30).join("");
   return `[系统] 你上一条回复写到输出长度上限被截断了，最后几个字是「${tail}」。从断开的地方直接接着写，别重复已经写过的、别解释、别打招呼（不用再想，也不要调工具）。`;
 }
-function addUsage(a: any, b: any): any {
+export function addUsage(a: any, b: any): any {
   if (!a || !b) return a ?? b;
   const n = (k: string) => (a[k] ?? 0) + (b[k] ?? 0);
   const cost: any = {};

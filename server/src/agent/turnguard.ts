@@ -88,3 +88,38 @@ export class TurnGuard {
 
 /** 单轮上限叫停后她还不停、被强制中止时的报错开头（待办据此判断「额度用完了」而不是真出错） */
 export const GUARD_STOP = "agent 停下了：";
+
+/** 只盯一次模型调用开头的纯思考。正文或工具参数一旦开始，就交回原来的超时和工具护栏。 */
+export class ThinkingGuard {
+  private timer?: ReturnType<typeof setTimeout>;
+  private chars = 0;
+  private active = false;
+  private since = 0;
+  constructor(private seconds: number, private limit: number, private trip: (chars: number, ms: number) => void) {}
+
+  start() {
+    this.stop();
+    this.active = true;
+    this.chars = 0;
+  }
+  update(type: string, delta = "") {
+    if (!this.active) return;
+    if (type.startsWith("toolcall_") || (type === "text_delta" && delta.trim())) return this.stop();
+    if (type !== "thinking_delta" || !delta) return;
+    if (!this.timer) {
+      this.since = Date.now();
+      this.timer = setTimeout(() => this.fire(), this.seconds * 1000);
+    }
+    this.chars += Array.from(delta).length;
+    if (this.chars >= this.limit) this.fire();
+  }
+  private fire() {
+    this.stop();
+    this.trip(this.chars, Date.now() - this.since);
+  }
+  stop() {
+    this.active = false;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+}

@@ -230,6 +230,16 @@ describe("额度用完接着做", () => {
 describe("她说「时间 / 额度不够、下一轮再做」就收工（2026-11-28，主人「头雕待办做了一周，每次都只分析没产出」）", () => {
   const R = (text: string, calls = 3) => ({ text, meta: {}, toolCalls: Array(calls).fill("read_file"), usage: { input: 1, output: 1, cost: 0 }, stopReason: "stop" });
   const HER = "这轮没法交付……卡点是这一轮的时间：方案都想清楚了，还没落进 build.py。本轮预算用完了。要不要我下一轮直接动手？\n状态：没做完：方案与数值已算实，build.py 尚未落笔";
+  it("纯思考触顶后只在本件待办的后续轮次关闭思考", async () => {
+    const replies = [{ ...R(HER), reasoningLimited: true }, R("好了。\n状态：完成"), R("好了。\n状态：完成")];
+    const { q, runs } = setup({ run: async () => replies.shift()! });
+    for (const title of ["第一件", "第二件"]) {
+      const t = q.add({ agent: "main", title, detail: title });
+      q.runNow(t.id); await q.idle();
+      expect(q.get(t.id)?.status).toBe("done");
+    }
+    expect(runs.map(r => !!r.noThink)).toEqual([false, true, false]);
+  });
   it("额度和时间都还多：顶回去（带真实数字），她接着动手做完；提示里一开始就写明真实额度", async () => {
     const replies = [R(HER), R("build.py 改好了，跑 Blender 导出了 STL，四视图看过了。\n状态：完成", 12)];
     const { q, runs } = setup({ run: async () => replies.shift()!, limits: () => ({ toolCalls: 240, tokens: 30_000_000 }) });

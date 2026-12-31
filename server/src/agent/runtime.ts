@@ -21,8 +21,8 @@ import { health, errorClass } from "./health.ts";
 import { history as fileHistory } from "./history.ts";
 import { LazyTools, LOADED_TTL_MS } from "./toolgroups.ts";
 import { estimateTokens, toolTokens, msgTokens, pruneToolResults, repairHistory, DEFAULT_CONTEXT_WINDOW, isOverflow } from "./context.ts";
-import { TurnGuard, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TURN_TOKENS, GUARD_STOP } from "./turnguard.ts";
-import { plainOf, stripRecall, stripImages, flattenUser, silentMsg, RECALL_TAG, RECALL_WAIT_MS, TURN_NOTE_TAG, NUDGE_TEXT, EMPTY_RE, CONTINUE_MAX, truncatedMsg, continueText, mergeContinued } from "./messages.ts";
+import { ThinkingGuard, TurnGuard, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TURN_TOKENS, GUARD_STOP } from "./turnguard.ts";
+import { addUsage, plainOf, stripRecall, stripImages, flattenUser, silentMsg, RECALL_TAG, RECALL_WAIT_MS, TURN_NOTE_TAG, NUDGE_TEXT, EMPTY_RE, CONTINUE_MAX, truncatedMsg, continueText, mergeContinued } from "./messages.ts";
 import { VoiceTap, voicePrompt, unvoice, stripVoice } from "./voicetap.ts";
 import { LiveHub, liveMessage, type LiveRun, type LiveEvent } from "./live.ts";
 import { Semaphore, SessionLocks } from "./locks.ts";
@@ -65,6 +65,7 @@ export interface RunRequest {
   voiceDelivery?: boolean;
   /** 在 agent 白名单之上再收窄一层 */
   toolAllow?: (name: string) => boolean;
+  noThink?: boolean;
   timeoutSecs?: number;
   /** 这一轮的总时长上限（秒），覆盖全局 max_secs（待办可以跑得比对话久） */
   maxSecs?: number;
@@ -112,6 +113,7 @@ export interface RunResult {
   voice?: string;
   /** 这一轮被单轮上限叫停的原因（没叫停就没有） */
   guard?: string;
+  reasoningLimited?: boolean;
 }
 
 export type ToolProvider = (scope: RunScope, agent: AgentInfo) => AgentTool<any>[];
@@ -204,12 +206,13 @@ export class Runtime {
   /** 当前在家状态（presence 路由更新） */
   presence: () => string = () => "";
 
-  constructor(public agents: AgentRegistry, public models: ModelRegistry, private opts: { maxConcurrency: number; timeoutSecs: number; maxSecs?: number; maxToolCalls?: number; maxTurnTokens?: number }) {
+  constructor(public agents: AgentRegistry, public models: ModelRegistry, private opts: { maxConcurrency: number; timeoutSecs: number; maxSecs?: number; maxToolCalls?: number; maxTurnTokens?: number; thinkingGuard?: boolean }) {
     this.sem = new Semaphore(Math.max(1, opts.maxConcurrency));
   }
 
   /** 管理界面改了超时：就地生效（下一轮起） */
-  setLimits(l: { timeoutSecs?: number; maxSecs?: number; maxToolCalls?: number; maxTurnTokens?: number }) {
+  setLimits(l: { timeoutSecs?: number; maxSecs?: number; maxToolCalls?: number; maxTurnTokens?: number; thinkingGuard?: boolean }) {
+    if (l.thinkingGuard !== undefined) this.opts.thinkingGuard = l.thinkingGuard;
     if (l.timeoutSecs && l.timeoutSecs > 0) this.opts.timeoutSecs = l.timeoutSecs;
     if (l.maxSecs && l.maxSecs > 0) this.opts.maxSecs = l.maxSecs;
     if (l.maxToolCalls && l.maxToolCalls > 0) this.opts.maxToolCalls = l.maxToolCalls;
@@ -431,7 +434,7 @@ export class Runtime {
       trusted: req.trusted ?? parent?.trusted ?? req.lineage?.trusted ?? !IM_CHANNELS.has(req.channel),
       trace: traceId,
       a2aCall: req.a2aCall,
-      cancel: cancelAc.signal,
+      cancel: cancelAc.signal, noThink: req.noThink,
     };
     const model = this.models.resolve(req.model || agent.model);
     // 单轮上限（LRN 2026-10-30，症状「等她回复，她一直在 exec 兜圈子，把 token 烧光了」）：见 TurnGuard
@@ -562,6 +565,23 @@ export class Runtime {
     };
     // 这一轮已经说出口的字（被打断时记进历史用；中止时那条没说完的消息内容会被清空，只能自己攒）
     let spoken = "";
+    const usage = { input: 0, output: 0, cost: 0 };
+    let calls = 0, limited = false, interrupted = false, abandoned = false;
+    let abortGrace: ReturnType<typeof setTimeout> | undefined;
+    let hiddenUsage: AssistantMessage["usage"] | undefined;
+    const deep = this.models.thinkingOf(model) === "high";
+    const task = scope.purpose === "task";
+    const fast = req.channel === "device" || scope.purpose === "heartbeat";
+    const thinking = this.opts.thinkingGuard === false ? null : new ThinkingGuard(
+      deep ? 180 : task ? 120 : fast ? 30 : 45, deep ? 32000 : task ? 24000 : fast ? 6000 : 10000,
+      (chars, ms) => {
+        if (timedOut || interrupted) return;
+        interrupted = true;
+        console.log(`[agent] 💭 ${agent.id} ${req.sessionKey} 纯思考超限（${model.provider}/${model.id}，${chars} 字，${ms}ms），中止本次推理`);
+        pi.abort();
+        // 未确认旧推理退出时绝不并发补跑。外部取消仍走原来的 stop。
+        abortGrace = setTimeout(() => { abandoned = true; giveUp(); }, 2000);
+      });
     let nudged = false;
     let continued = 0;
     // 朗读版：开头的 <voice>…</voice> 扣下来一写完就交出去，实时页 / 调用方 / 已说出口的字里都不带它
@@ -572,6 +592,9 @@ export class Runtime {
       req.onVoice!(v);
     }) : null;
     pi.subscribe((e: any) => {
+      if (!timedOut && !abandoned && e.type === "message_start" && e.message.role === "assistant") thinking?.start();
+      if (e.type === "message_update" && e.assistantMessageEvent) thinking?.update(e.assistantMessageEvent.type, e.assistantMessageEvent.delta);
+      if (e.type === "message_end") thinking?.stop();
       const rawDelta = e.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" ? String(e.assistantMessageEvent.delta ?? "") : null;
       const textDelta = rawDelta === null ? null : tap ? tap.feed(rawDelta) : rawDelta;
       const tail = tap && e.type === "message_end" && e.message?.role === "assistant" ? tap.end() : "";
@@ -608,6 +631,15 @@ export class Runtime {
         (scope.toolOriginals ??= new Map()).set(String(e.message.toolCallId), (e.message.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"));
       }
       if (e.type === "message_end" && e.message?.role === "assistant") {
+        // 在清理催促消息、合并续写之前逐次记账，取消时也保留服务商已报的用量。
+        calls++;
+        const u = e.message.usage;
+        if (u) {
+          usage.input += u.input; usage.output += u.output; usage.cost += u.cost?.total ?? 0;
+          store.recordUsage(req.sessionKey, scope.purpose, {
+            model: `${e.message.provider}/${e.message.model}`, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cost: u.cost?.total ?? 0,
+          });
+        }
         const hasCalls = (e.message.content ?? []).some((c: any) => c.type === "toolCall");
         if (guard.afterModel(e.message.usage, hasCalls)) stop("budget");
       }
@@ -638,15 +670,35 @@ export class Runtime {
         if (timedOut) return;                              // 翻记忆那会儿就被叫停了：这时 abort 还没有东西可停，得自己别开始
         await pi.prompt({ role: "user", content, timestamp: Date.now() } as any);
         await pi.waitForIdle();
+        // 只回退尚无正文、没有调用工具的最后一次推理。保留之前所有配对的工具结果。
+        if (interrupted && !timedOut && !abandoned) {
+          clearTimeout(abortGrace);
+          const last = pi.state.messages.at(-1) as AssistantMessage;
+          if (last?.role === "assistant" && silentMsg(last) && last.stopReason === "aborted" && !scope.noThink) {
+            hiddenUsage = last.usage;
+            pi.state.messages = pi.state.messages.slice(0, -1);
+            interrupted = false;
+            limited = scope.noThink = true;
+            await pi.continue();
+            await pi.waitForIdle();
+          }
+        }
         // 刚好在她说完最后一句时插进来的话：pi 已经停了、队列里还压着，接着跑一次把它处理掉
         const okEnd = () => { const m = pi.state.messages.at(-1) as any; return m?.role === "assistant" && !["error", "aborted"].includes(m.stopReason); };
-        while (!timedOut && pi.hasQueuedMessages() && okEnd()) { await pi.continue(); await pi.waitForIdle(); }
+        while (!timedOut && !interrupted && pi.hasQueuedMessages() && okEnd()) { await pi.continue(); await pi.waitForIdle(); }
         info.steer = null;
         // 想完了却一个字没说（推理型模型常见：思考把输出额度用光，或者想着想着就结束了）：催一句、这次不让想，直接说
         const lastMsg = pi.state.messages.at(-1) as any;
+        if (!timedOut && (interrupted || (limited && lastMsg?.role === "assistant" && silentMsg(lastMsg) && lastMsg.stopReason !== "error")))
+          throw new Error("纯思考超限，未能恢复正文，已停止，未重跑工具");
         if (!timedOut && lastMsg?.role === "assistant" && !["error", "aborted"].includes(lastMsg.stopReason) && silentMsg(lastMsg)) {
           const think = (lastMsg.content ?? []).filter((c: any) => c.type === "thinking").reduce((n: number, c: any) => n + Array.from(String(c.thinking ?? "")).length, 0);
           console.log(`[agent] 💭 ${agent.id} ${req.sessionKey} 想了 ${think} 字却没说话（${lastMsg.stopReason}，输出 ${lastMsg.usage?.output ?? "?"} token），不让想、催她直接说`);
+          if (thinking && think && lastMsg.stopReason === "length") {
+            if (scope.noThink) throw new Error("纯思考超限，关闭思考后仍无正文");
+            limited = true;
+          }
+          hiddenUsage = lastMsg.usage;
           nudged = true;
           scope.noThink = true;
           await pi.prompt({ role: "user", content: [{ type: "text", text: NUDGE_TEXT }], timestamp: Date.now(), knudge: true } as any);
@@ -664,7 +716,8 @@ export class Runtime {
       });
       work.catch(() => {});                          // 放弃等待之后它再报错也别变成未处理的 rejection
       await Promise.race([work, gaveUp]);
-    } finally { clearTimeout(hardTimer); if (idleTimer) clearTimeout(idleTimer); idleTimer = null; signal.removeEventListener("abort", onCancel); }
+      if ((abandoned || interrupted) && !timedOut) throw new Error("纯思考超限，已停止，未重跑工具");
+    } finally { thinking?.stop(); clearTimeout(abortGrace); clearTimeout(hardTimer); if (idleTimer) clearTimeout(idleTimer); idleTimer = null; signal.removeEventListener("abort", onCancel); }
 
     let fresh = pi.state.messages.slice(start).filter((m: any) => ["user", "assistant", "toolResult"].includes(m.role) && !m.knote) as Message[];
     // 催她说话的那句和前面那条只有思考的空回复不进历史（连着两条助手消息、或者一句「[系统] 你刚才没说话」留在历史里都怪）
@@ -707,15 +760,7 @@ export class Runtime {
     if (!last) throw new Error(pi.state.errorMessage || "模型没有返回内容");
     if (last.stopReason === "error" || last.stopReason === "aborted") throw new Error(last.errorMessage || `模型调用失败（${last.stopReason}）`);
 
-    const usage = { input: 0, output: 0, cost: 0 };
-    for (const a of assistants) {
-      const u = a.usage;
-      if (!u) continue;
-      usage.input += u.input; usage.output += u.output; usage.cost += u.cost?.total ?? 0;
-      store.recordUsage(req.sessionKey, scope.purpose, {
-        model: `${a.provider}/${a.model}`, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cost: u.cost?.total ?? 0,
-      });
-    }
+    if (hiddenUsage) last.usage = addUsage(hiddenUsage, last.usage);
     const textOf = (a: AssistantMessage) => stripVoice(a.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("")).trim();
     // 只写了 <voice> 没写正文：朗读版本身就当回复
     const text = textOf(last) || assistants.map(textOf).filter(Boolean).join("\n") || (tap?.fired ?? "");
@@ -723,6 +768,7 @@ export class Runtime {
     const pinnedOn = scope.trusted && !req.noTurnContext && sceneOf(scope) !== "guest" && loadMode(sceneOf(scope), "MEMORY.md") !== "full";
     if ((recalled.raw.length || pinnedOn) && text) { try { this.recallUsed?.(agent, recalled.raw, req.text, text, pinnedOn); } catch { /* 统计记不下不影响回复 */ } }
     // 一个字没说也没调工具：不落盘（库里不留空的助手消息），交给 run 压一压重试。调过工具的不重试——会把工具再执行一遍
+    if (limited && (!text || silentMsg(last))) throw new Error("纯思考超限，补救后仍无正文");
     if (!text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
     if (persist && (!req.keepIf || req.keepIf(text))) {
       const out = fresh.map((m) => unvoice(stripImages(stripRecall(m), agent.workspace), tap?.fired))
@@ -734,16 +780,16 @@ export class Runtime {
       const ui = out.findIndex((m) => m.role === "user");
       if (ui >= 0) out[ui] = { ...out[ui], ksrc: { channel: req.channel, ...(req.groupSenders ? { senders:req.groupSenders } : {}), purpose: scope.purpose, ...(req.deviceId ? { device: req.deviceId } : {}) } } as any;
       if (li >= 0) out[li] = { ...out[li], kctx: {
-        sys: fixedSys, tools: fixedTools, hist: histSize, win: ctxWin, calls: assistants.length, limit, toolCount: lazy ? lazy.visible().length : tools.length,
+        sys: fixedSys, tools: fixedTools, hist: histSize, win: ctxWin, calls, limit, toolCount: lazy ? lazy.visible().length : tools.length,
         // 还收着没摆出来的工具组（按需加载）
         deferred: lazy ? [...lazy.hidden().keys()] : undefined, a2a: toolCalls.some((n) => n === "sessions_send" || n === "sessions_spawn") ? scope.trace : undefined,
         // 系统层对上下文做了什么：加载了哪些文件、近况、摘要、自动回忆、截短了几条旧工具结果、单轮上限有没有叫停
-        trace, recent: { chars: Array.from(recent).length, items: recent.split("\n").filter((l) => /^\s*-\s/.test(l)).length },
+        trace, reasoningLimited: limited || undefined, recent: { chars: Array.from(recent).length, items: recent.split("\n").filter((l) => /^\s*-\s/.test(l)).length },
         recall: { hits: recalled.hits, ms: recalled.ms, why: recalled.why }, pruned, guard: guard.reason || undefined,
       } } as any;
       store.append(req.sessionKey, out);
     }
-    return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined };
+    return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined, reasoningLimited: limited };
     } catch (e: any) {
       if (ranTools.length && e instanceof Error) (e as any).ranTools = [...new Set(ranTools)];
       liveError = isOverflow(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e;
