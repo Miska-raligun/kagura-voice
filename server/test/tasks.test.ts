@@ -1,5 +1,7 @@
 // 待办：静默时段才自动做、一次一件、定了时间到点做、早上汇报、撤销 / 重新排队、重启恢复、agent 工具
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { A2A } from "../src/agent/a2a.ts";
+import { Scheduler } from "../src/agent/scheduler.ts";
 import path from "node:path";
 import { makeRuntime } from "./helpers.ts";
 import { TaskQueue, nextWindowStart, verdictOf, MAX_ROUNDS, MAX_PUSHBACKS, type TaskHost } from "../src/agent/tasks.ts";
@@ -292,4 +294,97 @@ it("撤销后那一轮还没停稳就点重新排队：先挡一下，停稳了�
   expect(() => q.requeue(a.id)).toThrow(/还没停/);
   stopped(); await q.idle();
   expect(q.requeue(a.id).status).toBe("queued");
+});
+
+
+describe("外部定时派发", () => {
+  const clock = (hour: number, minute = 0) => vi.setSystemTime(new Date(2026, 9, 24, hour, minute));
+  afterEach(() => { vi.useRealTimers(); });
+
+  function scheduled(hour = 20) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    clock(hour);
+    const k = setup();
+    const { reg, q, root, rt } = k;
+    reg.create("codex", { name: "Codex", external: { command: "codex", args: [], cwd: root } as any });
+    reg.update("main", { a2a: { allow: ["codex"] } });
+    const scope: RunScope = { agentId: "main", sessionKey: "main:webchat:mio", kind: "main", channel: "webchat", purpose: "chat", hop: 0, chain: [], meta: {}, trusted: true };
+    const agent = reg.get("main")!;
+    const a2a = new A2A(path.join(root, "sys.sqlite"), rt, reg, { enabled: true, maxHops: 3, perPairPerMin: 20 });
+    a2a.tasks = q;
+    const tool = a2a.tools()(scope, agent).find(t => t.name === "external_task")!;
+    const send = async (when: string) => {
+      const r: any = await tool.execute("1", { agent: "codex", task: "检查项目", when }, undefined as any);
+      return r.content[0].text;
+    };
+    return { ...k, send, add: taskTools(q, reg)(scope, agent)[0] };
+  }
+
+  it("今天 22:30 前不派发，完成后汇报到发起会话", async () => {
+    const { send, q, runs, reports } = scheduled();
+    expect(JSON.parse(await send("今天 22:30")).run_at).toBe(at(22, 30));
+    clock(22, 29);
+    expect(await q.tick()).toBeNull();
+    expect(runs).toHaveLength(0);
+    clock(22, 30);
+    await q.tick();
+    await q.idle();
+    expect(runs[0].agentId).toBe("codex");
+    await q.report();
+    expect(reports[0]).toMatchObject({ agentId: "main", origin: "webchat:main:webchat:mio", text: expect.stringContaining("做完了") });
+  });
+
+  it("夜里执行，八点才汇报", async () => {
+    const { send, q, runs, reports } = scheduled(0);
+    await send("今晚");
+    clock(1);
+    await q.tick();
+    await q.idle();
+    expect(runs).toHaveLength(1);
+    expect(await q.report()).toBe(0);
+    clock(8);
+    await q.report();
+    expect(reports).toHaveLength(1);
+  });
+
+  it("拒绝错误和过期时间，与 task_add 共用滚动额度，撤销释放预约", async () => {
+    const { send, add, q } = scheduled();
+    for (const w of ["", "今天 19:00", "25:00", "2027-02-30 10:00", "+oops"]) await send(w);
+    expect(q.list()).toHaveLength(0);
+    const first = JSON.parse(await send("+20m"));
+    expect(first.run_at).toBe(at(20, 20));
+    await add.execute("2", { title: "开发", detail: "开发", worker: "codex", when: "+1h" }, undefined as any);
+    await send("+2h");
+    expect(await send("+30m")).toContain("最多派发 3 条");
+    q.cancel(first.id);
+    expect(JSON.parse(await send("+30m")).status).toBe("queued");
+    expect(JSON.parse(await send("+6h")).status).toBe("queued");
+  });
+
+  it("派发前再次检查权限", async () => {
+    const { send, reg, q, runs } = scheduled();
+    await send("+20m");
+    reg.update("main", { a2a: { allow: [] } });
+    clock(21);
+    await q.tick();
+    await q.idle();
+    expect(q.list()[0].error).toContain("权限");
+    expect(runs).toHaveLength(0);
+  });
+
+  it.each([
+    { kind: "at" }, { kind: "every", every_secs: 7200 }, { kind: "cron", expr: "0 22 * * *" },
+  ] as const)("定时任务 $kind 到期才加入同一队列", async (schedule) => {
+    const { root, rt, reg, q } = scheduled();
+    const scheduler = new Scheduler(path.join(root, "system.sqlite"), rt, reg, { busy: () => false, deliver: async () => "" });
+    scheduler.tasks = q;
+    const job = { agent: "main", worker: "codex", name: "检查", message: "检查项目", delivery: "none", schedule: schedule.kind === "at" ? { ...schedule, at: at(22) } : schedule };
+    expect(() => scheduler.add({ ...job, untrusted: true })).toThrow();
+    scheduler.add(job);
+    await scheduler.tick();
+    expect(q.list()).toHaveLength(0);
+    clock(22);
+    await scheduler.tick();
+    expect(q.list()).toMatchObject([{ worker: "codex", status: "queued", detail: "检查项目" }]);
+  });
 });

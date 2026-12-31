@@ -10,13 +10,18 @@ const entry = process.argv[2] || "src/main.ts";
 const outfile = process.argv[3] || "dist/kagura.cjs";
 
 /** 编译管理界面，返回 { js, css } 字符串 */
+function checkInputs(meta) {
+  for(const name of Object.keys(meta.inputs))
+    if(/(?:^|\/)(?:reference|optional\/cubism|live2dcubismcore|cubismframework)(?:\/|\.)|\.(?:moc3|onnx|safetensors)$/i.test(name.replaceAll("\\","/"))) throw Error("Unexpected visual dependency "+name);
+}
 export async function buildAdminUi() {
   const ui = path.join(here, "..", "admin-ui");
   const r = await build({
-    entryPoints: [path.join(ui, "main.tsx")], bundle: true, write: false, format: "esm", platform: "browser",
+    metafile:true,entryPoints: [path.join(ui, "main.tsx")], bundle: true, write: false, format: "esm", platform: "browser",
     target: ["chrome100", "safari15", "firefox100"], minify: true, jsx: "automatic", jsxImportSource: "preact",
     legalComments: "none", logLevel: "warning",
   });
+  checkInputs(r.metafile);
   return { js: r.outputFiles[0].text, css: `${fs.readFileSync(path.join(here, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8")}\n${fs.readFileSync(path.join(ui, "style.css"), "utf8")}` };
 }
 
@@ -27,9 +32,9 @@ const adminUi = {
     b.onResolve({ filter: /^virtual:admin-ui$/ }, () => ({ path: "admin-ui", namespace: "virtual" }));
     b.onLoad({ filter: /.*/, namespace: "virtual" }, async () => {
       const { js, css } = await buildAdminUi();
-      const images = Object.fromEntries(fs.readdirSync(design).filter(name => name.endsWith(".png"))
+      const images = Object.fromEntries(["Kagura.png","kagura-active.png","kagura-sunset.png","rin.png"]
         .map(name => [name, fs.readFileSync(path.join(design,name),"base64")]));
-      const icons = fs.readdirSync(path.join(design,"nav")).map(name => {
+      const icons = ["agents","chat","devices","extensions","memory","settings","tasks"].map(k=>k+".svg").map(name => {
         const data = fs.readFileSync(path.join(design,"nav",name),"base64");
         return `.kg-icon-${path.basename(name,".svg")}{--glyph:url(data:image/svg+xml;base64,${data})}`;
       }).join("");
@@ -90,6 +95,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     loader: { ".html": "text" },      // web/monitor.html 内联进产物，单文件可执行里没有 web/ 目录
     plugins: [adminUi, deviceFw],
   });
+  checkInputs(r.metafile);
   const bytes = Object.values(r.metafile.outputs).reduce((a, o) => a + o.bytes, 0);
   console.log(`built ${outfile} (${(bytes / 1024 / 1024).toFixed(1)} MB)`);
 }

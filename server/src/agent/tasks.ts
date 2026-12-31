@@ -143,6 +143,10 @@ export function checkSettings(s: Partial<TaskSettings>): TaskSettings {
   return out;
 }
 
+// External queued work shares one rolling window across owners and entry points.
+// Keep actual starts separately: deleting or retrying a task cannot refund a start.
+const WINDOW_SECS = 5 * 3600;
+const MAX_EXTERNAL = 3;
 export class TaskQueue {
   db: DatabaseSync;
   private timer: NodeJS.Timeout | null = null;
@@ -153,6 +157,7 @@ export class TaskQueue {
     this.db = new DatabaseSync(file);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS worker_starts (worker TEXT NOT NULL, started REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS task_settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
     `);
@@ -191,6 +196,24 @@ export class TaskQueue {
   }
   private save(t: Task) { this.db.prepare("INSERT OR REPLACE INTO tasks(id, data) VALUES (?, ?)").run(t.id, JSON.stringify(t)); }
 
+  private starts(worker: string, since: number): number[] {
+    return (this.db.prepare("SELECT started FROM worker_starts WHERE worker=? AND started>?").all(worker, since) as { started: number }[]).map(r => r.started);
+  }
+
+  private reserve(t: Task) {
+    if (!t.worker) return;
+    const now = nowS(), window = this.settings().window;
+    const slot = (x: Task) => x.run_at === null ? nextWindowStart(window, now) : Math.max(now, x.run_at);
+    const at = slot(t);
+    if (!Number.isFinite(at) || !Number.isFinite(new Date(at * 1000).getTime())) throw Error("派发时间无效");
+    const times = this.list().filter(x => x.id !== t.id && x.worker === t.worker && x.status === "queued").map(slot);
+    times.push(...this.starts(t.worker, at - WINDOW_SECS), at);
+    // Check windows containing the proposed time, including later reservations.
+    const close = times.filter(v => Math.abs(v - at) < WINDOW_SECS).sort((a,b) => a-b);
+    if (close.some((v,i) => close[i + MAX_EXTERNAL] - v < WINDOW_SECS))
+      throw Error(t.worker + " 每 5 小时最多派发 3 条外部待办，请改时间或撤销排队中的任务");
+  }
+
   add(input: { agent: string; title: string; detail: string; run_at?: number | null; origin?: string; trusted?: boolean; source?: Task["source"]; worker?: string }): Task {
     const own = this.agents.get(input.agent);
     if (!own) throw new Error(`没有 agent ${input.agent}`);
@@ -208,10 +231,11 @@ export class TaskQueue {
     const task: Task = {
       id: crypto.randomUUID().slice(0, 8), agent: input.agent, title, detail: detail.slice(0, 20000),
       status: "queued", run_at: input.run_at ?? null, origin: String(input.origin ?? ""), trusted: input.trusted !== false,
-      source: input.source ?? "agent",
+      source: input.source ?? (input.worker ? "admin" : "agent"),
       created: t, updated: t, started: null, finished: null, result: "", error: "",
       tokens_in: 0, tokens_out: 0, cost: 0, attempts: 0, reported: false, delivered: "", ...(input.worker ? { worker: input.worker } : {}),
     };
+    this.reserve(task);
     this.save(task);
     return task;
   }
@@ -224,6 +248,7 @@ export class TaskQueue {
     if (patch.title !== undefined) { next.title = String(patch.title).trim().slice(0, 80); if (!next.title) throw new Error("标题不能为空"); }
     if (patch.detail !== undefined) { next.detail = String(patch.detail).trim().slice(0, 20000); if (!next.detail) throw new Error("内容不能为空"); }
     if (patch.run_at !== undefined) next.run_at = patch.run_at === null ? null : Number(patch.run_at);
+    if (patch.run_at !== undefined) this.reserve(next);
     this.save(next);
     return next;
   }
@@ -245,8 +270,10 @@ export class TaskQueue {
     if (this.ctl.has(id)) throw new Error("刚撤销，那一轮还没停下来，过几秒再试");
     const resume = opts.resume ?? t.status === "partial";
     // 重新开始：外部任务开一个新的副本（旧的留着，主人自己决定丢不丢）
-    if (!resume && !t.work) this.host.reset?.(t.worker ?? t.agent, sessionKeyOf(t));
+
     const n: Task = { ...t, status: "queued", run_at: null, started: null, finished: null, result: resume ? t.result : "", error: "", attempts: 0, reported: false, delivered: "", resume, work: resume ? t.work : undefined, feedback: resume ? t.feedback : undefined, updated: nowS() };
+    this.reserve(n);
+    if (!resume && !t.work) this.host.reset?.(t.worker ?? t.agent, sessionKeyOf(t));
     this.save(n);
     return n;
   }
@@ -295,8 +322,10 @@ export class TaskQueue {
     if (!due.length) return null;
     // 明确定了时间的先做，然后按排队先后
     due.sort((a, b) => (a.run_at ?? Infinity) - (b.run_at ?? Infinity) || a.created - b.created);
-    this.launch(due[0].id);
-    return due[0].id;
+    const ready = due.find(x => !x.worker || this.starts(x.worker, t - WINDOW_SECS).length < MAX_EXTERNAL);
+    if (!ready) return null;
+    this.launch(ready.id);
+    return ready.id;
   }
 
   /** 管理界面「立即执行」：不管时段，排在正在做的那件后面（一次只做一件） */
@@ -304,6 +333,7 @@ export class TaskQueue {
     const t = this.need(id);
     if (t.status !== "queued") throw new Error("只能执行还在排队的待办");
     const n = { ...t, run_at: nowS() - 1, updated: nowS() };
+    this.reserve(n);
     this.save(n);
     if (!this.running) this.launch(id);
     return this.get(id)!;
@@ -326,6 +356,15 @@ export class TaskQueue {
     if (!t0 || t0.status !== "queued") return;
     const who = t0.worker ?? t0.agent;
     if (!this.agents.get(who)) { this.save({ ...t0, status: "failed", error: `agent ${who} 不存在`, finished: nowS(), updated: nowS() }); return; }
+    if (t0.worker) {
+      const external = this.agents.get(who)?.external;
+      if (!external || external.terminal || !t0.trusted || (t0.source === "agent" && !this.agents.canContact(t0.agent, who))) {
+        this.save({ ...t0, status: "failed", error: "外部执行者不可用或派发权限已撤销", finished: nowS(), updated: nowS() });
+        return;
+      }
+      this.db.prepare("DELETE FROM worker_starts WHERE started<=?").run(nowS() - WINDOW_SECS);
+      this.db.prepare("INSERT INTO worker_starts VALUES (?,?)").run(who, nowS());
+    }
     const s = this.settings();
     let t: Task = { ...t0, status: "running", started: nowS(), attempts: t0.attempts + 1, error: "", updated: nowS() };
     this.save(t);

@@ -316,6 +316,11 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
       }
       return ok ? origin : "";
     }
+    if (origin.startsWith("webchat:") || (origin === "webchat" && refs.some(ref => ref.startsWith("task:") && sys.tasks?.get(ref.slice(5))?.worker))) {
+      const key = origin.slice("webchat:".length);
+      await runtime.note(agentId, key.startsWith(agentId + ":") ? key : agentId + ":webchat:reports", tag, text, ref);
+      return "webchat";
+    }
     // 网页聊天 / 管理界面记的：送到 agent 的 heartbeat 投递目标（没设就只在管理界面看）
     const d = registry.get(agentId)?.heartbeat.delivery ?? "";
     return d && d !== "none" && d !== "webchat" && d !== origin ? report(agentId, d, text, refs, tag) : "";
@@ -375,6 +380,8 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     },
     summary: async (t) => { if (!t.work) return ""; await works.settle(t.work, t.worker!); const w = works.get(t.work)!; return `${works.changes(w.runs[0])}\n${works.howto(w)}`; }, reset: (a, k) => runtime.store(a).reset(k), limits: () => runtime.taskLimits() });
   sys.tasks = tasks;
+  sys.a2a.tasks = tasks;
+  scheduler.tasks = tasks;
   const works: Works = new Works(tasks.db, registry, {
     run: (req) => runtime.run(req), busy: (a, k) => runtime.busy(a, k), cancel: (a, k) => { runtime.cancelRun(`${a}|${k}`); },
   }, ctx.cfg.dataDir);

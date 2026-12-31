@@ -1,10 +1,14 @@
+import {Director} from "../../src/visual/driver.ts";
+import { foreground } from "../portrait/follow.ts";
+import {Stage} from "../portrait/Stage.tsx";
 // 会话（含网页聊天）：按 agent 浏览所有会话，任意会话都能接着聊；「新对话」开一个新的网页会话；
 // 回复边生成边显示（Markdown 渲染）；可以发图片（选择 / 粘贴 / 拖进来）和文件；压缩、导出、清空上下文、删除。
 // 路由：#/sessions/<agent>|<会话 key>
 import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
 import { api, download, enc, fmtTime, go, money } from "../api.ts";
 import { ask, Btn, Card, Empty, Err, Pop, SideList, Split, TextArea, confirmDo, toast, toastErr, useInterval, useLoad } from "../ui.tsx";
-import { useSkin, TabFace, palette, source } from "../skins.tsx";
+import { animatedPreset, characters } from "../../src/appearance.ts";
+import { switchPreset, useSkin, TabFace, palette, source } from "../skins.tsx";
 import { SpeakerLabel, Speaker, Message } from "./common.tsx";
 import { renderMarkdown } from "../md.ts";
 import { A2ADock } from "./a2a.tsx";
@@ -37,20 +41,69 @@ const drafts = new Map<string,{text:string;images:Img[];files:Att[]}>();
 function fresh(id:string) { return id+":webchat:"+Date.now().toString(36); }
 function hidden() { try { return localStorage.getItem("kg-hide-art")==="1"; } catch { return false; } }
 
+function AgentPicker({ agents, agent, choose }: { agents: any[]; agent: string; choose: (id:string)=>void }) {
+  const [open, show] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [runs, refresh] = useLoad(() => api<any[]>("/runs"));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const name = agents.find(a => a.id===agent)?.name || agent;
+  useEffect(()=>{ if(open)void refresh(); },[open]);
+  useEffect(()=>{
+    if(!open)return;
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"){show(false);trigger.current?.focus()}};
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[open]);
+  return <div class="cast" onFocusOut={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) show(false)}}>
+    <button class="agent-trigger" ref={trigger} aria-expanded={open} aria-controls="agent-drawer" onClick={()=>show(!open)}>
+      <TabFace id={agent} name={name}/><strong>{name}</strong><span aria-hidden="true">⌄</span>
+    </button>
+    {open && <>
+      <div class="cast-cover" onClick={()=>show(false)}/>
+      <section id="agent-drawer" aria-label="选择智能体">
+        <header>切换智能体 <small>{agents.length}</small></header>
+        {agents.map(a=><button key={a.id} aria-pressed={a.id===agent} onClick={()=>{show(false);choose(a.id);trigger.current?.focus()}}>
+          <TabFace id={a.id} name={a.name} portrait/>
+          <span><strong>{a.name}</strong><small>{a.external?"外部 · ":""}{runs?.some(r=>r.agent===a.id)?"执行中":runs?"空闲":"状态未知"}</small></span>
+          {a.id===agent&&<b aria-label="当前智能体">✓</b>}
+        </button>)}
+        <header>仅切换当前外观 · {name}</header>
+        <div class="preset-row">
+          {characters.map(id => {
+            const skin = animatedPreset(id);
+            return <button disabled={saving} onClick={async () => {
+              show(false);
+              setSaving(true);
+              try { await switchPreset(agent, id); } catch (e) { toastErr(e); }
+              finally { setSaving(false); }
+            }}>
+              <img class="kg-face" src={source(agent, skin.portrait)} alt="" />{skin.name}
+            </button>;
+          })}
+        </div>
+      </section>
+    </>}
+  </div>
+}
+
 export function Sessions({ arg }: { arg: string }) {
   const [agents] = useLoad(()=>api<any[]>("/agents"));
-  const agent = arg.split("|")[0] || agents?.[0]?.id || "";
+  const available = (agents ?? []).filter(a=>!a.external?.terminal);
+  const requestedId = arg.split("|")[0];
+  const agent = (!agents || available.some(a=>a.id===requestedId)) && requestedId || available[0]?.id || "";
+  useEffect(()=>{if(agent&&agents)window.dispatchEvent(new CustomEvent("kg-agent",{detail:agent}))},[agent,!!agents]);
   const requested = arg.split("|").slice(1).join("|");
   const explicit = requested.startsWith(agent+":") ? requested : "";
   const [hide,setHide] = useState(hidden);
   const [drawer,open] = useState(false);
   const skin = useSkin(agent);
-  const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"}>();
+  const [response, setResponse] = useState<{key: string; kind: "success" | "failure"}>();
+  const [mood,setMood] = useState<{id:string;state:"idle"|"think"|"speak"|"listen"|"tool"}>();
   const name = agents?.find(a=>a.id===agent)?.name || agent;
   if (agent && (explicit || !recent.has(agent))) recent.set(agent,explicit || fresh(agent));
   const key = recent.get(agent) || "";
   const state = mood?.id===key ? mood.state : "idle";
-  const art = skin && source(agent,skin[state] || skin.portrait);
+  const art = skin && source(agent,skin[state==="tool"?"think":state] || skin.portrait);
   const scene = skin && source(agent,skin.scene);
   useEffect(()=>open(false),[arg]);
   const [index, reload, err] = useLoad(async () => ({ agent, list:agent ? await api<any[]>(`/agents/${enc(agent)}/sessions`) : [] }), [agent]);
@@ -65,9 +118,7 @@ export function Sessions({ arg }: { arg: string }) {
     <div class={"studio"+(drawer?" history-open":"")} style={skin?palette(skin):{}}>
       <div class="stage">
         <div class="switcher">
-          <div class="cast">{agents?.map(a=><button key={a.id} aria-pressed={agent===a.id}
-            onClick={()=>select(a.id,recent.get(a.id) || fresh(a.id))}>
-            <TabFace id={a.id} name={a.name}/>{a.name}</button>)}</div>
+          <AgentPicker agents={available} agent={agent} choose={id=>{foreground(id); select(id,recent.get(id) || fresh(id));}}/>
           <button title="会话历史与定时任务消息" aria-expanded={drawer} onClick={()=>open(!drawer)}>历史</button>
           <button title="新对话" onClick={newChat}>＋</button>
           <button class="toggle-art" onClick={()=>{setHide(!hide);try{localStorage.setItem("kg-hide-art",hide?"0":"1");}catch{}}}>{hide?"显示":"隐藏"}立绘</button>
@@ -92,13 +143,13 @@ export function Sessions({ arg }: { arg: string }) {
       </>}>
         <Speaker.Provider value={{id:agent,name,skin}}>
           {key && <Conversation key={key} agent={agent} name={name} skey={key} onChange={reload}
-            mood={state=>setMood({id:key,state})}/>}
+            react={kind=>setResponse({key,kind})} mood={state=>setMood({id:key,state})}/>}
         </Speaker.Provider>
       </Split>
       </div>
-      {!hide && skin && (art || scene) && <figure key={agent} class="portrait">
+      {!hide && skin && (art || scene || skin.model) && <figure key={agent} class="portrait">
         {scene && <img class="scene" src={scene} alt=""/>}
-        {art && <img class="art" src={art} alt={name} onError={e=>{const el=e.currentTarget;const fallback=source(agent,skin.portrait);if(fallback && el.getAttribute("src")!==fallback)el.src=fallback;else el.hidden=true;}}/>}
+        {(art || skin.model) && <Stage session response={response?.key === key ? response : undefined} key={key} id={agent} skin={skin} name={name} state={state} src={k=>source(agent,k)}/>}
         <figcaption><i>✦</i> {skin.name}</figcaption>
       </figure>}
     </div>
@@ -158,7 +209,7 @@ async function readLines(r: Response, on: (o: any) => void) {
  * 订阅会话的实时过程（服务端 Runtime.watchLive）：不管这一轮是网页发的、飞书 / 设备来的、还是 heartbeat / 待办，
  * 打开会话就能看到思考、工具调用和结果、正在生成的回复；中途切走再回来也接得上。断了 2 秒后重连。
  */
-function useLive(base: string, onEnd: () => Promise<void>): [LiveRun | null, boolean] {
+function useLive(base: string, onEnd: (outcome?: "success" | "failure") => Promise<void>): [LiveRun | null, boolean] {
   const [run, setRun] = useState<LiveRun | null>(null);
   // 知不知道她现在忙不忙（刚打开页面、还没连上时不知道，排着的先别发）
   const [known, setKnown] = useState(false);
@@ -171,18 +222,19 @@ function useLive(base: string, onEnd: () => Promise<void>): [LiveRun | null, boo
     const flush = () => { raf = 0; setKnown(true); setRun(cur ? { ...cur, messages: [...cur.messages], partial: { ...cur.partial }, tools: [...cur.tools] } : null); };
     const later = () => { if (!raf) raf = requestAnimationFrame(flush); };
     // 这一轮落盘了：先把历史重新拉回来再收起实时那块，免得中间空一下
-    const finish = (err?: string) => {
+    const finish = (err?: string, confirmed = false) => {
       const was = cur;
       cur = null;
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       if (err && !/终止/.test(err)) toast(err, "err");      // 主人自己点的「停止」不用报错
-      endRef.current().finally(() => { if (!cur || cur === was) flush(); });
+      const outcome = !confirmed || !was || /终止|取消|abort|cancel/i.test(err || "") ? undefined : err ? "failure" : "success";
+      endRef.current(outcome).finally(() => { if (!cur || cur === was) flush(); });
     };
     const handle = (e: any) => {
       if (e.type === "idle") setKnown(true);
       if (e.type === "start") { cur = e.run; later(); }
       else if (e.type === "idle") { if (cur) finish(); }
-      else if (e.type === "end") finish(e.error);
+      else if (e.type === "end") finish(e.error, true);
       else if (!cur) return;
       else if (e.type === "delta") { cur.partial[e.kind as "text" | "thinking"] += e.delta; later(); }
       else if (e.type === "message") { cur.messages.push(e.message); cur.partial = { thinking: "", text: "" }; later(); }
@@ -221,12 +273,17 @@ interface Queued { id: number; text: string; images: Img[]; files: Att[] }
 /** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
 const queues = new Map<string, Queued[]>();
 
-function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood:(v:"idle"|"think"|"listen"|"speak")=>void; agent: string; skey: string; onChange: () => void }) {
+function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kind:"success"|"failure")=>void; name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
   const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const isExternal = !!agents?.find((a) => a.id === agent)?.external;
-  const [run, known] = useLive(base, async () => { await reload(); setPending(null); onChange(); });
+  const cancelled = useRef(false);
+  const [run, known] = useLive(base, async outcome => {
+    if (outcome && !cancelled.current) react(outcome);
+    cancelled.current = false;
+    await reload(); setPending(null); onChange();
+  });
   // 刚发出去、这一轮还没开始（排队 / 整理上下文）时先把自己说的话摆上
   const [pending, setPending] = useState<any>(null);
   const [sending, setSending] = useState(false);
@@ -245,7 +302,17 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
   useLayoutEffect(() => {
     if(box.current && scroll.has(skey)) box.current.scrollTop=scroll.get(skey)!;
   }, [!!s]);
-  useEffect(()=>{mood(run?.partial.text?"speak":run || sending?"think":"idle");},[!!run,!!run?.partial.text,sending]);
+  const director=useRef(new Director(agent,skey)),sequence=useRef(0);
+  useEffect(()=>{
+    const type=run?.tools.length?"tool":run?.partial.text?"speak":run||sending?"think":"idle";
+    const now=performance.now(),d=director.current;
+    d.push({agentId:agent,sessionKey:skey,runId:String(run?.since||""),seq:++sequence.current,source:"session",type},now);
+    if(type==="think"&&d.at(now)==="idle"){
+      const timer=setTimeout(()=>mood("think"),150);
+      return ()=>clearTimeout(timer)
+    }
+    mood(type)
+  },[run?.since,!!run?.partial.text,!!run?.tools.length,sending]);
   useEffect(() => {
     const el = box.current;
     // 鼠标正停在某个详情图标上 / 详情固定着：先别滚
@@ -259,6 +326,7 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
     let taken = false;
     setPending({ role: "user", content: [...images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })), ...(text ? [{ type: "text", text }] : []),
       ...files.map((f) => ({ type: "text", text: `[附件 ${f.name}（${(f.size / 1024).toFixed(1)}KB）]` }))] });
+    cancelled.current = false;
     setSending(true);
     try {
       const r = await fetch("/api/admin/chat?stream=1", {
@@ -269,7 +337,7 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
       taken = true;
       // 过程由 useLive 显示，这里只等结果（出错由实时那边提示）
       await readLines(r, () => {});
-    } catch (e) { toastErr(e); if (!taken) setBack({ text, images, files }); }
+    } catch (e) { toastErr(e); if (!taken) { react("failure"); setBack({ text, images, files }); } }
     setSending(false); setPending(null);
     reload(); onChange();
   };
@@ -298,8 +366,9 @@ function Conversation({ agent, skey, onChange, name, mood }: { name:string; mood
   };
   /** 终止正在跑的这一轮（问题和已经说出口的部分服务端会照样记下、注明被打断） */
   const stop = async () => {
+    cancelled.current = true;
     try { await api("/runs/cancel", { body: { key: `${agent}|${skey}` } }); }
-    catch (e: any) { if (!/已经结束/.test(String(e?.message))) toastErr(e); }
+    catch (e: any) { cancelled.current = false; if (!/已经结束/.test(String(e?.message))) toastErr(e); }
   };
 
   if (!s) return loadError ? <Err msg={loadError}/> : <div class="muted">加载中…</div>;

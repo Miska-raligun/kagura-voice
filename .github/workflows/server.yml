@@ -63,6 +63,8 @@ jobs:
         run: |
           npm ci
           node scripts/build.mjs src/main.ts dist/kagura.cjs
+          node scripts/check-visual-bundle.mjs
+          python ../tools/test_portrait.py
           node scripts/sea.mjs dist/kagura.cjs dist/kagura
           ls -la dist
       - name: 托盘版冒烟（Windows：图形界面子系统，不开控制台也能起服务、写日志、退出）

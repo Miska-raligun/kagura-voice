@@ -1,4 +1,5 @@
-import { Workshop, afterCreate } from "../skins.tsx";
+import {audition} from "../portrait/voice.ts";
+import { TabFace, Workshop, afterCreate } from "../skins.tsx";
 // Agents：新建/复制/删除；基本信息、人设文件（带字数预算）、工具与技能白名单、heartbeat、通信权限
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, chars, enc, go } from "../api.ts";
@@ -17,7 +18,7 @@ export function Agents({ arg }: { arg: string }) {
       <Err msg={err} />
       <ul class="list">{list?.map((a) => (
         <li class={a.id === cur ? "on" : ""} onClick={() => { setCreating(""); go("agents", a.id); }}>
-          <b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.filter((x) => !x.external).map((x) => x.order)) && !a.external ? " · 默认" : ""}{a.external ? " · 外部" : ""}</small>
+          <TabFace id={a.id} name={a.name}/><b>{a.name}</b><small>{a.id}{a.order === Math.min(...list.filter((x) => !x.external).map((x) => x.order)) && !a.external ? " · 默认" : ""}{a.external ? " · 外部" : ""}</small>
         </li>))}</ul>
       <Btn onClick={() => setCreating("own")}>＋ 新建 agent</Btn>
       <Btn onClick={() => setCreating("external")}>＋ 添加外部 agent</Btn>
@@ -92,7 +93,7 @@ function Basic({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   const pname = (p: any) => p?.name || p?.id;
   const preview = async () => {
     const blob = await api<Blob>("/tts", { body: { per: Number(f.per), provider: f.tts_provider || undefined, voice: f.tts_voice || undefined, text: `你好，我是${f.name}。` } });
-    new Audio(URL.createObjectURL(blob)).play();
+    await audition(a.id,blob);
   };
   return (
     <Card>

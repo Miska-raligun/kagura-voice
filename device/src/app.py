@@ -44,6 +44,7 @@ def setup():
     netsvc.set_stream_runner(stream._run_stream_cmd)   # MQTT 收到直播命令时回调
 
     hw._set_led(0, 0, 0)
+    ui.portrait.boot()  # Recover the active look before painting the first frame.
     ui.draw_state("idle")
 
     # ── WiFi 引导：开机 2 秒内按住屏幕强制进入配置界面 ──

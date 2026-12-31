@@ -57,7 +57,7 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
     const [command, ...args] = splitArgs(f.cmd);
     const r = await api("/external", { body: { id: f.id, name: f.name || f.id, cwd: f.cwd, wsl: f.wsl, env: parseEnv(f.env), delegates: who, ...(f.pick === CUSTOM ? { command, args, terminal: f.how === "terminal" } : { registry_id: f.pick }) } });
     toast("已添加，正在连接");
-    await afterCreate(look,r.id);
+    if (!(f.pick === CUSTOM && f.how === "terminal")) await afterCreate(look,r.id);
     done(r.id);
   };
   const how = cur && (f.wsl ? (cur.launch.npx ? "用 WSL 里的 npx 启动" : cur.launch.uvx ? "用 WSL 里的 uvx 启动" : cur.launch.linux ? "第一次用时下载它的程序" : "它没有能在 WSL 里跑的版本") : cur.launch.npx && cat.node ? `用 npx 启动（${cur.launch.npx.package}）` : cur.launch.uvx && cat.uv ? `用 uvx 启动（${cur.launch.uvx.package}）`
@@ -76,7 +76,7 @@ export function NewExternal({ list, done }: { list: any[]; done: (id?: string) =
         {!(f.pick === CUSTOM && f.how === "terminal") && <Field label="谁可以派活给它"><div class="chips">{natives.map((a) => <a class={who.includes(a.id) ? "on" : ""} onClick={() => setWho(who.includes(a.id) ? who.filter((x) => x !== a.id) : [...who, a.id])}>{a.name}</a>)}</div></Field>}
         <Field label="环境变量" wide hint="每行一个 名字=值。用 API Key 登录的填在这里；用账号登录的留空"><TextArea rows={2} mono value={f.env} onInput={(v) => set({ ...f, env: v })} /></Field>
       </div>
-      <Workshop id={f.id} name={f.name} create={look}/>
+      {!(f.pick === CUSTOM && f.how === "terminal") && <Workshop id={f.id} name={f.name} create={look}/>}
       <Btn kind="primary" onClick={create} disabled={!f.pick || !f.id || !f.cwd || (f.pick === CUSTOM && !f.cmd.trim())}>添加</Btn>
     </Card>
   );
@@ -130,6 +130,9 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
     try { await fn(); } catch (e: any) { setErr(String(e?.message ?? e)); }
     setBusy(""); reload();
   };
+  const [queue, refresh] = useLoad(() => api<any>("/tasks"));
+  useInterval(refresh, 10000);
+  const pending = queue?.tasks.filter((t: any) => t.worker === a.id && ["queued", "running"].includes(t.status));
   const test = () => run("test", async () => { await api(`/external/${enc(a.id)}/test`, { body: {} }); toast("连接正常"); await reloadUsage(); });
   // 刚加进来 / 还没连过：自动连一次，好知道登录没有、有哪些模式
   useEffect(() => { if (st && st.state === "stopped" && !st.modes.length && !busy) void test(); }, [!!st]);
@@ -140,6 +143,8 @@ function AcpTab({ a, save }: { a: any; save: (p: any) => Promise<void> }) {
   const ask = st?.modes.find((m: any) => m.value === st.askMode);
   return <>
     <Card title="连接" actions={<>
+      <Btn small onClick={() => go("tasks", "new|" + a.id)}>定时派发</Btn>
+      <Btn small onClick={() => go("tasks")}>待办{pending && " · 排队或进行中 " + pending.length}</Btn>
       <Btn small onClick={test} disabled={!!busy}>{busy === "test" ? "连接中…" : "测试连接"}</Btn>
       {x.registry_id && <Btn small disabled={!!busy} onClick={() => run("update", async () => { const r = await api(`/external/${enc(a.id)}/update`, { body: {} }); toast(r.changed ? `已换到 ${r.version}` : "已经是最新的"); })}>检查更新</Btn>}
       {(st?.state === "running" || st?.state === "starting") && <Btn small disabled={!!busy && st.state === "running"} onClick={() => run("stop", () => api(`/external/${enc(a.id)}/stop`, { body: {} }))}>停止进程</Btn>}</>}>

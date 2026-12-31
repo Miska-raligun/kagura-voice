@@ -66,7 +66,7 @@ function JobTable({ jobs, reload }: { jobs: any[]; reload: () => void }) {
           <tbody>{page.map((j: any) => (
             <tr onClick={() => go("jobs", j.id)}>
               <td>{j.name}{j.kind === "heartbeat" && <small class="tag">heartbeat</small>}{j.source === "openclaw" && <small class="tag">OpenClaw 导入</small>}</td>
-              <td>{j.agent}</td><td>{scheduleText(j.schedule)}</td><td><code>{j.delivery}</code></td>
+              <td>{j.agent}{j.worker && " → " + j.worker}</td><td>{scheduleText(j.schedule)}</td><td><code>{j.delivery}</code></td>
               <td>{j.enabled ? fmtTime(j.retry_at ?? j.next_run) : "—"}</td>
               <td>{j.last_status ? <Badge s={j.last_status} /> : "—"}{j.fail_count > 0 && <small class="over"> ×{j.fail_count}</small>}</td>
               <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={j.enabled} onChange={async (e) => {
@@ -118,7 +118,7 @@ function JobForm({ j, done }: { j?: any; done: () => void }) {
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const s = j?.schedule ?? { kind: "cron", expr: "0 8 * * *" };
   const [f, set] = useState({
-    agent: j?.agent ?? "", name: j?.name ?? "", kind: j?.kind ?? "agentTurn", session: j?.session ?? "isolated",
+    agent: j?.agent ?? "", worker: j?.worker ?? "", name: j?.name ?? "", kind: j?.kind ?? "agentTurn", session: j?.session ?? "isolated",
     message: j?.message ?? "", delivery: j?.delivery ?? "none", active_hours: j?.active_hours ?? "", idle_only: j?.idle_only ?? false,
     max_retries: j?.max_retries ?? 2, model: j?.model ?? "",
     skind: s.kind, at: s.kind === "at" ? toLocalInput(s.at) : toLocalInput(Date.now() / 1000 + 3600),
@@ -129,7 +129,7 @@ function JobForm({ j, done }: { j?: any; done: () => void }) {
     : f.skind === "every" ? { kind: "every", every_secs: Number(f.every) * 60 } : { kind: "cron", expr: f.expr, ...(f.tz ? { tz: f.tz } : {}) };
   const submit = async () => {
     const body: any = { name: f.name, schedule: schedule(), message: f.message, delivery: f.delivery, active_hours: f.active_hours, idle_only: f.idle_only, max_retries: Number(f.max_retries), model: f.model };
-    if (!hb) Object.assign(body, { kind: f.kind, session: f.session });
+    if (!hb) Object.assign(body, { kind: f.kind, session: f.session, worker: f.kind === "agentTurn" ? f.worker : "" });
     if (j) await api(`/jobs/${enc(j.id)}`, { method: "PATCH", body });
     else await api("/jobs", { body: { ...body, agent: f.agent || agents?.[0]?.id } });
     toast("已保存");
@@ -148,6 +148,9 @@ function JobForm({ j, done }: { j?: any; done: () => void }) {
         {f.skind === "every" && <Field label="每隔（分钟）"><Input type="number" value={f.every} onInput={(v) => set({ ...f, every: v })} /></Field>}
         {f.skind === "cron" && <Field label="cron（分 时 日 月 周）" hint="如 0 8 * * *（每天 8 点）"><Input value={f.expr} onInput={(v) => set({ ...f, expr: v })} /></Field>}
         {f.skind === "cron" && <Field label="时区" hint="留空为服务器时区"><Input value={f.tz} onInput={(v) => set({ ...f, tz: v })} placeholder="Asia/Shanghai" /></Field>}
+        {!hb && f.kind === "agentTurn" && <Field label="执行者" hint={f.worker ? "请选择原生 agent 作为委托人。到点加入待办，每个执行者每 5 小时最多 3 条。静默期结束后按待办设置汇报。" : ""}>
+          <Select value={f.worker} onChange={worker => set({ ...f, worker })} options={[["", "自己做"], ...(agents ?? []).filter(a => a.external && !a.external.terminal).map(a => [a.id, a.name] as [string, string])]} />
+        </Field>}
         {!hb && <Field label="类型"><Select value={f.kind} onChange={(v) => set({ ...f, kind: v })} options={[["agentTurn", "agentTurn"], ["systemEvent", "systemEvent"]]} /></Field>}
         {!hb && <Field label="会话" hint="isolated 每次全新上下文；main 共享日常上下文"><Select value={f.session} onChange={(v) => set({ ...f, session: v })} options={[["isolated", "isolated（独立）"], ["main", "main（主会话）"]]} /></Field>}
         <Field label="投递到"><DeliveryPicker value={f.delivery} onChange={(v) => set({ ...f, delivery: v })} /></Field>
@@ -196,7 +199,7 @@ function JobDetail({ j, reload }: { j: any; reload: () => void }) {
         </div></div>
       <Card>
         <dl class="kv">
-          <dt>agent</dt><dd>{j.agent}</dd><dt>时间</dt><dd>{scheduleText(j.schedule)}</dd>
+          <dt>agent</dt><dd>{j.agent}{j.worker && " → " + j.worker}</dd><dt>时间</dt><dd>{scheduleText(j.schedule)}</dd>
           <dt>类型 / 会话</dt><dd>{j.kind} / {j.session}</dd><dt>投递</dt><dd><code>{j.delivery}</code></dd>
           <dt>活跃时段</dt><dd>{j.active_hours || "全天"}</dd><dt>状态</dt><dd>{j.enabled ? "启用" : "暂停"} · 下次 {fmtTime(j.retry_at ?? j.next_run)}</dd>
           <dt>指令</dt><dd class="pre">{j.message || "（默认 heartbeat 提示）"}</dd>

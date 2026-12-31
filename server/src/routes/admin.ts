@@ -1,3 +1,6 @@
+import {installModel,runtime as cubismRuntime} from "../visual/model.ts";
+import {Follow} from "../visual/follow.ts";
+import {Jobs} from "../visual/jobs.ts";
 // 管理接口 /api/admin/*（§7 的后端；页面在 M8）。**只允许本机访问**：来源不是 127.0.0.1 / ::1 一律 403。
 // 设备接口照常监听局域网，/monitor 保持原样（局域网 + API_TOKEN）。
 import { VERSION } from "../cli.ts";
@@ -6,8 +9,9 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readConfigFile } from "../config.ts";
+import { packagedFrames } from "../visual/bundled.ts";
 import { readSkins, saveSkin, imageType, imageService, generate } from "../skins.ts";
-import { localId } from "../appearance.ts";
+import { baseSkin, bundledCharacter, localId } from "../appearance.ts";
 import { bytes, json, viaProxy, type Req, type Res, type Router } from "../http/router.ts";
 import type { Ctx } from "../ctx.ts";
 import type { AgentSystem } from "../agent/system.ts";
@@ -199,8 +203,57 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   }));
   get("/api/admin/models", () => json({ default: models.defaultRef(), cheap: models.cheapRef(), models: models.list() }));
 
+  get("/api/admin/appearance/presets/<id>", req => {
+    const id = req.params.id;
+    if (id !== "kagura" && id !== "rin") return json({ error: "没有这个预设" }, 404);
+    return json(packagedFrames(id));
+  });
   get("/api/admin/appearance", () => json({ service: imageService() }));
   post("/api/admin/appearance/generate", async req => json(await generate(req.json())));
+  const follow=new Follow(ctx,id=>agentOr404(id).dir);
+  get("/api/admin/appearance/targets", () => json(registry.list().filter(a => !a.external?.terminal).map(a => {
+    const saved = readSkins(a.dir)[0];
+    const skin = saved?.skin ?? baseSkin(a.id);
+    return { id: a.id, name: a.name, skin: skin.name, ready: !!saved?.core || !!bundledCharacter(skin) };
+  })));
+  const policy="/api/admin/devices/<id>/visual";
+  get(policy, req => {
+    const id = req.params.id;
+    const target = follow.get(id);
+    let actions: string[] = [], frameCount = 0;
+    if (target.manifestHash) {
+      try {
+        const manifest = follow.target(id);
+        if ("body" in manifest) {
+          const files = JSON.parse(manifest.body).files;
+          actions = Object.keys(files);
+          frameCount = new Set(Object.values<string[]>(files).map(f => f[0])).size;
+        }
+      } catch { /* Keep recovery controls available even after a missing package. */ }
+    }
+    return json({ ...target, actions, frameCount, capable: ctx.hb.devices.get(id)?.data.visual === 1 });
+  });
+  post(policy,req=>json(follow.configure(req.params.id,req.json())));
+  post(policy+"/select",req=>json(follow.choose(req.params.id,req.json().owner,req.json().agent)));
+  r.get("/device/visual/<id>",req=>json(follow.target(req.params.id)));
+  r.get("/device/visual/<id>/<hash>",req=>bytes(follow.target(req.params.id,req.params.hash) as Buffer,"image/jpeg"));
+  r.post("/device/visual/<id>",req=>{
+   try{return json(follow.ack(req.params.id,req.json()))}catch{return json({error:"stale selection"},409)}
+  });
+  const modelUpload="/api/admin/appearance/model";
+  r.localLimits.set(modelUpload,32*1024*1024);
+  post(modelUpload,req=>json(installModel(agentOr404(req.query.get("agent")||"").dir,req.body)));
+  get("/api/admin/appearance/runtime",()=>bytes(cubismRuntime(),"application/javascript",{"Cache-Control":"no-store"}));
+  get("/api/admin/agents/<id>/models/<model>/<file>",req=>{
+    const {model,file,id}=req.params;
+    if(!localId(model)||!(file==="index"||localId(file)))return json({},404);
+    const f=path.join(agentOr404(id).dir,"models",model,file==="index"?"index.json":file);
+    return bytes(fs.readFileSync(f),file==="index"?"application/json":"application/octet-stream",{"X-Content-Type-Options":"nosniff"})
+  });
+  const jobs = new Jobs(path.join(ctx.cfg.dataDir,"appearance-jobs"));
+  post("/api/admin/appearance/jobs", req=>json(jobs.start(req.json())));
+  get("/api/admin/appearance/jobs/<id>", req=>json(jobs.get(req.params.id)));
+  post("/api/admin/appearance/jobs/<id>/cancel", req=>json(jobs.cancel(req.params.id)));
   const skins = "/api/admin/agents/<id>/skins";
   get(skins, req => json(readSkins(agentOr404(req.params.id).dir)));
   post(skins, req => json(saveSkin(agentOr404(req.params.id).dir, req.json())));
@@ -496,7 +549,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
   post("/api/admin/tasks", (req) => {
     const d = req.json() ?? {};
-    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? ""), trusted: true, source: "admin", worker: d.worker ? String(d.worker) : undefined }), 201);
+    return json(tq().add({ agent: String(d.agent ?? registry.default().id), title: d.title, detail: d.detail, run_at: runAt(d.run_at), origin: String(d.origin ?? (d.worker ? "webchat" : "")), trusted: true, source: "admin", worker: d.worker ? String(d.worker) : undefined }), 201);
   });
   patch("/api/admin/tasks/<id>", (req) => {
     const d = req.json() ?? {};
@@ -597,6 +650,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const roleId = d.role !== undefined ? String(d.role) : agentOr404(String(d.agent)).device_role;
     const role = ctx.roles.set(req.params.id, roleId);
     if (!role) return json({ error: "没有这个角色" }, 400);
+    follow.pause(req.params.id);
     if (ctx.mqtt.ok) {
       ctx.mqtt.publish(`kagura/cmd/${req.params.id}`, { action: "role", role: role.id });
       if (d.greet ?? true) await ctx.sendPush(ctx.roles.greeting(role), req.params.id, null, { fixed: true }).catch(() => false);

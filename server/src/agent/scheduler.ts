@@ -19,6 +19,7 @@ export type Schedule =
   | { kind: "cron"; expr: string; tz?: string };
 
 export interface Job {
+  worker?: string;
   id: string; agent: string; name: string; enabled: boolean;
   schedule: Schedule;
   kind: "agentTurn" | "systemEvent" | "heartbeat";
@@ -106,6 +107,7 @@ export class Scheduler {
   private timer: NodeJS.Timeout | null = null;
   private running = new Set<string>();
 
+  tasks?: import("./tasks.ts").TaskQueue;
   constructor(file: string, private rt: Runtime, private agents: AgentRegistry, private host: SchedulerHost) {
     this.db = new DatabaseSync(file);
     this.db.exec(`
@@ -136,6 +138,7 @@ export class Scheduler {
     const t = nowS();
     const j: Job = {
       id: input.id || crypto.randomUUID().slice(0, 8),
+      ...(input.worker ? { worker: input.worker } : {}),
       agent: input.agent, name: String(input.name || "未命名任务").slice(0, 80),
       enabled: input.enabled ?? true,
       schedule: validateSchedule(input.schedule),
@@ -162,6 +165,10 @@ export class Scheduler {
   }
 
   private check(j: Job) {
+    if (j.worker) {
+      const ext = this.agents.get(j.worker)?.external;
+      if (j.kind !== "agentTurn" || j.untrusted || this.agents.get(j.agent)?.external || !ext || ext.terminal || (j.source !== "admin" && !this.agents.canContact(j.agent,j.worker))) throw Error("不可使用该外部执行者，请检查任务类型和授权");
+    }
     if (!["agentTurn", "systemEvent", "heartbeat"].includes(j.kind)) throw new Error("kind 只能是 agentTurn / systemEvent / heartbeat");
     if (!["main", "isolated"].includes(j.session)) throw new Error("session 只能是 main / isolated");
     if (!DELIVERY_RE.test(j.delivery)) throw new Error("delivery 只能是 none / webchat / auto（自动挑设备） / device:<设备id> / feishu|qq|onebot:<账号>:<聊天id>");
@@ -174,7 +181,7 @@ export class Scheduler {
     if (!j) return null;
     const next: Job = { ...j };
     // untrusted 只能被设上、不能被 agent 摘掉（管理界面编辑会显式传 false）
-    for (const k of ["name", "enabled", "kind", "session", "message", "delivery", "active_hours", "idle_only", "max_retries", "model", "untrusted"] as const) {
+    for (const k of ["name", "enabled", "worker", "kind", "session", "message", "delivery", "active_hours", "idle_only", "max_retries", "model", "untrusted"] as const) {
       if (k in patch && (patch as any)[k] !== undefined) (next as any)[k] = (patch as any)[k];
     }
     if (patch.schedule) {
@@ -295,6 +302,15 @@ export class Scheduler {
           this.save(cur);
           return finish("deferred", { error: "设备正在对话，稍后再试" });
         }
+      }
+      if (j.worker) {
+        this.check(j);
+        if (!this.tasks) throw Error("待办队列未启用");
+        const task = this.tasks.add({agent:j.agent, worker:j.worker, title:j.name, detail:j.message, run_at:t,
+          source:j.source==="admin"?"admin":"agent", origin:j.delivery==="none"?"webchat":j.delivery});
+        if (trigger === "schedule") this.reschedule(j,t,"ok");
+        else this.mark(j.id,{last_run:t,last_status:"ok"});
+        return finish("ok",{output:"已排入外部待办 "+task.id+" → "+j.worker});
       }
       const r = await this.runAgent(j);
       const silent = SILENT_RE.test(r.text) || !r.text;

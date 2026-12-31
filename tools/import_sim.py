@@ -359,6 +359,48 @@ for _depth_ok in (True, False):
           % ("(按通道查深度)" if _depth_ok else "(按时间估)", len(_pcm) // 320 + 1,
              snd.stream_summary()))
 
+# 流式回复只在扬声器等待间隙取样，不覆盖在播 PCM，停播恢复闭口。
+import tempfile
+_saved_gc, _saved_last = ui.gc, ui.portrait.last
+with tempfile.TemporaryDirectory() as _dir:
+    ui.gc = types.SimpleNamespace(mem_free=lambda: 2*1024*1024)
+    for _index in range(4):
+        _filename = os.path.join(_dir, str(_index))
+        ui.portrait.last = _filename
+        with open(_filename, "wb") as _f:
+            _f.write(b"jpeg")
+        assert ui._background_data(_filename, "playing") == b"jpeg"
+        if _index == 0:
+            os.remove(_filename)
+            assert ui._background_data(_filename, "playing") == b"jpeg"
+    assert len(ui._mouth_cache)==3
+    ui.gc.mem_free = lambda: 120000
+    ui._background_data(_filename, "playing")
+    assert not ui._mouth_cache
+ui.gc, ui.portrait.last = _saved_gc, _saved_last
+_before = ui.portrait.active, ui.portrait.last
+ui.portrait.active = {"idle": ["a"*64, 10, 4000], "speak": ["b"*64, 10, 800]}
+ui.portrait.last = ui.portrait.asset("c"*64)
+assert list(ui._backgrounds("playing", ui.portrait.last, "img_playing")) == [
+    ui.portrait.asset(d*64) for d in "cba"]
+ui.portrait.active, ui.portrait.last = _before
+_old_visual = ui.portrait.active, ui.portrait.owner, ui.visual_tick, ui.draw_state
+ui.portrait.active, ui.portrait.owner = {"idle": True}, "playing"
+_levels = []
+ui.visual_tick = lambda: _levels.append(ui._vis_level)
+ui.draw_state = lambda *_: _levels.append(ui._vis_level)
+cfg.STREAM_BLOCK_BYTES = 16000
+snd.Speaker = _QSpeaker(depth_ok=True)
+_audio = (_tone(0, 3200, 0) + _tone(8000, 4800, 0)) * 3
+_stream = hw.make_wav_header(len(_audio)) + _audio
+assert snd.stream_play(_FakeResp(_stream)) == len(_stream)
+assert bytes(snd.Speaker.out) == _audio and not snd.Speaker.overwritten
+assert max(_levels) > .58 and _levels[-1] == 0 and 0 in _levels[:-1]
+assert not snd.last_play["gaps"]
+ui.portrait.active, ui.portrait.owner, ui.visual_tick, ui.draw_state = _old_visual
+cfg.STREAM_BLOCK_BYTES = 320
+print("  snd.stream_play 口型随 PCM 切换，停播归零 ✓")
+
 # 固件内存 playWav 不出声：自动退回落盘，文件要与源 WAV 一致，之后不再尝试
 cfg.PLAY_PATH = _tmp
 snd.Speaker = _QSpeaker(silent=True)
