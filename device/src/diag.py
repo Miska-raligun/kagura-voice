@@ -46,10 +46,10 @@ _mqtt_ok     = False
 _net_dot     = None    # 屏幕右上角状态点当前色: 'g'/'y'/'r'
 
 
-_pwr_last    = None    # USB 供电状态（isCharging）上次采样值
-
-
-_pwr_persist_last = 0  # 上次把供电翻转写进 flash 的时间（满电涓流会一直翻）
+_pwr_persist_last = None
+_pwr_last = _pwr_at = _pwr_save = _pwr_previous = None
+_pwr_min = _pwr_max = "?"
+_pwr_flips = _pwr_n = 0
 
 
 _boot_ticks  = time.ticks_ms()
@@ -123,11 +123,88 @@ def _draw_net_dot(state):
             pass
 
 
+def _power_read(method, limit):
+    # 不同 UIFlow2 版本提供的接口不同。保留原始 0（无输入或 ADC 无效），缺失用 ?。
+    try:
+        value = int(getattr(M5.Power, method)())
+        if 0 <= value <= limit:
+            return value
+    except Exception:
+        pass
+    return "?"
+
+
+def _power_tick():
+    """只读采样。充电标志只表示正在充电，和外部供电分开记录。"""
+    global _pwr_last, _pwr_at, _pwr_save, _pwr_min, _pwr_max, _pwr_flips, _pwr_n, _pwr_persist_last
+    ms = time.ticks_ms()
+    sleep = int(cfg.St.sleeping)
+    prev = _pwr_last
+    if prev and sleep == prev[3] and time.ticks_diff(ms, _pwr_at) < 2000:
+        return
+    _pwr_at = ms
+    usb = _power_read("getVBUSVoltage", 15000)
+    mv = _power_read("getBatteryVoltage", 6000)
+    chg = _power_read("isCharging", 1)
+    bat = _power_read("getBatteryLevel", 100)
+    _pwr_last = (usb, mv, chg, sleep, bat)
+    _pwr_n += 1
+    if usb != "?":
+        _pwr_min = usb if _pwr_min == "?" else min(_pwr_min, usb)
+        _pwr_max = usb if _pwr_max == "?" else max(_pwr_max, usb)
+    if prev and chg != "?" and prev[2] != "?" and chg != prev[2]:
+        _pwr_flips += 1
+    event = ""
+    if not prev:
+        event = "start"
+    elif sleep != prev[3]:
+        event = "sleep" if sleep else "wake"
+    elif usb != "?" and prev[0] != "?" and bool(usb) != bool(prev[0]):
+        event = "vbus"
+    elif bat == 100 and prev[4] != 100:
+        event = "full"
+    low_stop = prev and prev[2] == 1 and chg == 0 and bat != "?" and bat < 95
+    if low_stop and (_pwr_persist_last is None or time.ticks_diff(ms, _pwr_persist_last) >= 600000):
+        _pwr_persist_last = ms
+        dbg("power: charge-stop " + _power_line())
+        _persist_dbg("power-change")
+    if event:
+        dbg("power: {} {} prevUSB={} prevBatMV={}".format(
+            event, _power_line(), prev[0] if prev else "?", prev[1] if prev else "?"))
+
+    # 上次快照单独存放，不用满电翻转挤占 crash.log。普通快照间隔 5 分钟，
+    # 重点事件最多每分钟一次。未满电停充仍保留原有的 10 分钟限频日志。
+    if _pwr_previous:
+        return  # 首次心跳确认前，保留上次快照，避免连续重启覆盖现场
+    if _pwr_save is None or time.ticks_diff(ms, _pwr_save) >= (60000 if event or low_stop else 300000):
+        _pwr_save = ms
+        try:
+            path = cfg.data("power.last")
+            line = "{} {}".format(clock.get_local_time_header() or "--", _power_line())
+            with open(path + ".tmp", "w") as f:
+                if f.write(line) != len(line):
+                    return
+            uos.rename(path + ".tmp", path)
+        except Exception as e:
+            dbg("power: save failed {}".format(e))
+
+
+def _power_line():
+    usb, mv, chg, sleep, bat = _pwr_last
+    return "up={}s usbMV={} batMV={} bat={}% chg={} sleep={} usbRange={}-{} flips={} n={}".format(
+        time.ticks_diff(_pwr_at, _boot_ticks) // 1000, usb, mv, bat, chg, sleep,
+        _pwr_min, _pwr_max, _pwr_flips, _pwr_n)
+
+
 def net_watch_tick():
     """主循环调用：15s 一次连通性自检。WiFi 掉线自动重连（30s 退避），
     状态变化写 dbg 日志并更新屏幕状态点。"""
     global _net_last_check, _wifi_reconnect_last, _wifi_was_ok, _net_dot
     now = time.time()
+    try:
+        _power_tick()
+    except Exception:
+        pass  # 诊断失败不能打断网络自愈
     if now - _net_last_check < cfg._NET_CHECK_IVL:
         return
     _net_last_check = now
@@ -160,26 +237,6 @@ def net_watch_tick():
     if dot != _net_dot and not cfg.St.sleeping:
         _draw_net_dot(dot)
     globals()["_net_dot"] = dot
-
-    # ── 供电监视（LRN 7/30：夜间"关机"疑似断电/掉电，非软件）──
-    # USB 供电状态翻转立即记录并持久化——如果设备靠电池残喘，哪怕只有
-    # 几十秒，flash 里也会留下"断电时刻"的证据。
-    global _pwr_last, _pwr_persist_last
-    try:
-        chg = M5.Power.isCharging()
-        if _pwr_last is not None and chg != _pwr_last:
-            bat = M5.Power.getBatteryLevel()
-            dbg("power: charging {}->{} bat={}%".format(_pwr_last, chg, bat))
-            # 满电后充电状态会自己每几十秒翻一次（涓流充电），条条都持久化
-            # 就是往 flash 上刷噪声：8/11 那份崩溃日志 8KB 全被它占满，
-            # 真正的死因一个字都没带回来。只有"掉电嫌疑"才值得写 flash——
-            # 电量没满却停了充电，且距上次持久化超过 10 分钟。
-            if (not chg) and bat < 95 and now - _pwr_persist_last > 600:
-                _pwr_persist_last = now
-                _persist_dbg("power-change")
-        _pwr_last = chg
-    except Exception:
-        pass
 
     # ── 自愈升级（LRN 7/29：WiFi 驱动 wedge 后软重连 4h 无效，断电才恢复）──
     # 失联 10 分钟：WiFi 栈整个关掉重建（active False→True），比裸 connect 更狠；
@@ -224,7 +281,7 @@ def net_watch_tick():
 def heartbeat_tick():
     """主循环调用：每分钟向服务端上报状态 + 增量诊断日志。
     交互中(busy)或 WiFi 断开时跳过，不阻塞语音流程。"""
-    global _hb_last, _dbg_sent
+    global _hb_last, _dbg_sent, _pwr_min, _pwr_max, _pwr_flips, _pwr_n, _pwr_previous
     now = time.time()
     if now - _hb_last < cfg._HB_INTERVAL or cfg.St.busy or not _wifi_ok():
         return
@@ -257,9 +314,13 @@ def heartbeat_tick():
         payload["chg"] = M5.Power.isCharging()
     except Exception:
         pass
-    new_logs = _dbg_buf[_dbg_sent:]
+    new_logs = _dbg_buf[_dbg_sent:][-20:]  # 两条电源快照不占用原有的 20 条事件配额
+    if _pwr_previous:
+        new_logs.append("power: previous " + _pwr_previous)
+    if _pwr_last:
+        new_logs.append("power: sample " + _power_line())
     if new_logs:
-        payload["logs"] = new_logs[-20:]
+        payload["logs"] = new_logs
     try:
         resp = urequests.post(
             cfg.SERVER_BASE + "/heartbeat",
@@ -277,6 +338,14 @@ def heartbeat_tick():
         resp.close()
         if ok:
             _dbg_sent = len(_dbg_buf)
+            if _pwr_previous:
+                _pwr_previous = None
+                try:
+                    uos.remove(cfg.data("power.last"))
+                except OSError:
+                    pass
+            _pwr_min = _pwr_max = "?"
+            _pwr_flips = _pwr_n = 0
             globals()["_last_server_ok"] = now
             globals()["_hb_ok"] = True
             cfg.St.last_ok_ms = time.ticks_ms()   # 死人开关的判据，见 hw._deadman_check
@@ -386,6 +455,12 @@ def _boot_report():
     作用：1) 服务端能记录设备每次重启的时间点；2) 崩溃堆栈自动送达
     服务端 crash_reports/，无需 USB 连接取证。失败静默，不阻塞启动。
     """
+    global _pwr_previous
+    try:
+        with open(cfg.data("power.last"), "r") as f:
+            _pwr_previous = f.read(160)
+    except Exception:
+        pass
     log = ""
     try:
         with open(cfg.data("crash.log"), "r") as f:
@@ -402,6 +477,7 @@ def _boot_report():
         cause = machine.reset_cause()
     except Exception:
         cause = -1
+    dbg("power: boot reset_cause={} crash_chars={}".format(cause, len(log)))
     try:
         resp = urequests.post(
             cfg.SERVER_BASE + "/crash-report",
