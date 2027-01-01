@@ -8,6 +8,7 @@ import time
 import gc
 
 import cfg
+import charge
 import scd40
 import hw
 import clock
@@ -41,6 +42,7 @@ def setup():
     # 单文件时代这些都是直接调用；拆成模块后 snd→netsvc、netsvc→stream
     # 会成环（tools/check_split.py 直接拦），所以改成在这里注入。
     cfg.ensure_dirs()
+    charge.boot()
     snd.set_pump(netsvc.mqtt_check)              # 播放/取景期间维持 MQTT
     netsvc.set_stream_runner(stream._run_stream_cmd)   # MQTT 收到直播命令时回调
 

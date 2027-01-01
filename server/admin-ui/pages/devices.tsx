@@ -1,3 +1,4 @@
+import { Charge } from "./charge.tsx";
 import {control,route,windowId} from "../portrait/follow.ts";
 // 设备：绑定哪个 agent、在线状态与遥测、设备日志、崩溃报告、最近一条录音试听；监控页（拍照/直播/定时拍照）嵌入
 import { useState } from "preact/hooks";
@@ -58,6 +59,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
             <p class="muted">切换到对应角色后播放。</p>
             <table><tbody>{d.held.map((h: any) => <tr><td>{h.agent}</td><td class="muted">{fmtTime(h.at)}</td><td>{h.text.slice(0, 80)}</td></tr>)}</tbody></table>
           </Card>))}
+        {devs?.filter(d => d.id === cur && d.kind === "board").map(d => <Charge key={d.id + ":" + (d.charge?.desired?.rev ?? d.charge?.policy?.rev ?? "-")} d={d} reload={reload} />)}
         {devs?.find(d=>d.id===cur)?.kind==="board"&&<VisualFollow key={cur} d={devs.find(d=>d.id===cur)} roles={roles??[]}/>}
         {cur && <DeviceLogs id={cur} />}
       </>}

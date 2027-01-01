@@ -1,3 +1,4 @@
+import { saveCharge, readCharge, chargeSamples } from "../charge.ts";
 import {installModel,runtime as cubismRuntime} from "../visual/model.ts";
 import {Follow} from "../visual/follow.ts";
 import {Jobs} from "../visual/jobs.ts";
@@ -612,6 +613,8 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     const held = (id: string) => (ctx.outbox?.heldFor(id) ?? []).map((h) => ({ agent: h.agentId, text: h.text, at: h.at }));
     const boards = [...ctx.hb.devices.entries()].map(([id, rec]) => ({
       id, kind: "board", name: "", agent: ctx.roles.get(id).agent, role: ctx.roles.get(id).id, online: t - rec.ts < 200, secs_ago: Math.trunc(t - rec.ts) as number | null,
+      charge: rec.data.charge?.v === 1 ? { ...rec.data.charge, charging: rec.data.chg,
+        desired: readCharge(ctx.cfg.dataDir, id), history: chargeSamples(id) } : null,
       bat: rec.data.bat ?? null, rssi: rec.data.rssi ?? null, heap: rec.data.heap ?? null, wdt: rec.data.wdt ?? null,
       // 音量：心跳里的 vol（0.1~1.0）；刚在这里调过、下一次心跳还没来的，先显示调成的值
       vol: volSet.get(id) ?? (typeof rec.data.vol === "number" ? Math.round(rec.data.vol * 100) : null),
@@ -626,6 +629,18 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     return [...boards, ...phones];
   };
   get("/api/admin/devices", () => json(deviceList()));
+  post("/api/admin/devices/<id>/charge", (req) => {
+    const id = req.params.id;
+    const rec = ctx.hb.devices.get(id);
+    const c = rec?.data.charge;
+    if (!rec || c?.v !== 1 || c.supported !== true) return json({ error: "请先更新设备代码并确认 UIFlow 支持充电控制" }, 409);
+    const body = req.json();
+    const once = body?.once === true;
+    if (once && (Date.now()/1000 - rec.ts > 120 || !(c.usb >= 3900) || !(rec.data.bat < 100)))
+      return json({ error: "临时充满需要设备在线、接通 USB 且电量低于 100%" }, 409);
+    const saved = saveCharge(ctx.cfg.dataDir, id, body, once);
+    return saved ? json(saved) : json({ error: "阈值需为 20–100 的整数，至少相差 5 个百分点" }, 400);
+  });
   /** CoreS3 音量：level 10~100（%）。MQTT 下发设备就地生效并存进 flash；test = 调完用当前角色的声音说一句试听 */
   post("/api/admin/devices/<id>/volume", async (req) => {
     const d = req.json() ?? {};

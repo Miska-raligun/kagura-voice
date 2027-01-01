@@ -1,3 +1,4 @@
+import { readCharge, chargeSamples } from "../charge.ts";
 import { registerEnvironment } from "./environment.ts";
 import {Follow} from "../visual/follow.ts";
 // 推送、远程拍照、设备诊断（心跳/崩溃上报/状态）、在家状态、摇一摇与触摸、杂项。
@@ -118,11 +119,17 @@ export function registerDevice(r: Router, ctx: Ctx) {
     delete d.environment;
     ctx.hb.beat(dev, d, logs);
     ctx.noteDevice(dev, req.remoteAddr);
+    const reply: { status: string; visual?: boolean; charge?: unknown } = { status: "ok" };
+    if (d.charge?.v === 1) {
+      chargeSamples(dev, d);
+      const wanted = readCharge(ctx.cfg.dataDir, dev);
+      if (wanted && wanted.rev !== d.charge.policy?.rev && d.charge.supported === true) reply.charge = wanted;
+    }
     if(d.visual===1){
      const f=new Follow(ctx,()=>"");
-     if(f.reconcile(dev,d.visual_seq,d.visual_hash))return json({status:"ok",visual:true})
+     if(f.reconcile(dev,d.visual_seq,d.visual_hash)) reply.visual = true;
     }
-    return json({ status: "ok" });
+    return json(reply);
   });
 
   r.get("/device-status", () => {

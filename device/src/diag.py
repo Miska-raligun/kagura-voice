@@ -13,6 +13,7 @@ import uos
 import requests as urequests
 
 import cfg
+import charge
 import scd40
 import hw
 import clock
@@ -44,12 +45,6 @@ _mqtt_ok     = False
 
 
 _net_dot     = None    # 屏幕右上角状态点当前色: 'g'/'y'/'r'
-
-
-_pwr_last    = None    # USB 供电状态（isCharging）上次采样值
-
-
-_pwr_persist_last = 0  # 上次把供电翻转写进 flash 的时间（满电涓流会一直翻）
 
 
 _boot_ticks  = time.ticks_ms()
@@ -131,6 +126,7 @@ def net_watch_tick():
     if now - _net_last_check < cfg._NET_CHECK_IVL:
         return
     _net_last_check = now
+    charge.tick(dbg)
 
     wifi_ok = _wifi_ok()
     if wifi_ok != _wifi_was_ok:
@@ -160,26 +156,6 @@ def net_watch_tick():
     if dot != _net_dot and not cfg.St.sleeping:
         _draw_net_dot(dot)
     globals()["_net_dot"] = dot
-
-    # ── 供电监视（LRN 7/30：夜间"关机"疑似断电/掉电，非软件）──
-    # USB 供电状态翻转立即记录并持久化——如果设备靠电池残喘，哪怕只有
-    # 几十秒，flash 里也会留下"断电时刻"的证据。
-    global _pwr_last, _pwr_persist_last
-    try:
-        chg = M5.Power.isCharging()
-        if _pwr_last is not None and chg != _pwr_last:
-            bat = M5.Power.getBatteryLevel()
-            dbg("power: charging {}->{} bat={}%".format(_pwr_last, chg, bat))
-            # 满电后充电状态会自己每几十秒翻一次（涓流充电），条条都持久化
-            # 就是往 flash 上刷噪声：8/11 那份崩溃日志 8KB 全被它占满，
-            # 真正的死因一个字都没带回来。只有"掉电嫌疑"才值得写 flash——
-            # 电量没满却停了充电，且距上次持久化超过 10 分钟。
-            if (not chg) and bat < 95 and now - _pwr_persist_last > 600:
-                _pwr_persist_last = now
-                _persist_dbg("power-change")
-        _pwr_last = chg
-    except Exception:
-        pass
 
     # ── 自愈升级（LRN 7/29：WiFi 驱动 wedge 后软重连 4h 无效，断电才恢复）──
     # 失联 10 分钟：WiFi 栈整个关掉重建（active False→True），比裸 connect 更狠；
@@ -257,6 +233,7 @@ def heartbeat_tick():
         payload["chg"] = M5.Power.isCharging()
     except Exception:
         pass
+    payload["charge"] = charge.status()
     new_logs = _dbg_buf[_dbg_sent:]
     if new_logs:
         payload["logs"] = new_logs[-20:]
@@ -270,7 +247,9 @@ def heartbeat_tick():
         ok = resp.status_code == 200
         if ok:
             try:
-                if resp.json().get("visual"):
+                reply = resp.json()
+                charge.receive(reply.get("charge"))
+                if reply.get("visual"):
                     portrait.due = True
             except Exception:
                 pass
