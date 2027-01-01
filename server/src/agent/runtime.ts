@@ -65,6 +65,7 @@ export interface RunRequest {
   voiceDelivery?: boolean;
   /** 在 agent 白名单之上再收窄一层 */
   toolAllow?: (name: string) => boolean;
+  resumeFrom?: number; // 管理页续做时锁定上一轮末条消息
   noThink?: boolean;
   timeoutSecs?: number;
   /** 这一轮的总时长上限（秒），覆盖全局 max_secs（待办可以跑得比对话久） */
@@ -356,6 +357,13 @@ export class Runtime {
     }
     try {
       const res = await this.sessions.serial(key, async () => {
+        // 在会话锁内检查，双击、另一端已续做或清空后都不能接错轮次。
+        if (req.resumeFrom !== undefined) {
+          const tail = this.store(req.agentId).transcript(req.sessionKey, 1)[0];
+          if (!tail || tail.compacted || tail.id !== req.resumeFrom || !(tail.msg as any).kctx?.resumable || this.agents.get(req.agentId)?.external)
+            throw new Error("会话已变化或无法续做，请刷新后核对最新进度");
+          req = { ...req, noThink: !!(tail.msg as any).kctx.reasoningLimited };
+        }
         // 外部 agent 一轮可能跑一两个小时、不占自己的模型：不占并发名额；上下文它自己管，下面的压缩重试也跟它无关
         if (this.agents.get(req.agentId)?.external) return await this.execute(req);
         if (!nested) await this.sem.acquire(req.signal);
@@ -373,7 +381,7 @@ export class Runtime {
               console.log(`[agent] 🫥 ${key} ${msg}，压一压再试一次`);
               health.record({ kind: "empty_retry", ok: true, agent: req.agentId, session: req.sessionKey, purpose: req.purpose, detail: { message: msg.slice(0, 200) } });
               await this.compactor.maybeCompact(agent, this.store(agent.id), req.sessionKey, req.signal, { limit: Math.floor(agent.compaction.max_tokens / 2), trigger: "empty" });
-              try { return await this.execute(req); }
+              try { return await this.execute(req, true); }
               catch (e2: any) { throw EMPTY_RE.test(String(e2?.message ?? "")) ? new Error("模型连着两次返回了空回复，换个说法再试，或者在管理界面压缩一下这个会话") : e2; }
             }
             console.log(`[agent] 📏 ${key} 上下文超长（${msg.slice(0, 120)}），压缩后重试`);
@@ -381,7 +389,7 @@ export class Runtime {
             await this.compactor.maybeCompact(agent, this.store(agent.id), req.sessionKey, req.signal, { limit: 0, keepTokens: 0, trigger: "overflow" });
             // 已经执行过工具（发消息、下单、改文件……）：从头再跑会全做一遍。只压历史，把话说清楚
             if (e.ranTools) throw new Error(`上下文超长，这一轮没做完：之前已经执行过 ${e.ranTools.join("、")}，不能从头重来。历史已经压缩，先看看做到哪了再接着来`);
-            return await this.execute(req);
+            return await this.execute(req, true);
           }
         }
         finally { if (!nested) this.sem.release(); }
@@ -394,7 +402,7 @@ export class Runtime {
   }
 
   /** 真正跑一轮。调用方负责串行（run 或压缩流程里的冲刷） */
-  private async execute(req: RunRequest): Promise<RunResult> {
+  private async execute(req: RunRequest, retry = false): Promise<RunResult> {
     const agent = this.agents.get(req.agentId);
     if (!agent) throw new Error(`没有 agent ${req.agentId}`);
     const store = this.store(agent.id);
@@ -564,7 +572,7 @@ export class Runtime {
         : setTimeout(() => stop("idle"), idleMs);
     };
     // 这一轮已经说出口的字（被打断时记进历史用；中止时那条没说完的消息内容会被清空，只能自己攒）
-    let spoken = "";
+    let spoken = "", thinkingChars = 0;
     const usage = { input: 0, output: 0, cost: 0 };
     let calls = 0, limited = false, interrupted = false, abandoned = false;
     let abortGrace: ReturnType<typeof setTimeout> | undefined;
@@ -592,7 +600,11 @@ export class Runtime {
       req.onVoice!(v);
     }) : null;
     pi.subscribe((e: any) => {
-      if (!timedOut && !abandoned && e.type === "message_start" && e.message.role === "assistant") thinking?.start();
+      if (e.type === "message_start" && e.message.role === "assistant") {
+        spoken = ""; // 之前的正文已在配对记录里
+        if (!timedOut && !abandoned) thinking?.start();
+      }
+      if (e.type === "message_update" && e.assistantMessageEvent?.type === "thinking_delta") thinkingChars += Array.from(e.assistantMessageEvent.delta ?? "").length;
       if (e.type === "message_update" && e.assistantMessageEvent) thinking?.update(e.assistantMessageEvent.type, e.assistantMessageEvent.delta);
       if (e.type === "message_end") thinking?.stop();
       const rawDelta = e.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" ? String(e.assistantMessageEvent.delta ?? "") : null;
@@ -628,6 +640,7 @@ export class Runtime {
       }
       // 这一轮的工具结果原文留在内存里：截短后 read_ref 读 tool:<编号> 从这里拿（这一轮结束才落盘）
       if (e.type === "message_end" && e.message?.role === "toolResult" && e.message.toolCallId) {
+        if (!e.message.isError) guard.unconfirmed.delete(e.message.toolCallId);
         (scope.toolOriginals ??= new Map()).set(String(e.message.toolCallId), (e.message.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"));
       }
       if (e.type === "message_end" && e.message?.role === "assistant") {
@@ -662,6 +675,7 @@ export class Runtime {
     });
 
     kick();
+    let reasoningError: Error | undefined;
     const hardTimer = setTimeout(() => stop("max"), maxMs);
     const onCancel = () => stop("cancel");
     if (signal.aborted) onCancel(); else signal.addEventListener("abort", onCancel, { once: true });
@@ -717,6 +731,9 @@ export class Runtime {
       work.catch(() => {});                          // 放弃等待之后它再报错也别变成未处理的 rejection
       await Promise.race([work, gaveUp]);
       if ((abandoned || interrupted) && !timedOut) throw new Error("纯思考超限，已停止，未重跑工具");
+    } catch (e) {
+      if (!(e instanceof Error && e.message.startsWith("纯思考超限"))) throw e;
+      reasoningError = e;
     } finally { thinking?.stop(); clearTimeout(abortGrace); clearTimeout(hardTimer); if (idleTimer) clearTimeout(idleTimer); idleTimer = null; signal.removeEventListener("abort", onCancel); }
 
     let fresh = pi.state.messages.slice(start).filter((m: any) => ["user", "assistant", "toolResult"].includes(m.role) && !m.knote) as Message[];
@@ -738,39 +755,8 @@ export class Runtime {
     const assistants = fresh.filter((m) => m.role === "assistant") as AssistantMessage[];
     const last = assistants.at(-1);
     const why = timedOut as "" | "idle" | "max" | "cancel" | "budget";      // 在回调里赋值，TS 看不出来
-    if (why === "budget") throw new Error(`${GUARD_STOP}${guard.reason}，叫她停手汇报也没停（多半在兜圈子）`);
-    if (why === "cancel") {
-      // 主人手动终止（管理界面「停止」/「停止并发送」）：问题和已经说出口的那部分照样记进历史，注明被打断——
-      // 不然紧接着发的新消息她不知道刚才在聊什么。工具调用和结果不留（没配对的 toolCall 下一轮服务商会拒）
-      if (info.cancelled && persist) {
-        try {
-          const user = fresh.find((m) => m.role === "user") ?? { role: "user", content, timestamp: Date.now() } as Message;
-          const said = spoken.trim();
-          const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-          store.append(req.sessionKey, [
-            stripImages(stripRecall(user), agent.workspace),
-            { role: "assistant", content: [{ type: "text", text: `${said ? said + "\n" : ""}（这一轮被主人打断了，没说完）` }], api: "openai-completions", provider: "kagura", model: "interrupted", usage: zero, stopReason: "stop", timestamp: Date.now() } as any,
-          ]);
-        } catch (e: any) { console.log(`[agent] ⚠️  记下被打断的那一轮失败: ${e.message}`); }
-      }
-      throw new Error(info.cancelled ? "已在管理界面终止" : "已取消");
-    }
-    if (why === "idle") throw new Error(toolStuck ? `agent 超时（工具 ${toolStuck} 执行超过 ${Math.round(toolMs / 60000)} 分钟没有结束）` : `agent 超时（${idleMs / 1000} 秒没有任何进展）`);
-    if (why === "max") throw new Error(`agent 超时（这一轮超过总时长上限 ${Math.round(maxMs / 60000)} 分钟）`);
-    if (!last) throw new Error(pi.state.errorMessage || "模型没有返回内容");
-    if (last.stopReason === "error" || last.stopReason === "aborted") throw new Error(last.errorMessage || `模型调用失败（${last.stopReason}）`);
-
-    if (hiddenUsage) last.usage = addUsage(hiddenUsage, last.usage);
-    const textOf = (a: AssistantMessage) => stripVoice(a.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("")).trim();
-    // 只写了 <voice> 没写正文：朗读版本身就当回复
-    const text = textOf(last) || assistants.map(textOf).filter(Boolean).join("\n") || (tap?.fired ?? "");
-    // 「常用」那节这一轮也在提示里：一起算用没用上（它不经检索，不这样记就永远攒不到统计，整理时判断不了还用不用得着）
-    const pinnedOn = scope.trusted && !req.noTurnContext && sceneOf(scope) !== "guest" && loadMode(sceneOf(scope), "MEMORY.md") !== "full";
-    if ((recalled.raw.length || pinnedOn) && text) { try { this.recallUsed?.(agent, recalled.raw, req.text, text, pinnedOn); } catch { /* 统计记不下不影响回复 */ } }
-    // 一个字没说也没调工具：不落盘（库里不留空的助手消息），交给 run 压一压重试。调过工具的不重试——会把工具再执行一遍
-    if (limited && (!text || silentMsg(last))) throw new Error("纯思考超限，补救后仍无正文");
-    if (!text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
-    if (persist && (!req.keepIf || req.keepIf(text))) {
+    const unknown = [...new Set(guard.unconfirmed.values())];
+    const save = (reason?: string) => {
       const out = fresh.map((m) => unvoice(stripImages(stripRecall(m), agent.workspace), tap?.fired))
         // 被单轮上限挡掉的工具调用：结果里那句「不要再调用任何工具」只对这一轮有效，原样留在历史里，下一轮「继续」时她会照着不敢动（2026-11-24）
         .map((m: any) => m.role === "toolResult" && m.details?.guard ? { ...m, content: [{ type: "text", text: "[系统] 这次调用没执行：当时那一轮到了单轮上限（或者同样的参数调太多次）。现在是新的一轮，需要的话照常调用。" }] } : m);
@@ -784,11 +770,68 @@ export class Runtime {
         // 还收着没摆出来的工具组（按需加载）
         deferred: lazy ? [...lazy.hidden().keys()] : undefined, a2a: toolCalls.some((n) => n === "sessions_send" || n === "sessions_spawn") ? scope.trace : undefined,
         // 系统层对上下文做了什么：加载了哪些文件、近况、摘要、自动回忆、截短了几条旧工具结果、单轮上限有没有叫停
-        trace, reasoningLimited: limited || undefined, recent: { chars: Array.from(recent).length, items: recent.split("\n").filter((l) => /^\s*-\s/.test(l)).length },
+        trace, reasoningLimited: limited || !!reasoningError || undefined,
+        interruption: reason, thinkingChars: reason ? thinkingChars : undefined,
+        unconfirmed: reason && unknown.length ? unknown : undefined,
+        resumable: !!reason && !unknown.length && scope.trusted && scope.purpose === "chat" && !req.toolAllow && !nestedRun,
+        recent: { chars: Array.from(recent).length, items: recent.split("\n").filter((l) => /^\s*-\s/.test(l)).length },
         recall: { hits: recalled.hits, ms: recalled.ms, why: recalled.why }, pruned, guard: guard.reason || undefined,
       } } as any;
       store.append(req.sessionKey, out);
+    };
+    // 保留配对的工具回执，未收到结果的调用不能当作成功，也不能交给模型重放。
+    const fail = (error: Error, reason: string): never => {
+      if (persist && !req.keepIf) {
+        if (unknown.length) reason += `，${unknown.join("、")} 结果待核对`;
+        let partial = "";
+        let u = hiddenUsage;
+        if (last && fresh.at(-1) === last && (silentMsg(last) || ["aborted", "error"].includes(last.stopReason))) {
+          fresh.pop();
+          partial = continued ? last.content.filter(c => c.type === "text").map(c => c.text).join("") + spoken.trim() : spoken.trim();
+          u = addUsage(u, last.usage);
+        } else if (toolsRunning === 0 && !last) partial = spoken.trim();
+        if (!fresh.length) fresh.push({ role: "user", content, timestamp: Date.now() });
+        fresh = repairHistory(fresh);
+        const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+        fresh.push({ role: "assistant", content: [{ type: "text", text: (partial ? partial + "\n" : "") + "（" + reason + "）" }],
+          api: model.api, provider: model.provider, model: model.id, usage: u ?? zero, stopReason: "stop", timestamp: Date.now() });
+        save(reason);
+      }
+      throw error;
+    };
+    if (why === "budget") fail(new Error(`${GUARD_STOP}${guard.reason}，叫她停手汇报也没停（多半在兜圈子）`), guard.reason);
+    if (why === "cancel") {
+      if (info.cancelled) fail(new Error("已在管理界面终止"), "这一轮被主人打断了，没说完");
+      throw new Error("已取消");
     }
+    if (why === "idle" || why === "max") {
+      const reason = why === "max" ? `agent 超时（这一轮超过总时长上限 ${Math.round(maxMs / 60000)} 分钟）`
+        : toolStuck ? `agent 超时（工具 ${toolStuck} 执行超过 ${Math.round(toolMs / 60000)} 分钟没有结束）` : `agent 超时（${idleMs / 1000} 秒没有任何进展）`;
+      fail(new Error(reason), reason);
+    }
+    if (reasoningError) fail(reasoningError, "纯思考超限，未能恢复正文");
+    if (!last) throw new Error(pi.state.errorMessage || "模型没有返回内容");
+    if (last.stopReason === "error" || last.stopReason === "aborted") {
+      const error = new Error(last.errorMessage || `模型调用失败（${last.stopReason}）`);
+      if (isOverflow(error.message)) {
+        if (ranTools.length || retry) fail(error, "上下文超长，本轮未完成");
+      } else if (limited || guard.reason || ranTools.length) {
+        fail(error, guard.reason || (limited ? "纯思考超限，恢复失败" : "工具调用后模型未能完成回复"));
+      }
+      throw error;
+    }
+
+    if (hiddenUsage) { last.usage = addUsage(hiddenUsage, last.usage); hiddenUsage = undefined; }
+    const textOf = (a: AssistantMessage) => stripVoice(a.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("")).trim();
+    // 只写了 <voice> 没写正文：朗读版本身就当回复
+    const text = textOf(last) || assistants.map(textOf).filter(Boolean).join("\n") || (tap?.fired ?? "");
+    // 「常用」那节这一轮也在提示里：一起算用没用上（它不经检索，不这样记就永远攒不到统计，整理时判断不了还用不用得着）
+    const pinnedOn = scope.trusted && !req.noTurnContext && sceneOf(scope) !== "guest" && loadMode(sceneOf(scope), "MEMORY.md") !== "full";
+    if ((recalled.raw.length || pinnedOn) && text) { try { this.recallUsed?.(agent, recalled.raw, req.text, text, pinnedOn); } catch { /* 统计记不下不影响回复 */ } }
+    // 一个字没说也没调工具：不落盘（库里不留空的助手消息），交给 run 压一压重试。调过工具的不重试——会把工具再执行一遍
+    if (limited && (!text || silentMsg(last))) fail(new Error("纯思考超限，补救后仍无正文"), "纯思考超限，补救后仍无正文");
+    if (!text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
+    if (persist && (!req.keepIf || req.keepIf(text))) save(guard.reason || (last.stopReason === "length" ? "回复达到输出长度上限" : undefined));
     return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined, reasoningLimited: limited };
     } catch (e: any) {
       if (ranTools.length && e instanceof Error) (e as any).ranTools = [...new Set(ranTools)];

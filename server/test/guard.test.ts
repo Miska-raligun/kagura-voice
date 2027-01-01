@@ -41,6 +41,9 @@ describe("单轮上限", () => {
     fake.queue.push(chain(50, "永远到不了这"));
     await expect(rt.run({ ...dev, text: "帮我修一下" })).rejects.toThrow(/兜圈子/);
     expect(ran.length).toBe(5);
+    const rows = rt.store("main").transcript(dev.sessionKey);
+    expect(rows.filter(x => x.role === "toolResult" && !(x.msg as any).isError)).toHaveLength(5);
+    expect(rows.at(-1)?.msg).toMatchObject({ kctx: { resumable: true, guard: expect.stringContaining("工具") } });
   });
 
   it("token 超上限同样叫停", async () => {
@@ -49,6 +52,7 @@ describe("单轮上限", () => {
     fake.queue.push(chain(3, "先停在这"));
     const r = await rt.run({ ...dev, text: "帮我修一下" });
     expect(r.text).toBe("先停在这");
+    expect(rt.store("main").transcript(dev.sessionKey).at(-1)?.msg).toMatchObject({ kctx: { resumable: true, guard: expect.stringContaining("token") } });
     expect(ran.length).toBe(0);
   });
 

@@ -605,6 +605,7 @@ describe("回复被输出上限截断", () => {
     fake.queue.push({ text: "一", stop: "length" }, { text: "二", stop: "length" }, { text: "三", stop: "length" }, "不该用到");
     const r = await rt.run({ ...dev, agentId: "main", sessionKey: "main:main", text: "数数" });
     expect(r.text).toBe("一二三");
+    expect(rt.store("main").transcript("main:main").at(-1)?.msg).toMatchObject({ kctx: { resumable: true, interruption: "回复达到输出长度上限" } });
     expect(r.stopReason).toBe("length");
     expect(fake.queue.length).toBe(1);
     expect(truncatedMsg({ role: "assistant", stopReason: "length", content: [{ type: "text", text: "我查一下" }, { type: "toolCall", name: "x" }] })).toBe(false);

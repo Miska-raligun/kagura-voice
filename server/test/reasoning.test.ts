@@ -11,12 +11,14 @@ function plan(...messages: ReturnType<typeof fauxAssistantMessage>[]) {
   const core = createFauxCore({ provider: "fake", api: "fake", models: [{ id: "fake" }], tokenSize: { min: 256, max: 256 }, tokensPerSecond: 1e7 });
   core.setResponses(messages);
   const calls: boolean[] = [];
+  const contexts: string[] = [];
   models.chatStream = (m, ctx, opts) => {
     calls.push(!!runScope()?.noThink);
+    contexts.push(JSON.stringify(ctx.messages));
     return core.streamSimple(m, ctx, opts);
   };
   const store = rt.store("main");
-  return { rt, calls, store };
+  return { rt, calls, store, contexts };
 }
 
 describe("纯思考保护", () => {
@@ -135,4 +137,35 @@ it("兼容接口一直吐 reasoning_content 时主动断流，第二次请求明
     expect(requests[1].thinking).toEqual({ type: "disabled" });
     expect(JSON.stringify(requests[1])).not.toContain("想想想");
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("工具完成后两次思考超限，退出实时页仍有原问题、回执和统计，续做只发一次", async () => {
+  const { rt, calls, contexts } = plan(fauxAssistantMessage(fauxToolCall("write_once", {}), { stopReason: "toolUse" }),
+    think(35000), think(35000), fauxAssistantMessage("已经写好了"));
+  const write = vi.fn(async () => ({ content: [{ type: "text" as const, text: "已保存文件" }], details: {} }));
+  rt.addTools(() => [{ name: "write_once", label: "写", description: "写", parameters: Type.Object({}), execute: write }]);
+  await expect(rt.run({ ...req, text: "保存文件" })).rejects.toThrow(/思考/);
+  rt.closeStore("main");
+  const rows = rt.store("main").transcript(req.sessionKey);
+  expect(rows.map(x => x.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
+  expect(JSON.stringify(rows)).toContain("已保存文件");
+  expect(JSON.stringify(rows)).not.toContain("想想想");
+  expect(rows.at(-1)!.msg).toMatchObject({ kctx: { calls: 3, resumable: true, thinkingChars: expect.any(Number), interruption: expect.stringContaining("思考") } });
+  const resume = { ...req, resumeFrom: rows.at(-1)!.id };
+  const result = await Promise.allSettled([rt.run(resume), rt.run(resume)]);
+  expect(result.map(r => r.status)).toEqual(["fulfilled","rejected"]);
+  expect(calls).toEqual([false,false,true,true]);
+  expect(contexts.at(-1)).toContain("已保存文件");
+  expect(contexts.at(-1)).not.toContain("kctx");
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("临时执行不落库，访客中断不能通过主人身份续做", async () => {
+  const { rt, store } = plan(...Array.from({ length: 4 }, () => think(35000)));
+  await expect(rt.run({ ...req, persist: false })).rejects.toThrow(/思考/);
+  expect(store.transcript(req.sessionKey)).toHaveLength(0);
+  await expect(rt.run({ ...req, trusted: false })).rejects.toThrow(/思考/);
+  const last = store.transcript(req.sessionKey).at(-1)!;
+  expect(last.msg).toMatchObject({ kctx: { resumable: false } });
+  await expect(rt.run({ ...req, resumeFrom: last.id })).rejects.toThrow(/无法续做/);
 });

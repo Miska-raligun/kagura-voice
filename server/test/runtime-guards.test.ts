@@ -98,5 +98,24 @@ it("调过工具以后才报上下文超长：压缩历史、说清楚，但不�
   await rt.run({ ...owner, text: "第二句" });
   await expect(rt.run({ ...owner, text: "付款" })).rejects.toThrow(/已经执行过.*pay/);
   expect(paid).toBe(1);
+  expect(rt.store("main").transcript("main:main").at(-1)).toMatchObject({ compacted: 0, msg: { kctx: { resumable: true } } });
   expect(rt.store("main").getSession("main:main")!.summary).not.toBe("");
+});
+
+it("执行中终止，工具未确认时保留待核对提示并禁用续做", async () => {
+  const { rt, fake } = makeRuntime();
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  rt.addTools(tool("pay", signal => new Promise((_resolve, reject) => {
+    signal!.addEventListener("abort", () => reject(new Error("支付状态未知")));
+    started();
+  })));
+  fake.queue.push({ tool_calls: [{ name: "pay" }], then: "完成" } as any);
+  const work = rt.run({ ...owner, text: "付款" });
+  await ready;
+  rt.cancelRun("main|main:main");
+  await expect(work).rejects.toThrow(/终止/);
+  const last = rt.store("main").transcript("main:main").at(-1)!;
+  expect(last.msg).toMatchObject({ kctx: { resumable: false, unconfirmed: ["pay"] } });
+  await expect(rt.run({ ...owner, text: "继续", resumeFrom: last.id })).rejects.toThrow(/无法续做/);
 });

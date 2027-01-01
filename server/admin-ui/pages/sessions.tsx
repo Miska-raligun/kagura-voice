@@ -321,7 +321,7 @@ function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kin
 
   /** 没发出去的那条：放回输入框 */
   const [back, setBack] = useState<{ text: string; images: Img[]; files: Att[] } | null>(null);
-  const send = async (text: string, images: Img[], files: Att[]) => {
+  const send = async (text: string, images: Img[], files: Att[], resumeFrom?: number) => {
     stick.current = true;
     let taken = false;
     setPending({ role: "user", content: [...images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })), ...(text ? [{ type: "text", text }] : []),
@@ -331,12 +331,14 @@ function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kin
     try {
       const r = await fetch("/api/admin/chat?stream=1", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ agent, session: skey, text, images: images.map(({ data, mimeType }) => ({ data, mimeType })), files: files.map(({ name, b64 }) => ({ name, b64 })) }),
+        body: JSON.stringify({ agent, session: skey, text, resumeFrom, images: images.map(({ data, mimeType }) => ({ data, mimeType })), files: files.map(({ name, b64 }) => ({ name, b64 })) }),
       });
       if (!r.ok || !r.body) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
       taken = true;
       // 过程由 useLive 显示，这里只等结果（出错由实时那边提示）
-      await readLines(r, () => {});
+      await readLines(r, e => {
+        if (resumeFrom && e.type === "error" && e.error?.startsWith("会话已变化")) toastErr(new Error(e.error));
+      });
     } catch (e) { toastErr(e); if (!taken) { react("failure"); setBack({ text, images, files }); } }
     setSending(false); setPending(null);
     reload(); onChange();
@@ -373,6 +375,7 @@ function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kin
 
   if (!s) return loadError ? <Err msg={loadError}/> : <div class="muted">加载中…</div>;
   const msgs = (s.messages ?? []).filter((m: any) => !m.compacted || showOld);
+  const tail = msgs.at(-1);
   const old = (s.messages ?? []).length - msgs.length;
   // 系统事件（压缩等）按时间穿插：已压缩的消息隐藏时，早于第一条可见消息的事件也不显示
   const events: any[] = (s.events ?? []).filter((e: any) => showOld || !msgs.length || e.ts >= msgs[0].ts || !old);
@@ -395,6 +398,12 @@ function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kin
           <Message m={m} agent={agent} />
           {m.msg?.role === "assistant" && turnEnds(msgs, i) && <TurnMeta msgs={msgs} end={i} events={evs.at.get(i) ?? []} />}
         </>)}
+        {tail?.msg?.kctx?.unconfirmed?.length > 0 && !tail.compacted && !busyNow &&
+          <div class="turnmeta over small">请先核对 {tail.msg.kctx.unconfirmed.join("、")} 的实际结果，再发送下一条消息。</div>}
+        {tail?.msg?.kctx?.resumable && !tail.compacted && !isExternal && !busyNow && !queue.length &&
+          <div class="turnmeta"><Btn small disabled={!known} onClick={() => send(
+            "请接着上一轮未完成的请求继续。先核对已有工具结果，不重复已完成的操作，结果不明的外部操作先向我确认。", [], [], tail.id
+          )}>继续这一轮</Btn></div>}
         {evs.tail.length > 0 && <div class="turnmeta"><CompactPop events={evs.tail} /></div>}
         {pending && !run?.messages.length && <>
           <Message m={{ msg: pending }} agent={agent} />
@@ -493,7 +502,7 @@ function turnInfo(msgs: any[], end: number) {
   if (!total && !t) return null;              // 主动开口记进来的那种：没调模型、也没组装上下文
   const tip = [total ? `${k(total)} token` : "", sum.cost ? money(sum.cost) : "", (c?.calls ?? calls.length) > 1 ? `${c?.calls ?? calls.length} 次调用` : "",
     t ? `${t.files.length} 个人设文件` : "", c?.recall?.hits?.length ? `回忆 ${c.recall.hits.length} 条` : "",
-    t?.summary ? "带较早对话摘要" : "", c?.guard ? `⚠️ ${c.guard}，已叫停` : ""].filter(Boolean).join(" · ");
+    t?.summary ? "带较早对话摘要" : "", c?.interruption || (c?.guard ? `⚠️ ${c.guard}，已叫停` : "")].filter(Boolean).join(" · ");
   const body = <>
     {t && <>
       <h5>上下文（{SCENE[t.scene] ?? t.scene}）</h5>
@@ -507,7 +516,8 @@ function turnInfo(msgs: any[], end: number) {
       <div>工具 {c.toolCount ?? "?"} 个{c.deferred?.length ? `（还有 ${c.deferred.length} 组没摆出来：${c.deferred.join("、")}，她要用时自己加载）` : ""} · 技能 {t.skills} 个 · 可联系的 agent {t.peers} 个</div>
       {c.pruned > 0 && <div>之前几轮的工具结果有 {c.pruned} 条截短后放进上下文（库里存全文）</div>}
       {c.limit && <div>压缩阈值：历史超过 {k(c.limit)} token 时压缩</div>}
-      {c.guard && <div class="over">单轮上限：{c.guard}</div>}
+      {c.interruption ? <div class="over">{c.interruption}</div> : c.guard && <div class="over">单轮上限：{c.guard}</div>}
+      {!!c.thinkingChars && <div>思考流累计 {c.thinkingChars} 字，Token 仅含服务商已返回的用量</div>}
       {c.a2a && <div><a onClick={() => go("a2a", c.a2a)}>看这一轮的 Agent 通信 →</a></div>}
     </>}
     {total > 0 && <>
@@ -522,7 +532,7 @@ function turnInfo(msgs: any[], end: number) {
       </table>}
     </>}
   </>;
-  return { tip, body, guard: !!c?.guard };
+  return { tip, body, guard: !!(c?.guard || c?.interruption) };
 }
 
 /** 压缩事件的图标：为什么压、压了多少、剩多少、顺手记了什么；失败的标红 */

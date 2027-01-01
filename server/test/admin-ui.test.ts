@@ -203,3 +203,14 @@ it("首次配置：模型测试失败保留草稿，成功才保存，未配置�
   await until(() => root.textContent).toContain("开始聊天");
   expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
 });
+
+it("刷新会话后从最后一条中断记录发起续做，携带消息编号", async () => {
+  const key = "main:main", path = "GET /agents/main/sessions/" + encodeURIComponent(key);
+  const calls = serve({ ...chatRoutes(key), [path + "/live"]: () => ndjson({ type: "idle" }),
+    [path]: () => ({ messages: [{ id: 45, msg: { role: "assistant", content: "纯思考超限", kctx: { resumable: true } } }] }),
+    "POST /chat": () => new Response("") });
+  const root = mount(Sessions, { arg: "main|" + key });
+  await until(() => all(root, "button", "继续这一轮")[0]?.disabled).toBe(false);
+  all(root, "button", "继续这一轮")[0].click();
+  await until(() => calls.find(c => c.path === "/chat")?.body).toMatchObject({ session: key, resumeFrom: 45 });
+});
