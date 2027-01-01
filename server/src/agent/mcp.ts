@@ -161,7 +161,7 @@ export class McpManager {
   /** 服务器主动发来、要送给主人的话（system.ts 接上） */
   onNotify?: (server: string, text: string) => void;
   /** 服务器要叫醒 agent（配置了 "wake" 才会到这）：system.ts 接上，跑一轮 */
-  onWake?: (server: string, text: string) => void;
+  onWake?: (server: string, text: string, eventId?: string) => void;
 
   constructor(readonly file: string, private opts: { fetch?: typeof fetch; cwd: string; clientName?: string; version?: string; /** 测试用：自带服务器怎么起 */ self?: string[]; /** 单独更新的组件放哪（告诉自带服务器，见 components.ts） */ componentsDir?: string }) {}
 
@@ -191,7 +191,10 @@ export class McpManager {
       const now = Date.now();
       if (now - (s.lastWake ?? 0) < WAKE_MIN_MS) { console.log(`[mcp] 🔇 ${s.name} 叫得太勤，这次不理`); return; }
       s.lastWake = now;
-      this.onWake?.(s.name, Array.from(text).slice(0, 1000).join(""));
+      const id = p._meta?.["kagura.dev/wakeId"];
+      const prompt = Array.from(text).slice(0, 1000).join("");
+      if (typeof id === "string" && id.length > 0 && id.length <= 256) this.onWake?.(s.name, prompt, id);
+      else this.onWake?.(s.name, prompt);
       return;
     }
     if (!s.cfg.notify) return;
@@ -401,15 +404,19 @@ export class McpManager {
             // 按需加载：一个服务器一组（Runtime 的 LazyTools 认这个）
             lazyGroup: { id: `mcp_${s.name}`, label: `MCP 服务器 ${s.name}`, hint: describe(s), lazy: lazyOf(s.cfg) } satisfies LazyGroupMeta,
             execute: async (_id: string, params: any, signal?: AbortSignal) => {
-              // 按名字取现在的：这一轮中间改过配置的话，手里的 s 已经作废，再连它会留下一个没人管的进程
-              const cur = this.servers.get(s.name);
-              if (!cur || cur.cfg.enabled === false) throw new Error(`MCP 服务器 ${s.name} 已经被删掉或停用了`);
-              if (!cur.client) { await this.connect(cur); if (!cur.client) throw new Error(`MCP 服务器 ${s.name} 连不上：${cur.error.split("\n")[0]}`); }
-              const r = await cur.client.callTool(t.name, (params ?? {}) as Record<string, unknown>, { signal, timeoutMs: Math.max(5, Number(cur.cfg.timeout) || 60) * 1000 });
-              let content: any[] = toLlmContent(r) as any[];
-              // 文字结果太长（>20KB）就掐掉中间，跟 pi 一样
-              content = content.map((c) => (c.type === "text" && c.text.length > 20000 ? { ...c, text: `${c.text.slice(0, 8000)}\n…（中间省略 ${c.text.length - 16000} 字）…\n${c.text.slice(-8000)}` } : c));
-              return { content: content.length ? content : [{ type: "text", text: "（没有内容）" }], details: r.structuredContent ?? undefined, isError: r.isError === true };
+              const finish = scope.wakeRun?.begin(s.name, t.name);
+              try {
+                // 按名字取现在的：这一轮中间改过配置的话，手里的 s 已经作废，再连它会留下一个没人管的进程
+                const cur = this.servers.get(s.name);
+                if (!cur || cur.cfg.enabled === false) throw new Error(`MCP 服务器 ${s.name} 已经被删掉或停用了`);
+                if (!cur.client) { await this.connect(cur); if (!cur.client) throw new Error(`MCP 服务器 ${s.name} 连不上：${cur.error.split("\n")[0]}`); }
+                const r = await cur.client.callTool(t.name, (params ?? {}) as Record<string, unknown>, { signal, timeoutMs: Math.max(5, Number(cur.cfg.timeout) || 60) * 1000 });
+                let content: any[] = toLlmContent(r) as any[];
+                // 文字结果太长（>20KB）就掐掉中间，跟 pi 一样
+                content = content.map((c) => (c.type === "text" && c.text.length > 20000 ? { ...c, text: `${c.text.slice(0, 8000)}\n…（中间省略 ${c.text.length - 16000} 字）…\n${c.text.slice(-8000)}` } : c));
+                finish?.(signal?.aborted ? undefined : r);
+                return { content: content.length ? content : [{ type: "text", text: "（没有内容）" }], details: r.structuredContent ?? undefined, isError: r.isError === true };
+              } catch (e) { finish?.(); throw e; }
             },
           } as AgentTool<any>);
         }

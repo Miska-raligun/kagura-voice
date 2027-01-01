@@ -6,6 +6,8 @@ const TOOLS = [
   { name: "add", description: "a+b", inputSchema: { type: "object", properties: { a: { type: "number" }, b: { type: "number" } } } },
   { name: "secret", description: "不该给模型看的", inputSchema: { type: "object", properties: {} } },
 ];
+if (process.env.TEST_WAKE) TOOLS.push({ name: "respond", description: "reply",
+  inputSchema: { type: "object", properties: { id: { type:"string" }, text: { type:"string" } } } });
 process.stderr.write(`mcp-echo started ${process.env.ECHO_PREFIX ?? ""}\n`);
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
@@ -21,6 +23,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const n = /^(notify|log|wake):(.*)$/s.exec(String(a.text ?? ""));
       if (name === "echo" && n) send({ jsonrpc: "2.0", method: "notifications/message", params: { level: n[1] === "log" ? "info" : "notice", logger: n[1] === "wake" ? "kagura.wake" : "echo", data: n[2] } });
       if (name === "echo") return ok({ content: [{ type: "text", text: `${process.env.ECHO_PREFIX ?? ""}${a.text}` }] });
+      if (name === "respond") return ok({content:[{type:"text",text:"ok"}], _meta:{"kagura.dev/wakeReply":a}});
       if (name === "add") return ok({ content: [{ type: "text", text: String(a.a + a.b) }], structuredContent: { sum: a.a + a.b } });
       return ok({ content: [{ type: "text", text: "boom" }], isError: true });
     }

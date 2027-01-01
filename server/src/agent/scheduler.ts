@@ -53,7 +53,8 @@ export interface SchedulerHost {
 }
 
 /** 回复里只有这些就算「没事、不打扰」 */
-export const SILENT_RE = /^\s*(HEARTBEAT_OK|NO_REPLY)\s*[。.!！]?\s*$/i;
+import { SILENT_RE } from "./wake.ts";
+export { SILENT_RE };
 /** 错过多久以内还补跑（服务端晚启动）。超过就跳到下一次，不在白天补一串错过的任务 */
 export const MISS_WINDOW = 15 * 60;
 const BUSY_DELAY = 60;

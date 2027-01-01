@@ -5,6 +5,7 @@ import { Badge, Btn, Card, Empty, Err, Input, Tabs, Toggle, useInterval, useLoad
 
 /** 兜底动作 / 异常的中文名（顺序 = 首页显示顺序） */
 export const KIND_LABEL: Record<string, string> = {
+  mcp_wake: "MCP 唤醒",
   nudge: "想完没说话，催了一句",
   nudge_fail: "催了也没说话",
   continue: "回复被截断，接着写完",
@@ -70,7 +71,20 @@ export function HealthCard() {
   );
 }
 
+export function wakeDetail(d: any) {
+  const source: Record<string,string> = { model:"模型回复", tool:"工具兜底", silent:"静默" };
+  const reason: Record<string,string> = {empty:"空回复", whitespace:"纯空白", blocked:"禁止投递"};
+  const status: Record<string,string> = {ok:"完成",error:"失败",candidate:"候选回复",
+    unmatched:"事件不匹配",invalid:"回复无效",pending:"未完成"};
+  return [source[d.replySource] ?? (d.spoke ? "有回复" : d.spoke === false ? "静默" : "回复未知"),
+    reason[d.silentReason] ?? d.silentReason, "投递 " + (d.deliveryStatus ?? "未知"),
+    d.wakeId && d.error, d.calls?.length ? d.calls.map((c:any) => c.tool + " " +
+      c.status.split("/").map((k:string)=>status[k] ?? k).join(" / ")).join("、") : d.tools?.join("、"),
+    d.wakeId].filter(Boolean).join(" · ");
+}
+
 function detailText(e: any): string {
+  if (e.kind === "mcp_wake") return wakeDetail(e.detail ?? {});
   const d = e.detail ?? {};
   if (e.kind === "turn") return `${d.error ?? ""}：${d.message ?? ""}`;
   if (e.kind === "voice") return `${VOICE_LABEL[d.via] ?? d.via}${d.model ? `（${d.model}）` : ""}${d.why ? `：${d.why}` : ""}`;
@@ -100,7 +114,7 @@ function Events() {
         <table><thead><tr><th>时间</th><th>Agent / 会话</th><th>发生了什么</th><th>详情</th></tr></thead>
           <tbody>{page.map((e: any) => (
             <tr><td class="mono nowrap">{fmtTime(e.ts)}</td>
-              <td>{e.agent ? (e.session ? <a href={`#/sessions/${enc(`${e.agent}|${e.session}`)}`}>{e.agent}</a> : e.agent) : "—"} <small class="muted">{e.session ?? ""}</small></td>
+              <td>{e.agent ? (e.session ? <a href={`#/sessions/${enc(`${e.agent}|${e.session}${e.kind === "mcp_wake" && e.detail?.wakeId ? "|wake=" + e.detail.wakeId : ""}`)}`}>{e.agent}</a> : e.agent) : "—"} <small class="muted">{e.session ?? ""}</small></td>
               <td><Badge s={e.ok ? "deferred" : "error"} text={label(e)} /></td>
               <td class="muted">{detailText(e)}</td></tr>))}</tbody></table>
         {pager}

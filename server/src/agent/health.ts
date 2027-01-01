@@ -117,6 +117,15 @@ class Health {
   }
 
   /** 最近的异常（失败的轮次 + 所有兜底动作），新的在前 */
+  wakes(agent: string, session: string, wakeId: string) {
+    if (!this.db || !session.startsWith(agent + ":mcp:")) return [];
+    const rows = this.db.prepare(`SELECT ts, ms, detail FROM health_events
+      WHERE kind='mcp_wake' AND agent=? AND session=?
+      AND (?='' OR json_extract(detail,'$.wakeId')=?) ORDER BY id DESC LIMIT 100`)
+      .all(agent, session, wakeId, wakeId);
+    return rows.map(r => ({ ts: r.ts, ms: r.ms, detail: JSON.parse(String(r.detail)) }));
+  }
+
   recent(limit = 100, kind = "") {
     if (!this.db) return [];
     const rows = this.db.prepare(`SELECT * FROM health_events WHERE (ok = 0 OR kind != 'turn') ${kind ? "AND kind = ?" : ""} AND NOT (kind IN ('voice', 'compact', 'recall') AND ok = 1) ORDER BY id DESC LIMIT ?`)

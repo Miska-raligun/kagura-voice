@@ -511,3 +511,9 @@ KAGURA_BRAIN=pi KAGURA_SERVER_CMD=server/dist/kagura python -m pytest -q
 先选择「立绘」，填写描述并确认生成。每次请求一张，可连续生成并从候选中选择。使用参考人物或服装、生成头像、独立场景及表情时会用选定立绘作为参考，调用 `/images/edits`，其他请求走 `/images/generations`。每次先核对服务、提示词、参考图范围和费用。取消等待会忽略返回结果，提供方仍可能计费。不会自动上传人设、对话、记忆或其他应用配置。
 
 设计原型与资源在 [设计交接目录](../docs/design/kagura-desktop/README.md)。开发时修改 `themes.json`，前后端共用该数据源。构建脚本把资源嵌入可执行文件，无需访问外部图片地址。
+
+### MCP 唤醒候选回复
+
+已配置 `wake: true` 的服务可在 `notifications/message` 中保留 `logger: "kagura.wake"` 和字符串 `data`，并在 `params._meta["kagura.dev/wakeId"]` 传入每次事件唯一的非空字符串（最多 256 个 UTF-16 代码单元）。该服务的工具确认操作成功后，可在 MCP 结果的 `_meta["kagura.dev/wakeReply"]` 返回 `{"id":"本次事件编号","text":"可发送给主人的文字"}`。服务应在用户允许后才提供这段文字。
+
+Kagura 只在当前轮次模型静默时使用同一服务、同一编号的首条有效候选。候选限 1000 个字符，不能含控制字符或静默标记。没有元数据的工具不会自动转发。运行状况中的 MCP 唤醒事件可查看本轮工具结果和投递状态，已路由不代表设备播放完成。

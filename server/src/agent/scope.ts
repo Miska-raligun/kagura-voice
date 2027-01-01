@@ -31,6 +31,7 @@ export interface RunScope {
    * 管理界面「Agent 通信」按它把调用归成一串画调用图
    */
   trace?: string;
+  wakeRun?: import("./wake.ts").WakeRun;
   /**
    * 这一轮被取消（管理界面终止 / 设备按住取消 / 上一级被取消）时触发；正常结束、超时都不触发。
    * 它派出去的子任务、不等回复的传话都挂在这上面——主人叫停了，后台的也一起停（LRN 2026-10-31）

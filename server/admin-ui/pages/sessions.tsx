@@ -86,13 +86,16 @@ function AgentPicker({ agents, agent, choose }: { agents: any[]; agent: string; 
   </div>
 }
 
+import { wakeDetail } from "./health.tsx";
+
 export function Sessions({ arg }: { arg: string }) {
   const [agents] = useLoad(()=>api<any[]>("/agents"));
   const available = (agents ?? []).filter(a=>!a.external?.terminal);
   const requestedId = arg.split("|")[0];
   const agent = (!agents || available.some(a=>a.id===requestedId)) && requestedId || available[0]?.id || "";
   useEffect(()=>{if(agent&&agents)window.dispatchEvent(new CustomEvent("kg-agent",{detail:agent}))},[agent,!!agents]);
-  const requested = arg.split("|").slice(1).join("|");
+  const wake = arg.match(/\|wake=([a-f0-9-]{36})$/)?.[1] ?? "";
+  const requested = (wake ? arg.slice(0,-42) : arg).split("|").slice(1).join("|");
   const explicit = requested.startsWith(agent+":") ? requested : "";
   const [hide,setHide] = useState(hidden);
   const [drawer,open] = useState(false);
@@ -142,7 +145,7 @@ export function Sessions({ arg }: { arg: string }) {
         {drawer && <Inbox key={agent} agent={agent} />}
       </>}>
         <Speaker.Provider value={{id:agent,name,skin}}>
-          {key && <Conversation key={key} agent={agent} name={name} skey={key} onChange={reload}
+          {key && <Conversation wake={wake} key={key + wake} agent={agent} name={name} skey={key} onChange={reload}
             react={kind=>setResponse({key,kind})} mood={state=>setMood({id:key,state})}/>}
         </Speaker.Provider>
       </Split>
@@ -273,9 +276,9 @@ interface Queued { id: number; text: string; images: Img[]; files: Att[] }
 /** 排着队的消息按会话留着：切到别的页面组件就没了，回来要接着排 / 发 */
 const queues = new Map<string, Queued[]>();
 
-function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kind:"success"|"failure")=>void; name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
+function Conversation({ agent, skey, onChange, name, mood, react, wake }: { wake:string; react:(kind:"success"|"failure")=>void; name:string; mood:(v:"idle"|"think"|"listen"|"speak"|"tool")=>void; agent: string; skey: string; onChange: () => void }) {
   const base = `/agents/${enc(agent)}/sessions/${enc(skey)}`;
-  const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
+  const [s, reload, loadError] = useLoad(() => api(`${base}?limit=500&wake=${enc(wake)}`).catch((e) => (/没有这个会话/.test(e.message) ? { messages: [], fresh: true } : Promise.reject(e))), [agent, skey]);
   const [agents] = useLoad(() => api<any[]>("/agents"));
   const isExternal = !!agents?.find((a) => a.id === agent)?.external;
   const cancelled = useRef(false);
@@ -388,10 +391,14 @@ function Conversation({ agent, skey, onChange, name, mood, react }: { react:(kin
       <Btn small kind="danger" onClick={confirmDo("永久删除此会话的全部记录？", async () => {
         try { if (!(await removeSession(agent, skey, base))) return; recent.set(agent,fresh(agent)); drafts.delete(skey); scroll.delete(skey); toast("已删除"); onChange(); go("sessions", agent); } catch (e) { toastErr(e); }
       })}>删除</Btn></>}>
+      {!!s.wakes?.length && <details open={!!wake || !msgs.length} style={{maxHeight:"35vh",overflow:"auto"}}>
+        <summary>唤醒记录 · {s.wakes.length}</summary>
+        {s.wakes.map((e:any) => <p>{new Date(e.ts*1000).toLocaleString()} · {e.ms} ms · {wakeDetail(e.detail ?? {})}</p>)}
+      </details>}
       {s.summary && <details class="summary"><summary><b>较早对话的摘要</b></summary><div>{s.summary}</div></details>}
       <div class="msgs" ref={box} onScroll={(e) => { const el = e.currentTarget as HTMLDivElement; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; if(stick.current)scroll.delete(skey);else scroll.set(skey,el.scrollTop); }}>
         {old > 0 && <a class="muted small" onClick={() => setShowOld(true)}>还有 {old} 条已清空 / 已压缩的记录</a>}
-        {!msgs.length && !run && !pending && <div class="hello"><h1>{["凌晨好","早上好","下午好","晚上好"][Math.floor(new Date().getHours()/6)]}，<br/>{name} 在这里。<i>✦</i></h1>
+        {!msgs.length && !s.wakes?.length && !run && !pending && <div class="hello"><h1>{["凌晨好","早上好","下午好","晚上好"][Math.floor(new Date().getHours()/6)]}，<br/>{name} 在这里。<i>✦</i></h1>
           <p>今天想做点什么？</p><small>支持粘贴或拖入图片与文件</small><Activity agent={agent}/></div>}
         {evs.lead.length > 0 && <div class="turnmeta"><CompactPop events={evs.lead} /></div>}
         {msgs.map((m: any, i: number) => <>

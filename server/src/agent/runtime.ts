@@ -80,6 +80,7 @@ export interface RunRequest {
   lineage?: { hop: number; chain: string[]; trusted?: boolean };
   /** a2a 会话 id 与引起这一轮的那次调用（见 RunScope.trace / a2aCall） */
   trace?: string;
+  wakeRun?: import("./wake.ts").WakeRun;
   a2aCall?: number;
   /** 可信度（见 RunScope.trusted）。不传：嵌套调用沿用上层；IM 渠道默认不可信，其它渠道可信 */
   trusted?: boolean;
@@ -440,7 +441,7 @@ export class Runtime {
       chain: [...(parent?.chain ?? req.lineage?.chain ?? []), `${agent.id}|${req.sessionKey}`],
       meta: req.meta ?? {},
       trusted: req.trusted ?? parent?.trusted ?? req.lineage?.trusted ?? !IM_CHANNELS.has(req.channel),
-      trace: traceId,
+      trace: traceId, wakeRun: req.wakeRun,
       a2aCall: req.a2aCall,
       cancel: cancelAc.signal, noThink: req.noThink,
     };
@@ -824,13 +825,15 @@ export class Runtime {
     if (hiddenUsage) { last.usage = addUsage(hiddenUsage, last.usage); hiddenUsage = undefined; }
     const textOf = (a: AssistantMessage) => stripVoice(a.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("")).trim();
     // 只写了 <voice> 没写正文：朗读版本身就当回复
-    const text = textOf(last) || assistants.map(textOf).filter(Boolean).join("\n") || (tap?.fired ?? "");
+    const text = req.wakeRun
+      ? stripVoice(last.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(""))
+      : textOf(last) || assistants.map(textOf).filter(Boolean).join("\n") || (tap?.fired ?? "");
     // 「常用」那节这一轮也在提示里：一起算用没用上（它不经检索，不这样记就永远攒不到统计，整理时判断不了还用不用得着）
     const pinnedOn = scope.trusted && !req.noTurnContext && sceneOf(scope) !== "guest" && loadMode(sceneOf(scope), "MEMORY.md") !== "full";
     if ((recalled.raw.length || pinnedOn) && text) { try { this.recallUsed?.(agent, recalled.raw, req.text, text, pinnedOn); } catch { /* 统计记不下不影响回复 */ } }
     // 一个字没说也没调工具：不落盘（库里不留空的助手消息），交给 run 压一压重试。调过工具的不重试——会把工具再执行一遍
     if (limited && (!text || silentMsg(last))) fail(new Error("纯思考超限，补救后仍无正文"), "纯思考超限，补救后仍无正文");
-    if (!text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
+    if (!req.wakeRun && !text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
     if (persist && (!req.keepIf || req.keepIf(text))) save(guard.reason || (last.stopReason === "length" ? "回复达到输出长度上限" : undefined));
     return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined, reasoningLimited: limited };
     } catch (e: any) {

@@ -46,7 +46,8 @@ import { repoRoot } from "./external/git.ts";
 import { inActiveHours } from "./cron.ts";
 import { taskTools } from "./tools/tasks.ts";
 import { setSharedDir } from "./persona.ts";
-import { health } from "./health.ts";
+import { WakeRun } from "./wake.ts";
+import { errorClass, health } from "./health.ts";
 import { recallTerms } from "./memory.ts";
 import { messageText } from "./messages.ts";
 import { pinnedLines, provShort } from "./memfmt.ts";
@@ -63,7 +64,7 @@ export interface AgentSystem {
   /** MCP 服务器主动发来的通知送给主人（管理界面「发一条测试通知」也用它），返回送到了哪 */
   notifyOwner?: (server: string, text: string) => Promise<string>;
   /** MCP 服务器叫醒 agent 跑一轮（返回她要说的话，没话说是空） */
-  wakeAgent?: (server: string, text: string) => Promise<string>;
+  wakeAgent?: (server: string, text: string, eventId?: string) => Promise<string>;
   a2a: A2A;
   skills: Skills;
   channels: ChannelManager;
@@ -328,15 +329,18 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   // MCP 服务器主动发来的通知（服务器配置 "notify": true，见 mcp.ts）：原话送给主人，不调模型。送法同待办汇报：
   // 服务器配置里指定的投递目标 → 那个 agent 的 heartbeat 投递目标 → 都没有就在家里的设备（或开着的手机）上说一声。
   // 说出去的话记进接收方会话（主人接话时她知道自己说过）
-  const notifyOwner = async (server: string, text: string): Promise<string> => {
+  const notifyOwner = async (server: string, text: string, wake = false): Promise<string> => {
     const n = sys.mcp.notifyConfig(server);
     const agentId = registry.get(n?.agent ?? "")?.id ?? registry.default().id;
     const tag = `通知：${server}`;
-    let to = await report(agentId, n?.delivery ?? "", text, [], tag).catch((e) => { console.log(`[mcp] ⚠️  ${server} 的通知没送出去: ${e.message}`); return ""; });
+    if (wake && n?.delivery === "none") return "muted:policy";
+    let to = await report(agentId, n?.delivery ?? "", text, [], tag).catch((e) => { if (wake) throw e; console.log(`[mcp] ⚠️  ${server} 的通知没送出去: ${e.message}`); return ""; });
+    const target = n?.delivery || registry.get(agentId)?.heartbeat.delivery || "";
+    if (wake && !to && /^(feishu|qq|onebot):/.test(target)) return "muted:failed";
     if (!to) {
       const r = await outbox.say({ text, agentId, source: "mcp" });
       if ((r.played || r.held) && r.device) void runtime.note(agentId, runtime.sessionKey(agentId, "device", r.device), tag, text);
-      to = r.played ? `device:${r.device}` : r.held ? `held:${r.device}` : r.reason ? `muted:${r.reason}` : "";
+      to = r.notified ? "notified" : r.played ? `device:${r.device}` : r.held ? `held:${r.device}` : r.reason ? `muted:${r.reason}` : "";
     }
     console.log(`[mcp] 📣 ${server} 的通知 → ${to || "没送出去（没有投递目标，也没有在线的设备）"}：${text.slice(0, 60)}`);
     return to;
@@ -344,33 +348,52 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   sys.notifyOwner = notifyOwner;
   // MCP 服务器叫醒 agent（服务器配置 "wake": true，见 mcp.ts）：让她自己看了再决定说不说——比如打印期间每隔几分钟看一眼摄像头。
   // 每个服务器一个小会话（<agent>:mcp:<服务器>，只留最近几条，同 heartbeat），按定时任务的场景跑：后台、没有 ownerOnly 的工具。
-  // 上一次还没看完就不叠着跑；她回 NO_REPLY 就什么都不发、也不进历史；有话说按这个服务器 notify 的投递目标送给主人
+  // 同一会话不重叠。静默轮只留健康记录，只接受当前服务为本次事件提供的候选回复。
   const waking = new Set<string>();
-  const wakeAgent = async (server: string, text: string): Promise<string> => {
-    const agentId = registry.get(sys.mcp.wakeConfig(server)?.agent ?? "")?.id ?? registry.default().id;
+  const wakeAgent = async (server: string, text: string, eventId?: string): Promise<string> => {
+    const cfg = sys.mcp.wakeConfig(server) ?? {};
+    const agentId = registry.get(cfg.agent ?? "")?.id ?? registry.default().id;
     const key = `${agentId}:mcp:${server}`;
     if (waking.has(key)) { console.log(`[mcp] 👀 ${server} 又叫了一次，上一次还没看完，跳过`); return ""; }
     waking.add(key);
-    const t0 = Date.now();
+    const t0 = Date.now(), wakeId = crypto.randomUUID();
+    const wakeRun = new WakeRun(server, eventId);
+    let deliveryStatus = "未投递", stage = "运行", error = "", said = "";
+    let tools: string[] = [];
     try {
       runtime.store(agentId).keepLast(key, HEARTBEAT_KEEP);
       const r = await runtime.run({
         agentId, sessionKey: key, kind: "isolated", channel: "system", purpose: "cron", trusted: true,
-        text: `[系统事件：${server}] ${text}`, keepIf: (t) => !SILENT_RE.test(t) && !!t,
+        trace: wakeId, wakeRun, text: `[系统事件：${server}] ${text}`,
+        keepIf: t => !!t.trim() && !SILENT_RE.test(t),
       });
-      const said = SILENT_RE.test(r.text) ? "" : r.text.trim();
-      health.record({ kind: "mcp_wake", ok: true, agent: agentId, session: key, ms: Date.now() - t0, detail: { server, spoke: !!said, tools: r.toolCalls } });
-      console.log(`[mcp] 👀 ${server} 叫 ${agentId} 看了一眼（${((Date.now() - t0) / 1000).toFixed(1)}s，${r.toolCalls.join("、") || "没调工具"}）：${said ? said.slice(0, 60) : "没什么要说的"}`);
-      if (said) await notifyOwner(server, said);
+      tools = r.toolCalls;
+      const blocked = /abort|cancel|error|refus|denied/i.test(r.stopReason ?? "");
+      said = wakeRun.choose(r.text, blocked || (!!r.guard && (!r.text.trim() || SILENT_RE.test(r.text))));
+      if (blocked) error = "已中止或拒绝";
+      if (said) {
+        stage = "投递";
+        const to = await notifyOwner(server, said, true);
+        deliveryStatus = !to || to === "muted:no-device" ? "无设备" : to === "muted:failed" ? "失败"
+          : to.startsWith("muted:") ? "静音" : to.startsWith("held:") ? "暂存" : "已路由";
+      }
       return said;
-    } catch (e: any) {
-      health.record({ kind: "mcp_wake", ok: false, agent: agentId, session: key, ms: Date.now() - t0, detail: { server, error: String(e?.message ?? e).slice(0, 200) } });
-      console.log(`[mcp] ⚠️  ${server} 叫 ${agentId} 没叫成: ${e?.message ?? e}`);
+    } catch (e) {
+      error = errorClass(String(e));
+      if (stage === "投递") deliveryStatus = "失败";
       return "";
-    } finally { waking.delete(key); }
+    } finally {
+      waking.delete(key);
+      const { replySource, silentReason, calls } = wakeRun;
+      health.record({ kind: "mcp_wake", ok: !error || stage === "投递", agent: agentId, session: key,
+        ms: Date.now() - t0, detail: { server, wakeId, spoke: !!said, tools, replySource, silentReason,
+          deliveryStatus, error: error && stage + "失败 · " + error,
+          calls } });
+      console.log(`[mcp] ${server} ${wakeId} ${replySource} ${silentReason} ${deliveryStatus} ${error}`);
+    }
   };
   sys.wakeAgent = wakeAgent;
-  sys.mcp.onWake = (server, text) => { void outsideScope(() => wakeAgent(server, text)); };
+  sys.mcp.onWake = (server, text, eventId) => { void outsideScope(() => wakeAgent(server, text, eventId)); };
   sys.mcp.onNotify = (server, text) => { void outsideScope(() => notifyOwner(server, text)); };
   const tasks: TaskQueue = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report,
     // 交给外部 agent 的待办：git 项目开单独的副本，不是 git 的就直接在项目目录里做

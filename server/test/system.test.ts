@@ -1,4 +1,5 @@
 // 整套装配（createAgentSystem + attachAgentSystem）：各模块接在一起之后，权限和投递还对不对
+import { health } from "../src/agent/health.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, it, expect, vi } from "vitest";
@@ -63,6 +64,38 @@ describe("read_ref 只能读自己的", () => {
 });
 
 describe("MCP 服务器叫醒", () => {
+  it("MCP 提供候选回复后只兜底一次，静默记录按唤醒编号查询", async () => {
+    online();
+    health.open(":memory:");
+    try {
+      await sys.mcp.writeConfigText(JSON.stringify({mcpServers:{example:{
+        command:process.execPath, args:[path.join(import.meta.dirname,"fixtures","mcp-echo.mjs")],
+        env:{TEST_WAKE:"1"}, wake:true
+      }}}));
+      fake.llmQueue.push({tool_calls:[{name:"mcp__example__respond",args:{id:"event1",text:"收到"}}],then:"NO_REPLY"});
+      const said = await sys.wakeAgent!("example","test","event1");
+      const key = "main:mcp:example";
+      const [event] = health.wakes("main",key,"");
+      expect(event.detail).toMatchObject({replySource:"tool",silentReason:"NO_REPLY",deliveryStatus:"已路由"});
+      expect(health.wakes("main",key,event.detail.wakeId)).toHaveLength(1);
+      expect(health.wakes("main",key,"other")).toHaveLength(0);
+      expect(said).toBe("收到");
+      expect(pushed).toHaveLength(1);
+      expect(sys.runtime.store("main").history(key)).toEqual([]);
+    } finally { health.close(); await sys.mcp.closeAll(); }
+  });
+  it("无设备时保留投递结果，错误记录不包含原始异常", async () => {
+    health.open(":memory:");
+    try {
+      fake.llmQueue.push({error:"secret-key-123"}, "收到");
+      await sys.wakeAgent!("printer", "test");
+      await sys.wakeAgent!("printer", "test");
+      const rows = health.wakes("main","main:mcp:printer","");
+      expect(rows[0].detail.deliveryStatus).toBe("无设备");
+      expect(rows[1].detail.error).toContain("运行失败");
+      expect(JSON.stringify(rows)).not.toContain("secret-key-123");
+    } finally { health.close(); }
+  });
   it("上一次还没看完就不叠着跑；没话说（NO_REPLY）既不打扰主人也不进历史", async () => {
     online();
     fake.llmQueue.push("NO_REPLY");
