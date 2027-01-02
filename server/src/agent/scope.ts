@@ -3,6 +3,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface RunScope {
+  executionId?:string;
   agentId: string;
   sessionKey: string;
   /** main / chat / isolated / sub */

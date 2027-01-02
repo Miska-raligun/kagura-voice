@@ -20,6 +20,7 @@ jobs:
           done
       - name: Device module split checks
         run: python tools/check_split.py
+      - name: Cooperative scheduler checks
+        run: python tools/test_tickplan.py
       - name: Device import simulation
         run: python tools/import_sim.py
-

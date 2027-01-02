@@ -1,3 +1,4 @@
+import { Continuity } from "./continuity.ts";
 // 每个 agent 一个 agent.sqlite：会话、消息、用量（记忆索引表在 memory.ts 里建，同一个库）。
 // 按 agent 分库就是隔离本身：这里没有任何跨 agent 的查询（§6.1）。
 import { DatabaseSync } from "node:sqlite";
@@ -11,9 +12,11 @@ export interface UsageRow { model: string; input: number; output: number; cacheR
 
 export class AgentStore {
   db: DatabaseSync;
+  readonly continuity:Continuity;
 
   constructor(file: string) {
     this.db = new DatabaseSync(file);
+    this.continuity=new Continuity(this.db);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS sessions (
@@ -166,6 +169,7 @@ export class AgentStore {
   /** 重置会话：消息全部标记压缩、摘要清空（记录保留在库里可查） */
   /** 彻底删除一个会话（消息和摘要都删；用量记录保留，统计不受影响） */
   remove(key: string): boolean {
+    this.continuity.clear(key);
     this.db.prepare("DELETE FROM messages WHERE session = ?").run(key);
     this.db.prepare("DELETE FROM events WHERE session = ?").run(key);
     return this.db.prepare("DELETE FROM sessions WHERE key = ?").run(key).changes > 0;
@@ -197,6 +201,7 @@ export class AgentStore {
   }
 
   reset(key: string) {
+    this.continuity.clear(key);
     this.db.prepare("UPDATE messages SET compacted = 1 WHERE session = ?").run(key);
     this.db.prepare("UPDATE sessions SET summary = '', ext = '' WHERE key = ?").run(key);
   }

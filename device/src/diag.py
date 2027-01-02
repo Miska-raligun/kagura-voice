@@ -197,6 +197,9 @@ def net_watch_tick():
             machine.reset()
 
 
+task_health = None
+
+
 def heartbeat_tick():
     """主循环调用：每分钟向服务端上报状态 + 增量诊断日志。
     交互中(busy)或 WiFi 断开时跳过，不阻塞语音流程。"""
@@ -218,6 +221,8 @@ def heartbeat_tick():
         "vad": [cfg.NOISE_FLOOR, cfg.SILENCE_THRESHOLD, cfg.WAKE_THRESHOLD],
         "vol": hw._volume,     # 当前音量（0.1~1.0），管理界面的滑块显示它
     }
+    if task_health:
+        payload["tasks"] = task_health()
     sample = scd40.snapshot()
     if sample:
         payload["environment"] = sample

@@ -28,6 +28,7 @@ const REPEAT_LIMIT = 3;
 export class TurnGuard {
   calls = 0;
   // Pi 也会为未实际执行的调用发 start/end。以进入工具实现和收到成功回执为准。
+  beforeAction?:(id:string,name:string,params:unknown)=>string|undefined;
   readonly unconfirmed = new Map<string, string>();
   /** 这一轮新增的 token（上下文增长 + 输出），上限按它算 */
   tokens = 0;
@@ -60,6 +61,8 @@ export class TurnGuard {
         if (n >= REPEAT_LIMIT) {
           return { content: [{ type: "text", text: `[系统] 这一轮你已经用完全相同的参数调过 ${t.name} ${n - 1} 次了，结果不会变。换个思路，或者直接回复主人现在的情况。` }], details: { guard: true }, isError: true } as any;
         }
+        const prior=this.beforeAction?.(id,t.name,params);
+        if(prior) return {content:[{type:"text",text:prior}],details:{reused:true}} as any;
         this.unconfirmed.set(id, t.name);
         const res = await (t.execute as any).call(t, id, params, ...rest);
         // 快到上限：在这次工具结果后面提醒一句（一轮一次），让她先把进度记下来

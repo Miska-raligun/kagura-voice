@@ -22,6 +22,7 @@ import ota
 import netsvc
 import stream
 import chat
+import tickplan
 
 # ── 唤醒词检测状态 ─────────────────────────────────────────────
 
@@ -43,7 +44,8 @@ def setup():
     # 会成环（tools/check_split.py 直接拦），所以改成在这里注入。
     cfg.ensure_dirs()
     charge.boot()
-    snd.set_pump(netsvc.mqtt_check)              # 播放/取景期间维持 MQTT
+    _install_tasks()
+    snd.set_pump(_pump)              # 播放/取景期间维持 MQTT
     netsvc.set_stream_runner(stream._run_stream_cmd)   # MQTT 收到直播命令时回调
 
     hw._set_led(0, 0, 0)
@@ -88,10 +90,9 @@ def setup():
     hw._wdt_init()   # 最后再武装看门狗：WiFi 配置 UI 等交互流程不受 2 分钟窗口限制
 
 
-def loop():
+def _input_tick():
     global _wake_last_ms, _wake_loud_count
 
-    cfg.St.stage = "loop"    # 死人开关的临终留言用；长循环各自改写它
 
     # feel=True 只在这里传：主循环是唯一把屏幕当皮肤的地方
     touch, pos = hw.check_touch(feel=True)
@@ -144,39 +145,59 @@ def loop():
                 else:
                     _wake_loud_count = 0
 
-    # 空闲呼吸动画（自带 20fps 限帧；休眠时自动跳过）
-    ui.visual_tick()
 
-    # MQTT 推送消息 + 命令（回调只入队，这里接收；下面统一消费）
-    netsvc.mqtt_check()
-    netsvc.process_mqtt_queue()
-
-    # 网络自检（WiFi 掉线自动重连）+ 心跳上报
-    diag.net_watch_tick()
+def _sensor_tick():
     if not cfg.St.busy:
         old_label = scd40.label
         scd40.tick()
         if old_label != scd40.label and not cfg.St.sleeping and ui.portrait.owner == "idle":
             ui.draw_state("idle")
-    diag.heartbeat_tick()
 
-    # BLE 在家感知（非阻塞定期扫描）
-    netsvc.ble_scan_tick()
 
-    # IMU：摇晃彩蛋 + 本体感觉（被拿起/被轻拍/被抱着走）
-    chat.imu_tick()
-
-    # 触觉反射表情到期收回
-    feel.feel_reflex_tick()
-
-    # 刚 OTA 装的新代码：心跳成功一次就删掉回滚备份
-    ota.tick()
-
+def _sleep_tick():
     # ── 自动休眠检查 ──
     now = time.time()
     if not cfg.St.sleeping and not cfg.St.busy:
         if now - cfg.St.last_activity > cfg.SLEEP_TIMEOUT:
             ui.enter_sleep()
+
+
+def _stage(name):
+    old = cfg.St.stage
+    cfg.St.stage = name
+    return old
+
+
+_tasks = tickplan.Scheduler(diag.dbg, _stage)
+
+
+def _install_tasks():
+    if _tasks.tasks:
+        return
+    add = _tasks.add
+    add("mqtt", 50, netsvc.mqtt_check, 200, pump=True)
+    add("touch", 20, _input_tick, 100)
+    add("visual", 50, ui.visual_tick, 80, optional=True)
+    add("commands", 50, netsvc.process_mqtt_queue, 1000)
+    add("network", 1000, diag.net_watch_tick, 2000)
+    add("sensor", 20, _sensor_tick, 150, optional=True)
+    add("heartbeat", 1000, diag.heartbeat_tick, 3000)
+    add("ble", 500, netsvc.ble_scan_tick, 500, optional=True)
+    add("imu", 100, chat.imu_tick, 150, optional=True)
+    add("reflex", 50, feel.feel_reflex_tick, 100, optional=True)
+    add("ota", 500, ota.tick, 1000)
+    add("sleep", 500, _sleep_tick, 300)
+    diag.task_health = _tasks.health
+
+
+def _pump():
+    _tasks.tick(True)
+
+
+def loop():
+    cfg.St.stage = "loop"
+    _tasks.tick()
+    time.sleep_ms(2)
 
 
 def main():

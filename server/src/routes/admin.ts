@@ -440,6 +440,30 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   });
 
   // ── 会话 ──
+  get("/api/admin/capabilities",()=>json(runtime.capabilities.describe()));
+  get("/api/admin/agents/<id>/continuity",req=>{
+    agentOr404(req.params.id);
+    const c=runtime.store(req.params.id).continuity;
+    const session=req.query.get("session")??"",run=req.query.get("run")??"";
+    return json({runs:c.list(session),detail:run?c.detail(session,run):undefined,
+      memories:c.memories(session),budget:c.profile(req.query.get("model")??"")});
+  });
+  post("/api/admin/agents/<id>/continuity",async req=>{
+    agentOr404(req.params.id);
+    const st=runtime.store(req.params.id),c=st.continuity,b=req.json();
+    try{
+      if(b.op==="budget") return json(c.configure(b.model,b.limits));
+      if(typeof b.session!=="string"||!st.getSession(b.session)) return json({error:"未知会话"},404);
+      if(b.op==="recover"&&typeof b.run==="string"){
+        const result=await runtime.run({agentId:req.params.id,sessionKey:b.session,kind:"chat",channel:"webchat",
+          text:"",trusted:true,checkpointId:b.run});
+        return json({text:result.text});
+      }
+      if(b.op==="remember"&&typeof b.text==="string") return json({id:c.remember(b.session,b.kind,b.text,b.run)});
+      if(b.op==="enable"&&typeof b.enabled==="boolean") return json({ok:c.enable(b.session,b.id,b.enabled)});
+      return json({error:"不支持的操作"},400);
+    }catch(e){return json({error:e instanceof Error?e.message:"操作失败"},400);}
+  });
   get("/api/admin/agents/<id>/sessions", (req) => {
     agentOr404(req.params.id);
     const st = runtime.store(req.params.id);
@@ -453,7 +477,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (!s && !wakes.length) return json({ error: "没有这个会话" }, 404);
     const messages = st.transcript(req.params.key, Number(req.query.get("limit") ?? 200));
     // 系统事件（压缩等）：只取这批消息时间范围内的
-    return json({ ...s, wakes, title: st.title(req.params.key), messages, events: st.events(req.params.key, messages[0]?.ts ?? 0) });
+    return json({ ...s, wakes, runs:st.continuity.list(req.params.key), title: st.title(req.params.key), messages, events: st.events(req.params.key, messages[0]?.ts ?? 0) });
   });
   post("/api/admin/agents/<id>/sessions/<key*>/reset", (req) => { agentOr404(req.params.id); runtime.store(req.params.id).reset(req.params.key); return json({ status: "ok" }); });
   post("/api/admin/agents/<id>/sessions/<key*>/compact", async (req) => {

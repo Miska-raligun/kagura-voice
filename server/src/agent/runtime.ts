@@ -1,3 +1,4 @@
+import { Capabilities } from "../world/capabilities.ts";
 import type { ExternalAgents } from "./external/host.ts";
 // Agent 运行时（§5 runtime）：每轮 = 组装上下文（soul + 历史 + 摘要）→ pi Agent 跑一轮 → 工具执行 → 落盘。
 //
@@ -65,6 +66,9 @@ export interface RunRequest {
   voiceDelivery?: boolean;
   /** 在 agent 白名单之上再收窄一层 */
   toolAllow?: (name: string) => boolean;
+  checkpointId?:string;
+  checkpointEvidence?:string;
+  resumedRun?:string;
   resumeFrom?: number; // 管理页续做时锁定上一轮末条消息
   noThink?: boolean;
   timeoutSecs?: number;
@@ -180,6 +184,7 @@ export class Runtime {
   /** 外部 agent（Claude Code、Codex……）：这些 agent 的一轮交给它跑 */
   external: ExternalAgents | null = null;
   private sem: Semaphore;
+  readonly capabilities=new Capabilities<ToolProvider>();
   private providers: ToolProvider[] = [];
   /** 扩展 / 扩展包 / MCP 的工具：排在所有内置工具后面，重名时内置的赢（不管谁先注册） */
   private pluginProviders: ToolProvider[] = [];
@@ -359,11 +364,19 @@ export class Runtime {
     try {
       const res = await this.sessions.serial(key, async () => {
         // 在会话锁内检查，双击、另一端已续做或清空后都不能接错轮次。
+        if(req.checkpointId){
+          if(this.agents.get(req.agentId)?.external || !req.trusted || req.resumeFrom!==undefined)
+            throw Error("不能恢复此会话");
+          const evidence=this.store(req.agentId).continuity.recovery(req.sessionKey,req.checkpointId);
+          req={...req,text:"请整理中断时的进度和待核对项。",extraSystem:[],noThink:true,toolAllow:()=>false,
+            resumedRun:req.checkpointId,noTurnContext:true};
+          req.checkpointEvidence=evidence;
+        }
         if (req.resumeFrom !== undefined) {
           const tail = this.store(req.agentId).transcript(req.sessionKey, 1)[0];
           if (!tail || tail.compacted || tail.id !== req.resumeFrom || !(tail.msg as any).kctx?.resumable || this.agents.get(req.agentId)?.external)
             throw new Error("会话已变化或无法续做，请刷新后核对最新进度");
-          req = { ...req, noThink: !!(tail.msg as any).kctx.reasoningLimited };
+          req = { ...req, resumedRun:(tail.msg as any).kctx.executionId, noThink: !!(tail.msg as any).kctx.reasoningLimited };
         }
         // 外部 agent 一轮可能跑一两个小时、不占自己的模型：不占并发名额；上下文它自己管，下面的压缩重试也跟它无关
         if (this.agents.get(req.agentId)?.external) return await this.execute(req);
@@ -374,7 +387,7 @@ export class Runtime {
             // 服务商说上下文超长：狠狠压一次（只留最近一轮）再试一次。这一轮出错时什么都没落盘，重试不会重复
             const msg = String(e?.message ?? "");
             const empty = EMPTY_RE.test(msg);
-            if (req.persist === false || !(empty || isOverflow(msg))) throw e;
+            if (e?.ranTools?.length || req.checkpointId || req.persist === false || !(empty || isOverflow(msg))) throw e;
             const agent = this.agents.get(req.agentId);
             if (!agent) throw e;
             if (empty) {
@@ -429,6 +442,7 @@ export class Runtime {
     const liveRun: LiveRun | null = nestedRun ? null : { purpose: info.purpose, channel: req.channel, since: info.since, messages: [], partial: { thinking: "", text: "" }, tools: [], trace: traceId };
     if (liveRun) { this.liveHub.runs.set(lockKey, liveRun); this.liveHub.emit(lockKey, { type: "start", run: liveRun }); }
     let liveError = "";
+    let executionId:string|undefined;
     const ranTools: string[] = [];                         // 出错时告诉 run：这一轮已经动过手了，不能从头重来
     try {
     if (persist) store.touchSession(req.sessionKey, req.kind, req.channel);
@@ -446,18 +460,32 @@ export class Runtime {
       cancel: cancelAc.signal, noThink: req.noThink,
     };
     const model = this.models.resolve(req.model || agent.model);
+    const ownerChat=scope.trusted && scope.purpose==="chat" && sceneOf(scope)==="owner" && req.kind!=="sub";
+    if(persist && !req.keepIf){
+      executionId=scope.executionId=store.continuity.start({session:req.sessionKey,trace:traceId,
+        purpose:scope.purpose,trusted:ownerChat,question:req.text,parent:parent?.executionId,from:req.resumedRun});
+    }
+    const profile=store.continuity.profile(model.provider+"/"+model.id);
     // 单轮上限（LRN 2026-10-30，症状「等她回复，她一直在 exec 兜圈子，把 token 烧光了」）：见 TurnGuard
     // 子任务（sessions_spawn 派出去的）只给一半调用次数、四分之一 token：它们在后台跑、主人看不见，还可能同时派好几个
     const factor = scope.purpose === "task" ? 3 : req.kind === "sub" ? 0.5 : 1;
     const guard = new TurnGuard(
-      Math.max(5, Math.round((this.opts.maxToolCalls || DEFAULT_MAX_TOOL_CALLS) * factor)),
+      Math.min(profile.actions??Infinity,Math.max(5, Math.round((this.opts.maxToolCalls || DEFAULT_MAX_TOOL_CALLS) * factor))),
       this.opts.maxTurnTokens === 0 ? Infinity : (this.opts.maxTurnTokens || DEFAULT_MAX_TURN_TOKENS) * (req.kind === "sub" ? 0.25 : factor),
       `${agent.id} ${req.sessionKey}`,
     );
     info.guard = guard;
+    if(executionId) guard.beforeAction=(id,name,params)=>{
+      const prior=req.resumedRun&&store.continuity.prior(req.sessionKey,req.resumedRun,name,params);
+      if(prior) return prior.status==="confirmed"
+        ? "[系统] 续做时复用先前回执摘要，本次未再次执行，可能已过时。"+prior.evidence
+        : "[系统] 先前操作结果未知，未再次执行。请先让主人核对。";
+      store.continuity.before(executionId!,id,name,params);
+      return undefined;
+    };
     const allTools = this.toolsFor(scope, agent, req).map((t) => guard.wrap(t));
     // 工具按需加载：聊天等场景里用得少的几组先收着（系统提示里留目录），她调 tools_load 才摆出来。干活的场景（待办、子任务）全给
-    const lazy = this.lazyTools && scope.purpose !== "task" && scope.purpose !== "flush" && req.kind !== "sub"
+    const lazy = !req.checkpointId && this.lazyTools && scope.purpose !== "task" && scope.purpose !== "flush" && req.kind !== "sub"
       ? new LazyTools(allTools, this.loadedFor(lockKey), (t) => guard.wrap(t), (ids) => {
         const e = this.loadedGroups.get(lockKey) ?? { groups: new Set<string>(), at: 0 };
         for (const id of ids) e.groups.add(id);
@@ -516,6 +544,13 @@ export class Runtime {
     const recalled = await this.recallFor(agent, scope, req, `${lastOf("user").slice(-150)} ${lastOf("assistant").slice(0, 150)}`.trim());
     if (recalled.text) content.push({ type: "text", text: recalled.text });
     const notes = this.turnNotes.map((f) => { try { return f(scope); } catch { return ""; } }).filter(Boolean);
+    if(req.checkpointEvidence) notes.push(req.checkpointEvidence);
+    if(ownerChat && !req.noTurnContext && persist){
+      const live=scope.deviceId?this.capabilities.context(scope.deviceId):"";
+      if(live) notes.push("当前有效状态（仅作参考）"+live);
+      const note=store.continuity.note(req.sessionKey);
+      if(note) notes.push(note);
+    }
     if (notes.length) content.push({ type: "text", text: `${TURN_NOTE_TAG}\n${notes.join("\n")}` });
     content.push({ type: "text", text: req.text });
 
@@ -582,7 +617,7 @@ export class Runtime {
     const task = scope.purpose === "task";
     const fast = req.channel === "device" || scope.purpose === "heartbeat";
     const thinking = this.opts.thinkingGuard === false ? null : new ThinkingGuard(
-      deep ? 180 : task ? 120 : fast ? 30 : 45, deep ? 32000 : task ? 24000 : fast ? 6000 : 10000,
+      deep ? 180 : task ? 120 : fast ? 30 : 45, profile.thinking ?? (deep ? 32000 : task ? 24000 : fast ? 6000 : 10000),
       (chars, ms) => {
         if (timedOut || interrupted) return;
         interrupted = true;
@@ -592,7 +627,7 @@ export class Runtime {
         abortGrace = setTimeout(() => { abandoned = true; giveUp(); }, 2000);
       });
     let nudged = false;
-    let continued = 0;
+    let continued = 0, replyChars=0, priorThinking=0;
     // 朗读版：开头的 <voice>…</voice> 扣下来一写完就交出去，实时页 / 调用方 / 已说出口的字里都不带它
     const tap = req.onVoice ? new VoiceTap((v) => {
       scope.meta.voice = v;
@@ -611,6 +646,10 @@ export class Runtime {
       const rawDelta = e.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" ? String(e.assistantMessageEvent.delta ?? "") : null;
       const textDelta = rawDelta === null ? null : tap ? tap.feed(rawDelta) : rawDelta;
       const tail = tap && e.type === "message_end" && e.message?.role === "assistant" ? tap.end() : "";
+      if(rawDelta) replyChars+=Array.from(rawDelta).length;
+      if(profile.reply && replyChars>profile.reply && !timedOut){
+        guard.halt("回复超过配置的字符预算"); stop("budget");
+      }
       if (textDelta) spoken += textDelta;
       if (tail) spoken += tail;
       // 被截断、马上要接着写的那条不算一条消息结束：边生成边播的句子缓冲别在半句上切开，已说出口的字也别插换行
@@ -641,6 +680,8 @@ export class Runtime {
       }
       // 这一轮的工具结果原文留在内存里：截短后 read_ref 读 tool:<编号> 从这里拿（这一轮结束才落盘）
       if (e.type === "message_end" && e.message?.role === "toolResult" && e.message.toolCallId) {
+        if(executionId) store.continuity.result(executionId,String(e.message.toolCallId),!e.message.isError,
+          (e.message.content??[]).filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n"));
         if (!e.message.isError) guard.unconfirmed.delete(e.message.toolCallId);
         (scope.toolOriginals ??= new Map()).set(String(e.message.toolCallId), (e.message.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"));
       }
@@ -648,6 +689,9 @@ export class Runtime {
         // 在清理催促消息、合并续写之前逐次记账，取消时也保留服务商已报的用量。
         calls++;
         const u = e.message.usage;
+        if(executionId) store.continuity.model(executionId,{model:model.provider+"/"+model.id,
+          thinking:thinkingChars-priorThinking,reply:Array.from(spoken).length,input:u?.input??0,output:u?.output??0});
+        priorThinking=thinkingChars;
         if (u) {
           usage.input += u.input; usage.output += u.output; usage.cost += u.cost?.total ?? 0;
           store.recordUsage(req.sessionKey, scope.purpose, {
@@ -767,7 +811,7 @@ export class Runtime {
       const ui = out.findIndex((m) => m.role === "user");
       if (ui >= 0) out[ui] = { ...out[ui], ksrc: { channel: req.channel, ...(req.groupSenders ? { senders:req.groupSenders } : {}), purpose: scope.purpose, ...(req.deviceId ? { device: req.deviceId } : {}) } } as any;
       if (li >= 0) out[li] = { ...out[li], kctx: {
-        sys: fixedSys, tools: fixedTools, hist: histSize, win: ctxWin, calls, limit, toolCount: lazy ? lazy.visible().length : tools.length,
+        executionId, sys: fixedSys, tools: fixedTools, hist: histSize, win: ctxWin, calls, limit, toolCount: lazy ? lazy.visible().length : tools.length,
         // 还收着没摆出来的工具组（按需加载）
         deferred: lazy ? [...lazy.hidden().keys()] : undefined, a2a: toolCalls.some((n) => n === "sessions_send" || n === "sessions_spawn") ? scope.trace : undefined,
         // 系统层对上下文做了什么：加载了哪些文件、近况、摘要、自动回忆、截短了几条旧工具结果、单轮上限有没有叫停
@@ -835,8 +879,10 @@ export class Runtime {
     if (limited && (!text || silentMsg(last))) fail(new Error("纯思考超限，补救后仍无正文"), "纯思考超限，补救后仍无正文");
     if (!req.wakeRun && !text && !toolCalls.length) throw new Error(`空回复：模型没说话就结束了（${last.stopReason}，输出 ${last.usage?.output ?? "?"} token）`);
     if (persist && (!req.keepIf || req.keepIf(text))) save(guard.reason || (last.stopReason === "length" ? "回复达到输出长度上限" : undefined));
+    if(executionId) store.continuity.finish(executionId,guard.reason||last.stopReason==="length"?"interrupted":"completed");
     return { text, meta: scope.meta, toolCalls, usage, stopReason: String(last.stopReason ?? ""), voice: tap?.fired || undefined, guard: guard.reason || undefined, reasoningLimited: limited };
     } catch (e: any) {
+      if(executionId) store.continuity.finish(executionId,info.cancelled||req.signal?.aborted?"cancelled":"failed");
       if (ranTools.length && e instanceof Error) (e as any).ranTools = [...new Set(ranTools)];
       liveError = isOverflow(String(e?.message ?? "")) || EMPTY_RE.test(String(e?.message ?? "")) ? "" : String(e?.message ?? e); throw e;
     }

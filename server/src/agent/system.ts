@@ -169,7 +169,10 @@ export function createAgentSystem(cfg: Config, dirs: Dirs, fake: FakeLlm | null)
   setExtAgentDir(path.join(cfg.dataDir, "pi-agent"));
   runtime.addTools(extensionTools(extensions));
   runtime.addTools(extensions.tools(), { plugin: true });
-  runtime.addTools(mcp.tools(), { plugin: true });
+  runtime.addTools(runtime.capabilities.register({
+    id:"mcp",actions:mcp.tools(),events:["wake.queued","wake.done","wake.error","wake.outcome"],
+    snapshot:()=>mcp.status().map(s=>({id:s.name,status:s.state}))
+  }), { plugin: true });
   // 监工：每分钟看一眼跑得久的轮次是不是在兜圈子（便宜模型判断，连着两次才叫停）
   const watchdog = new Watchdog(runtime, models, () => !fake && cfg.runtime.watchdog !== false);
   watchdog.start();
@@ -533,7 +536,18 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   scheduler.syncHeartbeats();
   runtime.addTools(cronTools(scheduler));
   runtime.presence = () => ctx.presenceText();
-  runtime.addTools(deviceTools({
+  runtime.addTools(runtime.capabilities.register({
+    id:"devices",events:["device.sample","device.online","device.stale","device.touch","power.changed"],
+    snapshot:()=>online().map(id=>({id,status:"online"})),
+    context:id=>{
+      const s=ctx.world?.store;
+      if(!s?.fresh("device."+id)?.trusted) return;
+      return ["device.","environment."].map(prefix=>{
+        const f=s.get(prefix+id);
+        return f&&!f.stale?s.describe(f):undefined;
+      }).filter(Boolean).join(" · ");
+    },
+    actions:deviceTools({
     canAnnounce: (agentId) => !!outbox.target({ agentId, relay: true }),
     announce: (text, agentId, device) => outbox.say({ text, agentId, device, relay: true, source: "announce" }),
     captureAndWait: (dev) => ctx.captureAndWait(dev),
@@ -541,5 +555,6 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     setPresence: (status) => ctx.setPresence(status, ctx.presence?.dev ?? "cores3", "chat"),
     schedules: ctx.schedules,
     defaultDevice: () => [...ctx.hb.devices.keys()][0] ?? "cores3",
+    })
   }));
 }
