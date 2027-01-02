@@ -20,7 +20,7 @@ function transaction<T>(db:DatabaseSync,fn:()=>T){
 export class Continuity {
   private db:DatabaseSync;
   private owner:string;
-  constructor(db:DatabaseSync,owner=processId){
+  constructor(db:DatabaseSync,owner:string=processId){
     this.db=db; this.owner=owner;
     db.exec(`
       CREATE TABLE IF NOT EXISTS execution_profiles(model TEXT PRIMARY KEY,config TEXT);
