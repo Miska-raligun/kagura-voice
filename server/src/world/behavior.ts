@@ -26,6 +26,8 @@ export interface Behavior {
   enabled:boolean;
   fields?:readonly Field[];
   priority?:number;
+  /** Absent means the shared application-wide budget. */
+  budgetKey?:(ctx:Context,intent:Intent)=>string;
   /** Maximum gap between matching events. A gap starts a new episode. */
   ttlMs:number;
   /** Stable episode identity; by default one per event source. */
@@ -58,7 +60,7 @@ export class Catalog {
   readonly initial:Options={mode:"observe"};
   constructor(behaviors:Behavior[],guards:Guard[], shared:Field[]=[]){
     for(const b of behaviors){
-      if(!b.events.length || !Number.isFinite(b.ttlMs) || b.ttlMs<=0) throw new Error("行为缺少触发事件或有效期");
+      if(!b.events.length || !Number.isSafeInteger(b.ttlMs) || b.ttlMs<=0) throw new Error("行为缺少触发事件或有效期");
       this.fields.push({key:b.id,label:b.label,initial:b.enabled},...b.fields??[]);
       for(const event of new Set(b.events)){
         if(event.startsWith("attention.")) throw new Error("禁止递归订阅决策日志");

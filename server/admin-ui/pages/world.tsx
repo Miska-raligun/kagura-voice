@@ -31,8 +31,8 @@ export function WorldPage(){
   useInterval(reload,10000);
   const [filter,setFilter]=useState("important");
   const [trace,select]=useState("");
-  const events=(data?.events??[]).filter((e:any)=>trace?e.trace===trace||e.id===trace:
-    filter==="all"||(filter==="important"?!data.quietEvents.includes(e.kind):e.kind.startsWith(filter)));
+  const events=(data?.events??[]).filter((e:any)=>trace?e.trace===trace||e.id===trace||e.correlationId===trace:
+    e.status==="failed"&&filter==="important"||filter==="all"||(filter==="important"?!data.quietEvents.includes(e.kind):e.kind.startsWith(filter)));
   return <>
     <Err msg={error}/>
     {data&&<>
@@ -51,8 +51,8 @@ export function WorldPage(){
         {!events.length?<Empty>暂无相应事件</Empty>:<div style={{overflowX:"auto"}}><table>
           <thead><tr><th>时间</th><th>来源</th><th>事件</th><th>原因与结果</th><th/></tr></thead>
           <tbody>{events.map((e:any)=><tr key={e.id}><td>{stamp(e.at)}</td><td>{e.source}</td>
-            <td title={e.kind}>{Object.hasOwn(data.labels,e.kind)?data.labels[e.kind]:e.kind}</td><td>{e.reason||"—"}</td>
-            <td>{!trace&&e.trace&&<Btn small kind="ghost" onClick={()=>select(e.trace)}>关联</Btn>}</td></tr>)}</tbody>
+            <td title={e.kind}>{Object.hasOwn(data.labels,e.kind)?data.labels[e.kind]:e.kind}</td><td>{e.status==="failed"&&<strong>投影失败 · </strong>}{e.reason||"—"}</td>
+            <td>{!trace&&(e.trace||e.correlationId)&&<Btn small kind="ghost" onClick={()=>select(e.trace||e.correlationId)}>关联</Btn>}</td></tr>)}</tbody>
         </table></div>}
       </Card>
     </>}

@@ -41,3 +41,11 @@
 通过 Extensions.states 注册唯一命名空间 name、有效期 ttlMs（毫秒，null 表示长期有效），可选 validate、describe、expired。使用 publish(name, subject, value, source, confidence, observed) 发布 JSON 值。命名空间不含点，主体标识允许包含点。相同键以观测时间排序，同一时刻接受后写入的值。多个来源需要保留独立观测时，使用不同主体标识。长期状态由模块负责显式 remove。
 
 读取时立即判断是否过期。扫描时按版本去重并持久记录声明的过期事件，实时订阅可用 factKey 区分同一来源的不同主体。页面只展示最近 256 条，过期处理和有效状态查询不受此限制。扫描不更改原始观测及其版本。重启不重播已记账的事件，实时订阅不保证崩溃后补投。原有 facts 表结构不变。
+
+## 三个核心的运行约定
+
+- EventBus 可单独构造，无需数据库。通过 events.publish({kind, source, subject, version, occurredAt, payload}) 发布事件，events.on(kind, fn) 按类型订阅，subscribe(fn) 订阅所有事件，注册返回取消函数。旧 emit 的第五个参数仍为投影私有输入。公开载荷和私有输入应可结构化克隆，二者都不会自动写入事件日志。reason、trace、subject 必须只传可记录的摘要与标识。
+- 同步投影先于消费，派生事件按入队顺序处理。异步订阅者可稍后完成，禁止异步投影。默认每条因果链最多 512 个事件、深度 32，超过上限时拒绝新增事件并记录警告。异步上下文传递 correlationId 和 causationId。独立的定时任务应在订阅回调之外启动。
+- StateStore 可独立读写，WorldStore 负责装配 SQLite 日志和总线。投影只做同步状态写入和派生事件，失败必须抛错或直接返回 false。失败会回滚该事件的投影写入、撤销尚未处理的子事件并跳过消费。失败摘要保留在日志中。原 signals 表结构不变，新增 signal_meta 记录因果关系和投影结果。普通订阅者和外部副作用不在事务内，重启不重放内存队列。
+- Attention 负责匹配、持续条件、策略和预算。Executor 在投递前复查开关、状态有效期、授权、守卫与渠道。默认共享预算，行为可用 budgetKey 显式分组。预算和已尝试标记在调用渠道前一起提交，取消不扣预算。守卫与授权判断应是无副作用的同步函数。已调用外部渠道的操作无法回滚。
+- 应用适配在 integrations 目录，旧的 world/wakes.ts 只保留导出兼容。设备采样和在家观测通过投影写入。管理页在最近 100 条记录内查看关联和投影失败。
