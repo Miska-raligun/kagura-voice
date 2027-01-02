@@ -387,7 +387,7 @@ export class Runtime {
             // 服务商说上下文超长：狠狠压一次（只留最近一轮）再试一次。这一轮出错时什么都没落盘，重试不会重复
             const msg = String(e?.message ?? "");
             const empty = EMPTY_RE.test(msg);
-            if (e?.ranTools?.length || req.checkpointId || req.persist === false || !(empty || isOverflow(msg))) throw e;
+            if ((empty && e?.ranTools?.length) || req.checkpointId || req.persist === false || !(empty || isOverflow(msg))) throw e;
             const agent = this.agents.get(req.agentId);
             if (!agent) throw e;
             if (empty) {

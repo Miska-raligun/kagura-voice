@@ -119,3 +119,31 @@ it("执行中终止，工具未确认时保留待核对提示并禁用续做", a
   expect(last.msg).toMatchObject({ kctx: { resumable: false, unconfirmed: ["pay"] } });
   await expect(rt.run({ ...owner, text: "继续", resumeFrom: last.id })).rejects.toThrow(/无法续做/);
 });
+
+it("续做时实际复用成功工具的回执，不重复调用",async()=>{
+  const {rt,fake}=makeRuntime();
+  let writes=0;
+  rt.addTools(tool("commit_item",()=>{writes++;return "recorded";}));
+  fake.queue.push({tool_calls:[{name:"commit_item"}],then:{error:"context_length_exceeded"}} as any,
+    {tool_calls:[{name:"commit_item"}],then:"已核对"} as any);
+  await expect(rt.run({...owner,text:"记录"})).rejects.toThrow(/已经执行过/);
+  const store=rt.store("main"),tail=store.transcript(owner.sessionKey,1)[0];
+  await rt.run({...owner,text:"继续",resumeFrom:tail.id});
+  expect(writes).toBe(1);
+  const runs=store.continuity.list(owner.sessionKey);
+  expect(runs[0].resumedFrom).toBe(runs[1].id);
+});
+
+it("重启后的检查点只能在原会话整理一次",async()=>{
+  const {rt,fake}=makeRuntime();
+  const c=rt.store("main").continuity;
+  const id=c.start({session:owner.sessionKey,trace:"trace",purpose:"chat",question:"问题",trusted:true});
+  c.before(id,"call","change");
+  c.finish(id,"interrupted");
+  fake.queue.push("需要人工核对。");
+  const request={...owner,text:"",checkpointId:id};
+  await expect(rt.run({...request,trusted:false})).rejects.toThrow(/不能恢复/);
+  await rt.run(request);
+  await expect(rt.run(request)).rejects.toThrow(/检查点/);
+  expect(c.list(owner.sessionKey)[0].resumedFrom).toBe(id);
+});
