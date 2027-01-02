@@ -177,3 +177,30 @@ describe("文字优先，朗读要同时有设备和语音服务", () => {
     expect(pushed).toHaveLength(0);
   });
 });
+
+describe("MCP 入队与回调隔离", () => {
+  it("外部服务短时间起止各处理一次，不跟随触发方取消", async () => {
+    online();
+    vi.spyOn(sys.mcp, "wakeConfig").mockReturnValue({agent:"main"});
+    vi.spyOn(sys.mcp, "wakeReady").mockReturnValue(true);
+    let clock = Date.now();
+    ctx.world!.store.now = () => clock;
+    fake.llmQueue.push("连接成功", "练习结束");
+    const ac = new AbortController(); ac.abort();
+    await withScope({agentId:"main",sessionKey:"main:other",channel:"feishu",kind:"chat",purpose:"chat",hop:0,
+      trusted:false,chain:["main|main:mcp:thr30ii"],meta:{},cancel:ac.signal} as any, async () => {
+      sys.mcp.enqueueWake!("thr30ii","THR 蓝牙连接成功，开始练习。","a");
+      sys.mcp.enqueueWake!("thr30ii","THR 蓝牙已断开，练习结束。","b");
+      sys.mcp.enqueueWake!("thr30ii","THR 蓝牙已断开，练习结束。","b");
+    });
+    const q=ctx.world!.wakes!;
+    await vi.waitFor(()=>expect(q.pending().map(j=>j.status)).toEqual(["queued"]));
+    expect(lastText("main:mcp:thr30ii")).toContain("连接成功");
+    expect(ctx.world!.store.get("guitar.thr30ii")?.value.connected).toBe(false);
+    clock+=120000;
+    await q.drain();
+    expect(q.pending()).toHaveLength(0);
+    expect(lastText("main:mcp:thr30ii")).toContain("练习结束");
+    expect(fake.log.llm).toHaveLength(2);
+  });
+});

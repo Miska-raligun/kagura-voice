@@ -407,6 +407,8 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     }
   };
   const wakeAgent = (server:string,text:string,eventId?:string,trace?:string) => {
+    // Legacy direct callers have no event identity. Only network events carry a queue trace.
+    if (!trace && !eventId && lanes.has(server)) return Promise.resolve("");
     const previous = lanes.get(server) ?? Promise.resolve("");
     const work = previous.catch(()=>"").then(()=>runWake(server,text,eventId,trace));
     lanes.set(server,work);
@@ -422,8 +424,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
       const reply = await outsideScope(()=>wakeAgent(server,text,eid,id));
       return {reply,reason:reply?"已生成正文，投递情况见本轮记录":"无正文，原因见本轮记录"};
     },name=>sys.mcp.wakeReady(name)?receiver(name):null,WAKE_MIN_MS);
-    sys.mcp.queueWakes = true;
-    sys.mcp.onWake = (server,text,eid) => {
+    sys.mcp.enqueueWake = (server,text,eid) => {
       const agent = receiver(server);
       if(!agent) return;
       try {
@@ -431,9 +432,8 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
         void q.drain().catch(e=>console.warn("[wake] dispatch",e));
       } catch(e){ console.warn("[wake] enqueue",e); }
     };
-  } else {
-    sys.mcp.onWake = (server,text,eid)=>{ void outsideScope(()=>wakeAgent(server,text,eid)); };
   }
+  sys.mcp.onWake = (server,text,eid)=>{ void outsideScope(()=>wakeAgent(server,text,eid)); };
   sys.mcp.onNotify = (server, text) => { void outsideScope(() => notifyOwner(server, text)); };
   const tasks: TaskQueue = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report,
     // 交给外部 agent 的待办：git 项目开单独的副本，不是 git 的就直接在项目目录里做
