@@ -115,15 +115,21 @@ export function registerDevice(r: Router, ctx: Ctx) {
     const dev = validateDeviceId(d.device_id ?? "cores3");
     const logs = Array.isArray(d.logs) ? d.logs : [];
     delete d.logs;
-    if ((d.device_id ?? "cores3") === dev) environment(dev, d.environment);
+    const validId = (d.device_id ?? "cores3") === dev;
+    const reading = validId ? environment(dev, d.environment) : undefined;
     delete d.environment;
     ctx.hb.beat(dev, d, logs);
     ctx.noteDevice(dev, req.remoteAddr);
     const reply: { status: string; visual?: boolean; charge?: unknown } = { status: "ok" };
+    const wanted = d.charge?.v === 1 ? readCharge(ctx.cfg.dataDir, dev) : null;
     if (d.charge?.v === 1) {
       chargeSamples(dev, d);
-      const wanted = readCharge(ctx.cfg.dataDir, dev);
+
       if (wanted && wanted.rev !== d.charge.policy?.rev && d.charge.supported === true) reply.charge = wanted;
+    }
+    if (ctx.world && validId) {
+      try { ctx.world.heartbeat(dev,d,reading,ctx.deviceTrusted(req,dev),wanted); }
+      catch (e) { console.warn("[world] heartbeat",e); }
     }
     if(d.visual===1){
      const f=new Follow(ctx,()=>"");
@@ -222,6 +228,7 @@ export function registerDevice(r: Router, ctx: Ctx) {
     const kind = req.header("X-Touch-Kind");
     const desc = TOUCH_KIND_DESC[kind];
     if (!desc) return json({ error: "unknown touch kind" }, 400);
+    ctx.world?.record("device.touch",dev,kind);
     const detail = touchPhrases(req.header("X-Touch-Detail"));
     const extra = detail.length ? "（" + detail.join("；") + "）" : "";
     const body = `${desc}${extra}。她现在就在你面前的设备旁。`

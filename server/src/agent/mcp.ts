@@ -161,6 +161,7 @@ export class McpManager {
   /** 服务器主动发来、要送给主人的话（system.ts 接上） */
   onNotify?: (server: string, text: string) => void;
   /** 服务器要叫醒 agent（配置了 "wake" 才会到这）：system.ts 接上，跑一轮 */
+  queueWakes = false; // When a durable consumer is installed, rate-limit dispatch, not ingress.
   onWake?: (server: string, text: string, eventId?: string) => void;
 
   constructor(readonly file: string, private opts: { fetch?: typeof fetch; cwd: string; clientName?: string; version?: string; /** 测试用：自带服务器怎么起 */ self?: string[]; /** 单独更新的组件放哪（告诉自带服务器，见 components.ts） */ componentsDir?: string }) {}
@@ -176,6 +177,11 @@ export class McpManager {
     return n ? (typeof n === "object" ? n : {}) : null;
   }
 
+  wakeReady(name: string) {
+    const s = this.servers.get(name);
+    return s?.state === "connected" && !!s.cfg.wake && s.cfg.enabled !== false;
+  }
+
   /** 被这个服务器叫醒时由谁来看（没开 wake = null） */
   wakeConfig(name: string): { agent?: string } | null {
     const w = this.servers.get(name)?.cfg.wake;
@@ -189,7 +195,7 @@ export class McpManager {
       const text = String(typeof p?.data === "string" ? p.data : "").trim();
       if (!s.cfg.wake || !text) return;
       const now = Date.now();
-      if (now - (s.lastWake ?? 0) < WAKE_MIN_MS) { console.log(`[mcp] 🔇 ${s.name} 叫得太勤，这次不理`); return; }
+      if (!this.queueWakes && now - (s.lastWake ?? 0) < WAKE_MIN_MS) { console.log(`[mcp] 🔇 ${s.name} 叫得太勤，这次不理`); return; }
       s.lastWake = now;
       const id = p._meta?.["kagura.dev/wakeId"];
       const prompt = Array.from(text).slice(0, 1000).join("");

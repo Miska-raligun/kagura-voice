@@ -628,6 +628,12 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     }));
     return [...boards, ...phones];
   };
+  get("/api/admin/world", () => ctx.world ? json(ctx.world.snapshot()) : json({error:"状态库不可用"},503));
+  post("/api/admin/world", req => {
+    if(!ctx.world) return json({error:"状态库不可用"},503);
+    ctx.world.attention.configure(req.json());
+    return json(ctx.world.attention.rules);
+  });
   get("/api/admin/devices", () => json(deviceList()));
   post("/api/admin/devices/<id>/charge", (req) => {
     const id = req.params.id;
@@ -639,6 +645,7 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
     if (once && (Date.now()/1000 - rec.ts > 120 || !(c.usb >= 3900) || !(rec.data.bat < 100)))
       return json({ error: "临时充满需要设备在线、接通 USB 且电量低于 100%" }, 409);
     const saved = saveCharge(ctx.cfg.dataDir, id, body, once);
+    if(saved) ctx.world?.record("charge.requested",id,saved.mode);
     return saved ? json(saved) : json({ error: "阈值需为 20–100 的整数，至少相差 5 个百分点" }, 400);
   });
   /** CoreS3 音量：level 10~100（%）。MQTT 下发设备就地生效并存进 flash；test = 调完用当前角色的声音说一句试听 */

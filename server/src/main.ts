@@ -173,6 +173,10 @@ async function main() {
   await listenOrExplain("UDP 发现", cfg.discPort, () => startDiscovery(cfg.discPort));
   // 提醒不属于哪个 agent：有出口（内置 agent）就按 voice_push 策略走，否则照旧直接推
   ctx.reminders.start(async (text, dev) => (ctx.outbox ? ctx.outbox.remind(text, dev) : ctx.sendPush(text, dev)));
+  ctx.world?.wakes?.start();
+  const sweepWorld = setInterval(()=>{ try { ctx.world?.sweep(); } catch(e){ console.warn("[world] sweep",e); } }, 30000);
+  sweepWorld.unref();
+  onShutdown("停止事件调度",()=>{ clearInterval(sweepWorld); ctx.world?.wakes?.stop(); });
   sys.scheduler?.start(cfg.schedulerTick);
   sys.tasks?.start(Math.min(30, cfg.schedulerTick));
   // 扩展加载完会顺带（重新）连接 MCP 服务器；都在后台，不拖慢启动

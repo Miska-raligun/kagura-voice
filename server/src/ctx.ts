@@ -49,6 +49,7 @@ export const validateDeviceId = (raw: unknown) => (typeof raw === "string" && DE
 export const preview = (t: string) => pyHead(t, 80).replace(/\n/g, " ") + (pyLen(t) > 80 ? "..." : "");
 
 export class Ctx {
+  world?: import("./world/index.ts").World;
   state = new ServerState();
   roles: Roles;
   hb: Heartbeats;
@@ -357,17 +358,21 @@ export class Ctx {
 
   /** 包住一次设备对话：期间 activeChats 计数 +1 */
   async inChat<T>(dev: string, fn: () => Promise<T>): Promise<T> {
+    if (!this.activeChats.has(dev)) this.world?.record("chat.started",dev);
     this.activeChats.set(dev, (this.activeChats.get(dev) ?? 0) + 1);
     try { return await fn(); }
     finally {
       const n = (this.activeChats.get(dev) ?? 1) - 1;
-      if (n > 0) this.activeChats.set(dev, n); else this.activeChats.delete(dev);
+      if (n > 0) this.activeChats.set(dev, n); else { this.activeChats.delete(dev); this.world?.record("chat.ended",dev); }
     }
   }
 
   /** 主人在设备上做了操作（说话、摇一摇、触摸、按 ROLE 键）：人肯定在家，在家状态不是 home 就改过来 */
   deviceHere(dev: string) {
     if (this.presence?.status !== "home") this.setPresence("home", dev, "device");
+    else if(this.world) {
+      try { this.world.presence("home",dev,"device"); } catch(e) { console.warn("[world] presence",e); }
+    }
   }
 
   /**
@@ -384,6 +389,7 @@ export class Ctx {
       }));
     } catch (e: any) { console.log(`[presence] 写状态文件失败: ${e.message}`); }
     this.presence = { status, ts, dev };
+    try { this.world?.presence(status,dev,source); } catch (e) { console.warn("[world] presence",e); }
     console.log(`[presence] ${dev} → ${status} @ ${ts}${source === "ble" ? "" : `（${source}）`}`);
   }
 
@@ -397,6 +403,8 @@ export class Ctx {
       let dev = "cores3";
       try { dev = fs.readFileSync(path.join(this.dirs.visionTmp, "user_presence.txt"), "utf8").split("\n")[2]?.trim() || dev; } catch { /* 没有就用默认 */ }
       this.presence = { status: saved.at_home ? "home" : "away", ts: String(saved.last_updated ?? ""), dev };
+      if (this.world && !this.world.store.get("user.presence") && Number.isFinite(Date.parse(this.presence.ts)))
+        this.world.presence(this.presence.status,dev,"restored",Date.parse(this.presence.ts));
       console.log(`[presence] 恢复上次状态：${this.presence.status}（${this.presence.ts}）`);
     } catch (e: any) {
       console.log(`[presence] ⚠️  恢复状态失败: ${e.message}`);

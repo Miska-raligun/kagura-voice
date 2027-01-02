@@ -72,5 +72,6 @@ export function registerEnvironment(r: Router) {
     if (rows.length > 60) rows.shift();
     if (readings.size >= 64 && !readings.has(dev)) readings.delete(readings.keys().next().value!);
     readings.set(dev, rows);
+    return rows.at(-1);
   };
 }

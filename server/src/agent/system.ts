@@ -31,7 +31,9 @@ import { MemoryTidy, tidyTools } from "./tidy.ts";
 import { Watchdog } from "./watchdog.ts";
 import { webTools } from "./tools/web.ts";
 import { ComponentUpdater } from "../components.ts";
-import { McpManager } from "./mcp.ts";
+import { World } from "../world/index.ts";
+import { WakeQueue } from "../world/wakes.ts";
+import { McpManager, WAKE_MIN_MS } from "./mcp.ts";
 import { Extensions, extensionTools, setExtAgentDir } from "./extensions.ts";
 import { PackageManager } from "./packages.ts";
 import { Outbox } from "./outbox.ts";
@@ -232,6 +234,17 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
     push: (text, dev, agentId) => ctx.sendPush(text, dev, agentId),
   }, path.join(ctx.cfg.dataDir, "held_messages.json"));
   ctx.outbox = outbox;
+  // An ambient reminder may only go to the reporting device, never to another room or IM.
+  const ready = (id:string) => online().includes(id) && !sys.isPhone(id)
+    && (ctx.cfg.deviceTrust === "all" || !!ctx.trust[id]?.trusted)
+    && outbox.target({agentId:null,device:id})===id;
+  try {
+    ctx.world = new World(path.join(ctx.cfg.dataDir,"world.sqlite"), {
+      busy: id => !!ctx.activeChats.get(id) || runtime.activeRuns().some(r=>r.purpose!=="cron"),
+      ready,
+      speak: async (id,text) => ready(id) && (await outbox.say({device:id,agentId:null,text,source:"attention"})).played,
+    });
+  } catch (e) { console.warn("[world] unavailable",e); }
   sys.outbox = outbox;
   // 设备切到某个角色（问候之后）：把留给它的话播出来
   ctx.onRoleSwitch = (dev) => outbox.flush(dev);
@@ -265,6 +278,7 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   sys.mirror = mirror;
   sys.voiceFirst = voiceFirst;
   const scheduler = new Scheduler(ctx.dirs.systemDb, runtime, registry, {
+    outcome: (agent,kind,status,id)=>ctx.world?.record("scheduler."+kind,agent,status,"job:"+id),
     canSpeak: (id, dev) => !!outbox.pick(id, dev),
     async deliver(agentId, delivery, text, meta) {
       const tag = meta?.source || "定时任务";
@@ -349,14 +363,12 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
   // MCP 服务器叫醒 agent（服务器配置 "wake": true，见 mcp.ts）：让她自己看了再决定说不说——比如打印期间每隔几分钟看一眼摄像头。
   // 每个服务器一个小会话（<agent>:mcp:<服务器>，只留最近几条，同 heartbeat），按定时任务的场景跑：后台、没有 ownerOnly 的工具。
   // 同一会话不重叠。静默轮只留健康记录，只接受当前服务为本次事件提供的候选回复。
-  const waking = new Set<string>();
-  const wakeAgent = async (server: string, text: string, eventId?: string): Promise<string> => {
+  const lanes = new Map<string, Promise<string>>();
+  const runWake = async (server: string, text: string, eventId?: string, trace?:string): Promise<string> => {
     const cfg = sys.mcp.wakeConfig(server) ?? {};
     const agentId = registry.get(cfg.agent ?? "")?.id ?? registry.default().id;
     const key = `${agentId}:mcp:${server}`;
-    if (waking.has(key)) { console.log(`[mcp] 👀 ${server} 又叫了一次，上一次还没看完，跳过`); return ""; }
-    waking.add(key);
-    const t0 = Date.now(), wakeId = crypto.randomUUID();
+    const t0 = Date.now(), wakeId = trace ?? crypto.randomUUID();
     const wakeRun = new WakeRun(server, eventId);
     let deliveryStatus = "未投递", stage = "运行", error = "", said = "";
     let tools: string[] = [];
@@ -383,17 +395,45 @@ export function attachAgentSystem(sys: AgentSystem, ctx: Ctx) {
       if (stage === "投递") deliveryStatus = "失败";
       return "";
     } finally {
-      waking.delete(key);
+
       const { replySource, silentReason, calls } = wakeRun;
       health.record({ kind: "mcp_wake", ok: !error || stage === "投递", agent: agentId, session: key,
         ms: Date.now() - t0, detail: { server, wakeId, spoke: !!said, tools, replySource, silentReason,
           deliveryStatus, error: error && stage + "失败 · " + error,
           calls } });
+      if(trace) ctx.world?.record("wake.outcome",server,
+        [deliveryStatus, error || silentReason || replySource].join(" · "),trace);
       console.log(`[mcp] ${server} ${wakeId} ${replySource} ${silentReason} ${deliveryStatus} ${error}`);
     }
   };
+  const wakeAgent = (server:string,text:string,eventId?:string,trace?:string) => {
+    const previous = lanes.get(server) ?? Promise.resolve("");
+    const work = previous.catch(()=>"").then(()=>runWake(server,text,eventId,trace));
+    lanes.set(server,work);
+    return work.finally(()=>{ if(lanes.get(server)===work) lanes.delete(server); });
+  };
   sys.wakeAgent = wakeAgent;
-  sys.mcp.onWake = (server, text, eventId) => { void outsideScope(() => wakeAgent(server, text, eventId)); };
+  const receiver = (server:string) => {
+    const cfg = sys.mcp.wakeConfig(server);
+    return cfg ? registry.get(cfg.agent ?? "")?.id ?? registry.default().id : null;
+  };
+  if(ctx.world){
+    const q = ctx.world.wakes = new WakeQueue(ctx.world.store,async (server,text,eid,id)=>{
+      const reply = await outsideScope(()=>wakeAgent(server,text,eid,id));
+      return {reply,reason:reply?"已生成正文，投递情况见本轮记录":"无正文，原因见本轮记录"};
+    },name=>sys.mcp.wakeReady(name)?receiver(name):null,WAKE_MIN_MS);
+    sys.mcp.queueWakes = true;
+    sys.mcp.onWake = (server,text,eid) => {
+      const agent = receiver(server);
+      if(!agent) return;
+      try {
+        q.enqueue(server,agent,text,eid);
+        void q.drain().catch(e=>console.warn("[wake] dispatch",e));
+      } catch(e){ console.warn("[wake] enqueue",e); }
+    };
+  } else {
+    sys.mcp.onWake = (server,text,eid)=>{ void outsideScope(()=>wakeAgent(server,text,eid)); };
+  }
   sys.mcp.onNotify = (server, text) => { void outsideScope(() => notifyOwner(server, text)); };
   const tasks: TaskQueue = new TaskQueue(ctx.dirs.systemDb, registry, { run: (req) => runtime.run(req), report,
     // 交给外部 agent 的待办：git 项目开单独的副本，不是 git 的就直接在项目目录里做

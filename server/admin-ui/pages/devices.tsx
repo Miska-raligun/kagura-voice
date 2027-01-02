@@ -1,3 +1,4 @@
+import { WorldPage } from "./world.tsx";
 import { Charge } from "./charge.tsx";
 import {control,route,windowId} from "../portrait/follow.ts";
 // 设备：绑定哪个 agent、在线状态与遥测、设备日志、崩溃报告、最近一条录音试听；监控页（拍照/直播/定时拍照）嵌入
@@ -11,7 +12,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
   const [devs, reload, err] = useLoad(() => api<any[]>("/devices"));
   const [roles] = useLoad(() => api<any[]>("/roles"));
   // #/devices/files 之类直接打开对应标签（上手清单里的「传图」）
-  const [tab, setTab] = useState<"list" | "files" | "monitor" | "crash">(["files", "monitor", "crash"].includes(arg ?? "") ? (arg as any) : "list");
+  const [tab, setTab] = useState<"list" | "world" | "files" | "monitor" | "crash">(["world", "files", "monitor", "crash"].includes(arg ?? "") ? (arg as any) : "list");
   const [adding, setAdding] = useState(false);
   const [addingHw, setAddingHw] = useState(arg === "add");
   const [sel, setSel] = useState("");
@@ -19,7 +20,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
   const cur = sel || devs?.[0]?.id || "";
   return (
     <>
-      <Tabs value={tab} onChange={setTab} tabs={[["list", "设备与日志"], ["files", "图片与代码"], ["monitor", "监控页（拍照 / 直播）"], ["crash", "崩溃报告"]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["list", "设备与日志"], ["world", "状态与主动行为"], ["files", "图片与代码"], ["monitor", "监控页（拍照 / 直播）"], ["crash", "崩溃报告"]]} />
       <Err msg={err} />
       {tab === "list" && <>
         <Card title="设备" actions={<>
@@ -63,6 +64,7 @@ export function Devices({ arg }: { arg?: string } = {}) {
         {devs?.find(d=>d.id===cur)?.kind==="board"&&<VisualFollow key={cur} d={devs.find(d=>d.id===cur)} roles={roles??[]}/>}
         {cur && <DeviceLogs id={cur} />}
       </>}
+      {tab === "world" && <WorldPage />}
       {tab === "files" && <DeviceFiles />}
       {tab === "monitor" && <iframe class="monitor" src="/monitor" />}
       {tab === "crash" && <Crashes />}

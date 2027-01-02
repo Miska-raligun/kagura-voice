@@ -45,6 +45,7 @@ export interface RunRecord {
 }
 
 export interface SchedulerHost {
+  outcome?(agent:string, kind:string, status:string, id:number):void;
   canSpeak?(agentId: string, device?: string): boolean;
   /** 投递回复。返回实际投递到哪（空串 = 没投递） */
   deliver(agentId: string, delivery: string, text: string, meta?: { announced?: boolean; source?: string; /** job:<id>：记进接收方会话时带上 */ ref?: string }): Promise<string>;
@@ -287,6 +288,7 @@ export class Scheduler {
       const res = this.db.prepare(`INSERT INTO runs(job, agent, started, finished, status, output, error, tokens_in, tokens_out, cost, delivered)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(j.id, j.agent, t, nowS(), status, patch.output ?? "", patch.error ?? "",
         patch.tokens_in ?? 0, patch.tokens_out ?? 0, patch.cost ?? 0, patch.delivered ?? "");
+      this.host.outcome?.(j.agent,j.kind,status,Number(res.lastInsertRowid));
       return this.db.prepare("SELECT * FROM runs WHERE id = ?").get(Number(res.lastInsertRowid)) as unknown as RunRecord;
     };
     try {
