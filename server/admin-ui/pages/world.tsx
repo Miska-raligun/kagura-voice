@@ -42,7 +42,7 @@ export function WorldPage(){
           <thead><tr><th>状态</th><th>最近观测</th><th>来源</th><th>有效性</th><th>更新时间</th></tr></thead>
           <tbody>{data.states.map((f:any)=><tr key={f.key}><td>{f.key}</td><td>{f.summary}</td><td>{f.source}</td>
             <td><Badge s={f.stale?"stopped":"online"} text={f.stale?"过期":"有效"}/></td>
-            <td title={"接收 "+stamp(f.received)+" · 到期 "+stamp(f.expires)+" · 版本 "+f.revision+" · 可信度 "+f.confidence}>{stamp(f.observed)}</td></tr>)}</tbody>
+            <td title={"接收 "+stamp(f.received)+(f.expires==null?" · 长期有效":" · 到期 "+stamp(f.expires))+" · 版本 "+f.revision+" · 可信度 "+f.confidence}>{stamp(f.observed)}</td></tr>)}</tbody>
         </table></div>}
       </Card>
       {!!data.pending.length&&<Card title="待处理事件">{data.pending.map((j:any)=><p key={j.id}>{j.server} → {j.agent}　{j.status==="running"?"执行中":"排队中"}　{ago(Math.max(0,(Date.now()-j.at)/1000))}</p>)}</Card>}

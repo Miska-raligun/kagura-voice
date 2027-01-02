@@ -1,3 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "vitest";
 import assert from "node:assert/strict";
 import { World } from "../src/world/index.ts";
@@ -79,4 +83,63 @@ it("rejects duplicate controls and channels",()=>{
   const channel={ready:()=>true,send:async()=>true};
   assert.throws(()=>new World(":memory:",[{channels:{x:channel}},{channels:{x:channel}}]),/重复渠道/);
   assert.throws(()=>new World(":memory:",[{guards:[{fields:[{key:"mode",label:"duplicate",initial:true}],block:()=>undefined}]}]),/配置名重复/);
+});
+
+it("supports validated scalar and persistent structured facts without any application module",()=>{
+  let now=1000;
+  const w=new World(":memory:",[{states:[
+    {name:"load",ttlMs:50,validate:Number.isFinite,describe:(v,id)=>id+" "+v,
+      expired:{kind:"load.expired",reason:"outdated"}},
+    {name:"layout",ttlMs:null,describe:v=>v.tabs.join(",")}
+  ]}],()=>now);
+  const s=w.store;
+  try{
+    assert(s.publish("load","a.b",0,"worker"));
+    assert(!s.publish("load","a.b","0","worker"));
+    assert(!s.publish("load","a.b",1,"worker",NaN));
+    assert(s.publish("layout","u",{tabs:["A","B"]},"local"));
+    assert.equal(w.snapshot().states.find(f=>f.key==="load.a.b")?.summary,"a.b 0");
+    assert.equal(w.snapshot().states.find(f=>f.key==="layout.u")?.summary,"A,B");
+    now++;
+    for(let i=0;i<300;i++) s.publish("layout",String(i),{tabs:[]},"local");
+    now=1050;
+    assert.deepEqual(s.freshValues("load."),[]);
+    w.sweep(); w.sweep();
+    assert.equal(s.recent().filter(e=>e.kind==="load.expired").length,1);
+    assert.equal(s.get("load.a.b")?.revision,1);
+    assert(s.publish("load","a.b",12,"worker"));
+    now+=10*86400000;
+    w.sweep();
+    assert.equal(s.recent().filter(e=>e.kind==="load.expired").length,1);
+    assert.equal(s.get("layout.u")?.stale,false);
+    assert.equal(s.freshValues("layout.").length,301);
+    assert(s.remove("layout.u"));
+    assert.equal(s.get("layout.u"),undefined);
+    assert.throws(()=>s.register({name:"layout",ttlMs:10}));
+  } finally { s.db.close(); }
+});
+
+it("opens a legacy database, keeps the original observation and remembers expiry across restarts",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"world-"));
+  const file=join(dir,"old.sqlite");
+  const module:Extensions={states:[{name:"job",ttlMs:10,expired:{kind:"job.timeout",reason:"expired"}}]};
+  try{
+    const old=new DatabaseSync(file);
+    old.exec(`CREATE TABLE facts(key TEXT PRIMARY KEY,value TEXT,source TEXT,observed INTEGER,
+      received INTEGER,expires INTEGER,confidence REAL,revision INTEGER);
+      INSERT INTO facts VALUES('job.a','false','queue',10,10,20,1,5)`);
+    old.close();
+    for(let i=0;i<2;i++){
+      const w=new World(file,[module],()=>30);
+      try{
+        const expired:string[]=[];
+        w.store.subscribe(e=>{if(e.factKey) expired.push(e.factKey);});
+        w.sweep();
+        assert.deepEqual(expired,i===0?["job.a"]:[]);
+        assert.equal(w.store.recent().length,1);
+        assert.equal(w.store.get("job.a")?.value,false);
+        assert.equal(w.store.get("job.a")?.revision,5);
+      }finally{w.store.db.close();}
+    }
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -4,7 +4,7 @@ import type { WakeQueue } from "../world/wakes.ts";
 import { presentation } from "./presentation.ts";
 import { behaviors, guards } from "./reminders.ts";
 import { thrWake } from "./thr.ts";
-import { HB_SILENT_SECS } from "../heartbeat.ts";
+
 
 type Outputs = {
   busy:(id:string)=>boolean;
@@ -38,7 +38,7 @@ export class World extends Engine {
   presence(status:string,dev:string,source:string,at?:number){
     const s=this.store;
     const old=s.get("user.presence");
-    if(s.put("user.presence",{status,dev},source,12*3600000,source==="ble"?0.8:1,at)
+    if(s.publish("user","presence",{status,dev},source,source==="ble"?0.8:1,at)
         && (old?.value.status!==status||old?.stale)) s.emit("presence."+status,dev,source);
   }
   heartbeat(id:string,d:any,reading:unknown,trusted:boolean,desired:any){
@@ -53,23 +53,16 @@ export class World extends Engine {
       mode:reported,desired:desired?.mode??null,received:desired?desired.rev===c?.policy?.rev:null,
       allowed:typeof c?.allowed==="boolean"?c.allowed:null
     };
-    s.put(key,facts,id,HB_SILENT_SECS*1000,trusted?1:0.3);
+    s.publish("device",id,facts,id,trusted?1:0.3);
     const env="environment."+id;
-    if(reading && trusted) s.put(env,reading,id,150000);
-    else if(s.get(env)) s.db.prepare("DELETE FROM facts WHERE key=?").run(env);
+    if(reading && trusted) s.publish("environment",id,reading,id);
+    else s.remove(env);
     if(!old || old.stale || old.value.offline) s.emit("device.online",id,"收到心跳");
     if(old && old.value.usb!==facts.usb && facts.usb!==null) s.emit("power.changed",id,facts.usb?"接入 USB":"断开 USB");
     if(old && old.value.received===false && facts.received===true) s.emit("charge.received",id,"设备已收到充电策略");
     s.emit("device.sample",id,trusted?"心跳":"非受信，未参与决策");
   }
   sweep(){
-    const s=this.store;
-    for(const f of s.all()){
-      if(f.key.startsWith("device.") && f.stale && !f.value.offline){
-        s.db.prepare("UPDATE facts SET value=?,revision=revision+1 WHERE key=?").run(JSON.stringify({...f.value,offline:true}),f.key);
-        s.emit("device.stale",f.source,"心跳过期，停止使用旧遥测");
-      }
-    }
     this.wakes?.sweep();
     super.sweep();
   }

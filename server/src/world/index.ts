@@ -18,6 +18,7 @@ export class World {
     }
     this.store=new WorldStore(file,clock);
     try {
+      for(const m of modules) for(const f of m.states??[]) this.store.register(f);
       for(const m of modules) m.connect?.(this.store);
       this.attention=new Attention(this.store,{
         channels:Object.fromEntries(channels),
@@ -35,11 +36,12 @@ export class World {
     const labels=Object.assign({},...this.modules.map(m=>m.labels??{}));
     const states=this.store.all().map(f=>{
       let summary:string|undefined;
-      for(const m of this.modules){
+      try { summary=this.store.describe(f); } catch { /* allow fallback formatters */ }
+      if(summary===undefined) for(const m of this.modules){
         try { summary=m.describe?.(f.key,f.value); } catch { continue; }
         if(summary!==undefined) break;
       }
-      return {...f,summary:summary??f.value?.reason??"—"};
+      return {...f,summary:summary??"—"};
     });
     return {fields:this.attention.catalog.fields,rules:this.attention.rules,labels,
       states,events:this.store.recent(),hour:new Date(this.store.now()).getHours()};

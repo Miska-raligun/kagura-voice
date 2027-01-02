@@ -1,4 +1,4 @@
-import type { Signal, WorldStore } from "./store.ts";
+import type { Signal, WorldStore, StateFamily } from "./store.ts";
 
 export type Options = Record<string, string | number | boolean>;
 export type Field = { key:string; label:string } & (
@@ -43,6 +43,7 @@ export interface Channel {
   send(intent:Intent):Promise<boolean>;
 }
 export interface Extensions {
+  states?:readonly StateFamily[];
   connect?(store:WorldStore):void;
   labels?:Record<string,string>;
   describe?(key:string,value:any):string|undefined;

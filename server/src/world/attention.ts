@@ -33,7 +33,7 @@ export class Attention {
     for(const b of new Set([...this.catalog.triggers.values()].flat())){
       const keys=[b.id,...(b.fields??[]).map(f=>f.key)];
       if(next.mode!==this.rules.mode || keys.some(k=>next[k]!==this.rules[k]))
-        this.s.db.prepare("DELETE FROM facts WHERE key GLOB ?").run("episode."+b.id+".*");
+        this.s.removePrefix("episode."+b.id+".");
     }
     this.rules=next;
     this.s.emit("attention.policy","admin",String(next.mode));
@@ -52,7 +52,7 @@ export class Attention {
     const channel=intent?this.channels.get(intent.channel):undefined;
     if(!intent || channel?.accepts?.(ctx,intent)===false){
       if(old){
-        s.db.prepare("DELETE FROM facts WHERE key=?").run(key);
+        s.remove(key);
         s.emit("attention.cleared",event.source,b.label+" 条件解除或数据失效",event.id);
       }
       return;

@@ -1,3 +1,6 @@
+import type { Extensions } from "../world/behavior.ts";
+import { HB_SILENT_SECS } from "../heartbeat.ts";
+
 const labels:Record<string,string> = {
   "chat.started":"开始对话", "chat.ended":"结束对话", "device.touch":"触摸交互", "charge.requested":"充电设置",
   "scheduler.agentTurn":"定时任务","scheduler.systemEvent":"系统任务","scheduler.heartbeat":"定时观察",
@@ -10,16 +13,21 @@ const labels:Record<string,string> = {
   "attention.failed":"路由失败", "presence.home":"在家", "presence.away":"离家",
   "guitar.connected":"音箱连接", "guitar.disconnected":"音箱断开"
 };
-function describe(key:string,v:any) {
-  if(key.startsWith("device.")) return [
-    v.trusted?"受信":"未受信", v.usb===null?"供电未知":v.usb?"USB":"无 USB",
-    v.battery==null?"电量未知":v.battery+"%", v.sleeping?"息屏":"唤醒",
-    v.desired?"充电策略 "+v.desired+(v.received?" · 已收到":" · 待确认"):""
-  ].filter(Boolean).join(" · ");
-  if(key.startsWith("environment.")) return v.co2_ppm+" ppm · "+v.temperature_c+" °C · "+v.humidity_pct+"%";
-  if(key==="user.presence") return v.status==="home"?"在家":"离家";
-  if(key.startsWith("guitar.")) return v.connected?"蓝牙已连接":"蓝牙已断开";
-  return undefined;
-}
-
-export const presentation={labels,describe};
+export const presentation:Extensions={
+  labels,
+  states:[
+    {name:"device",ttlMs:HB_SILENT_SECS*1000,
+      expired:{kind:"device.stale",reason:"心跳过期，停止使用旧遥测"},
+      describe:v=>[
+        v.trusted?"受信":"未受信", v.usb===null?"供电未知":v.usb?"USB":"无 USB",
+        v.battery==null?"电量未知":v.battery+"%", v.sleeping?"息屏":"唤醒",
+        v.desired?"充电策略 "+v.desired+(v.received?" · 已收到":" · 待确认"):""
+      ].filter(Boolean).join(" · ")},
+    {name:"environment",ttlMs:150000,
+      describe:v=>v.co2_ppm+" ppm · "+v.temperature_c+" °C · "+v.humidity_pct+"%"},
+    {name:"user",ttlMs:12*3600000,
+      describe:(v,id)=>id==="presence"?(v.status==="home"?"在家":"离家"):"—"},
+    {name:"guitar",ttlMs:4*3600000,describe:v=>v.connected?"蓝牙已连接":"蓝牙已断开"}
+  ],
+  describe:(key,value)=>key.startsWith("episode.")?value.reason:undefined
+};
