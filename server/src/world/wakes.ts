@@ -17,6 +17,11 @@ export class WakeQueue {
   constructor(store:WorldStore, worker:Worker, agent:(server:string)=>string|null, interval:number) {
     this.store=store; this.worker=worker; this.agent=agent; this.interval=interval;
     const db=store.db;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS wakes(id TEXT PRIMARY KEY,server TEXT,agent TEXT,eid TEXT,prompt TEXT,
+        at INTEGER,status TEXT,started INTEGER, UNIQUE(server,agent,eid));
+      CREATE INDEX IF NOT EXISTS wakes_pending ON wakes(status,at);
+    `);
     for(const row of db.prepare("SELECT id,server FROM wakes WHERE status='running'").all())
       store.emit("wake.interrupted",String(row.server),"上次进程中断，未自动重跑工具",String(row.id));
     db.exec("UPDATE wakes SET status='interrupted',prompt='' WHERE status='running'");
@@ -27,6 +32,9 @@ export class WakeQueue {
     this.timer.unref();
   }
   stop(){ clearInterval(this.timer); this.timer=undefined; }
+  sweep(){
+    this.store.db.prepare("DELETE FROM wakes WHERE at<? AND status NOT IN ('queued','running')").run(this.store.now()-7*86400000);
+  }
   pending() {
     return this.store.db.prepare("SELECT id,server,agent,at,status FROM wakes WHERE status IN ('queued','running') ORDER BY at,rowid LIMIT 64").all();
   }
@@ -40,13 +48,7 @@ export class WakeQueue {
     const count=db.prepare("SELECT count(*) AS n FROM wakes WHERE server=? AND status='queued'").get(server)!;
     if(Number(count.n)>=8) { s.emit("wake.overflow",server,"待处理已达 8 条，本次未执行",id); return; }
     db.prepare("INSERT INTO wakes VALUES(?,?,?,?,?,?,'queued',NULL)").run(id,server,agent,eid||null,prompt.slice(0,4000),now);
-    s.emit("wake.queued",server,"等待 "+agent+" 处理",id);
-    // Only the current THR protocol's explicit prefixes are interpreted, never song titles.
-    if (/^thr30ii(?:-mcp)?$/i.test(server) && /^THR (蓝牙连接成功，开始练习|蓝牙已断开，练习结束)。/.test(prompt)) {
-      const connected=prompt.startsWith("THR 蓝牙连接成功");
-      s.put("guitar."+server,{connected},server,4*3600000);
-      s.emit(connected?"guitar.connected":"guitar.disconnected",server,"蓝牙连接状态，不推算演奏时长",id);
-    }
+    s.emit("wake.queued",server,"等待 "+agent+" 处理",id,prompt);
     return id;
   }
   async drain() {

@@ -9,6 +9,7 @@ export type Signal = { id: string; kind: string; source: string; at: number; rea
 export class WorldStore {
   db: DatabaseSync;
   private listeners = new Set<(e: Signal) => void>();
+  private projectors = new Map<string,Array<(event:Signal,data:unknown)=>void>>();
   private sweepAt = 0;
   now: () => number;
   constructor(file: string, now = Date.now) {
@@ -21,9 +22,6 @@ export class WorldStore {
         received INTEGER,expires INTEGER,confidence REAL,revision INTEGER);
       CREATE TABLE IF NOT EXISTS signals(id TEXT PRIMARY KEY,kind TEXT,source TEXT,at INTEGER,reason TEXT,trace TEXT);
       CREATE INDEX IF NOT EXISTS signals_at ON signals(at);
-      CREATE TABLE IF NOT EXISTS wakes(id TEXT PRIMARY KEY,server TEXT,agent TEXT,eid TEXT,prompt TEXT,
-        at INTEGER,status TEXT,started INTEGER, UNIQUE(server,agent,eid));
-      CREATE INDEX IF NOT EXISTS wakes_pending ON wakes(status,at);
       CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
     `);
   }
@@ -31,9 +29,18 @@ export class WorldStore {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
-  emit(kind: string, source: string, reason = "", trace = "") {
+  /** Raw input is available to source adapters only during emission and is never journaled. */
+  project(kind:string,fn:(event:Signal,data:unknown)=>void){
+    const list=this.projectors.get(kind)??[];
+    list.push(fn);
+    this.projectors.set(kind,list);
+  }
+  emit(kind: string, source: string, reason = "", trace = "", data?:unknown) {
     const e = { id: randomUUID(), kind, source, at: this.now(), reason: reason.slice(0,240), trace };
     this.db.prepare("INSERT INTO signals VALUES(?,?,?,?,?,?)").run(e.id,kind,source,e.at,e.reason,trace);
+    for(const fn of this.projectors.get(kind)??[]){
+      try { fn(e,data); } catch { console.warn("[world] projection failed",kind); }
+    }
     for (const listener of this.listeners) {
       try { listener(e); } catch (err) { console.warn("[world] subscriber", err); }
     }
@@ -52,6 +59,11 @@ export class WorldStore {
       received=excluded.received,expires=excluded.expires,confidence=excluded.confidence,revision=facts.revision+1
       WHERE excluded.observed>=facts.observed`).run(key,JSON.stringify(value),source,observed,now,observed+ttl,confidence);
     return !!w.changes;
+  }
+  freshValues(prefix:string):unknown[] {
+    const now=this.now();
+    return this.db.prepare("SELECT value FROM facts WHERE instr(key,?)=1 AND observed<=? AND expires>?")
+      .all(prefix,now,now).map(r=>JSON.parse(String(r.value)));
   }
   all() {
     const now=this.now();
@@ -73,6 +85,6 @@ export class WorldStore {
     const cutoff = now - 7 * 86400000;
     this.db.prepare("DELETE FROM signals WHERE at < ? OR rowid <= (SELECT rowid FROM signals ORDER BY rowid DESC LIMIT 1 OFFSET 9999)").run(cutoff);
     this.db.prepare("DELETE FROM facts WHERE expires < ?").run(cutoff);
-    this.db.prepare("DELETE FROM wakes WHERE at<? AND status NOT IN ('queued','running')").run(cutoff);
+
   }
 }

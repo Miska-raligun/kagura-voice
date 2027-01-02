@@ -31,7 +31,7 @@ import { MemoryTidy, tidyTools } from "./tidy.ts";
 import { Watchdog } from "./watchdog.ts";
 import { webTools } from "./tools/web.ts";
 import { ComponentUpdater } from "../components.ts";
-import { World } from "../world/index.ts";
+import { World } from "../integrations/world.ts";
 import { WakeQueue } from "../world/wakes.ts";
 import { McpManager, WAKE_MIN_MS } from "./mcp.ts";
 import { Extensions, extensionTools, setExtAgentDir } from "./extensions.ts";

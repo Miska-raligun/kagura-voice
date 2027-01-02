@@ -631,7 +631,9 @@ export function registerAdmin(r: Router, ctx: Ctx, sys: AgentSystem) {
   get("/api/admin/world", () => ctx.world ? json(ctx.world.snapshot()) : json({error:"状态库不可用"},503));
   post("/api/admin/world", req => {
     if(!ctx.world) return json({error:"状态库不可用"},503);
-    ctx.world.attention.configure(req.json());
+    const rules=req.json();
+    if(rules?.mode==="speak") rules.mode="active"; // pre-registry UI
+    ctx.world.attention.configure(rules);
     return json(ctx.world.attention.rules);
   });
   get("/api/admin/devices", () => json(deviceList()));

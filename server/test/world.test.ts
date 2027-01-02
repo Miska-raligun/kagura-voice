@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { World } from "../src/world/index.ts";
+import { World } from "../src/integrations/world.ts";
 import { WakeQueue } from "../src/world/wakes.ts";
-import { defaults } from "../src/world/attention.ts";
+
 
 function fixture(){
   let now=new Date(2027,0,2,12).getTime(),busy=false;
@@ -26,7 +26,7 @@ it("orders facts, expires independently and rejects stale writes",()=>{
   assert.equal(s.recent().filter(e=>e.kind==="device.stale").length,1);
   beat(0); assert.equal(s.get("environment.desk"),undefined);
   assert(!s.get("device.desk")?.stale);
-  assert.throws(()=>w.attention.configure({...defaults,mode:"invalid"}));
+  assert.throws(()=>w.attention.configure({mode:"invalid"}));
 });
 
 it("observes by default, waits for fresh trusted data and refuses to interrupt",async()=>{
@@ -35,7 +35,7 @@ it("observes by default, waits for fresh trusted data and refuses to interrupt",
   for(let i=0;i<7;i++){beat();tick();}
   await Promise.resolve();assert.equal(spoken.length,0);
   assert(s.recent().some(e=>String(e.reason).includes("仅观察")));
-  w.attention.configure({...defaults,mode:"speak",minutes:1});
+  w.attention.configure({mode:"active",minutes:1});
   beat();tick(160);beat();tick();busy(true);beat();
   await Promise.resolve();assert.equal(spoken.length,0);
   busy(false);s.put("guitar.thr30ii",{connected:true},"thr30ii",120000);
@@ -48,10 +48,10 @@ it("observes by default, waits for fresh trusted data and refuses to interrupt",
 
 it("respects quiet time, absence, missing sensors and hourly limit",async()=>{
   const {w,spoken,beat,tick}=fixture();
-  w.attention.configure({...defaults,mode:"speak",minutes:1,quietStart:11,quietEnd:13});
+  w.attention.configure({mode:"active",minutes:1,quietStart:11,quietEnd:13});
   w.presence("home","desk","ble");beat();tick();beat();
   await Promise.resolve();assert.equal(spoken.length,0);
-  w.attention.configure({...defaults,mode:"speak",minutes:1,cooldown:1,hourly:1});
+  w.attention.configure({mode:"active",minutes:1,cooldown:1,hourly:1});
   w.presence("away","desk","ble");beat();tick();beat();await Promise.resolve();assert.equal(spoken.length,0);
   w.presence("home","desk","ble");beat(0);tick();beat(1300,99,false);
   tick();beat(0,15);tick();beat(0,15);await Promise.resolve();
@@ -118,10 +118,28 @@ it("waits for MCP reconnection without losing the queue or executing early", asy
 
 it("resets continuity on lost trust and waits through quiet hours across midnight",async()=>{
   const {w,spoken,beat,tick,s}=fixture();
-  w.attention.configure({...defaults,mode:"speak",requireHome:false,minutes:1});
+  w.attention.configure({mode:"active",requireHome:false,minutes:1});
   beat();tick(30);beat(1300,50,false);tick(30);beat();
   await Promise.resolve();assert.equal(spoken.length,0);
   tick(12*3600);beat();tick();beat();
   assert(s.recent().some(e=>String(e.reason).includes("静音时段")));
   await Promise.resolve();assert.equal(spoken.length,0);
+});
+
+it("can register a humidity reminder using only a behavior definition",async()=>{
+  const messages:string[]=[];
+  const w=new World(":memory:",{busy:()=>false,ready:()=>true,speak:async(_,t)=>{messages.push(t);return true;}},Date.now,[{
+    behaviors:[{id:"dry",label:"湿度偏低",events:["device.sample"],ttlMs:150000,enabled:false,
+      fields:[{key:"dryLimit",label:"湿度阈值",initial:30,min:1,max:90}],
+      evaluate({read,event,options}){
+        const rh=read("environment."+event.source)?.humidity_pct;
+        return rh<Number(options.dryLimit)?{target:event.source,channel:"voice",text:"湿度偏低"}:null;
+      }
+    }]
+  }]);
+  w.attention.configure({mode:"active",requireHome:false,quietStart:0,quietEnd:0,dry:true});
+  w.heartbeat("test",{bat:90},{humidity_pct:20},true,null);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(messages,["湿度偏低"]);
+  w.store.db.close();
 });

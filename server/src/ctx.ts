@@ -49,7 +49,7 @@ export const validateDeviceId = (raw: unknown) => (typeof raw === "string" && DE
 export const preview = (t: string) => pyHead(t, 80).replace(/\n/g, " ") + (pyLen(t) > 80 ? "..." : "");
 
 export class Ctx {
-  world?: import("./world/index.ts").World;
+  world?: import("./integrations/world.ts").World;
   state = new ServerState();
   roles: Roles;
   hb: Heartbeats;
